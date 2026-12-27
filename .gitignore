@@ -1,0 +1,12 @@
+.build/
+out/
+*.log
+*.user
+*.pfx
+*.pem
+*.key
+.env
+.env.local
+*.pdf
+__pycache__/
+*.pyc

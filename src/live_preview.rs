@@ -1,0 +1,1788 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Keep Tinymist's preview session for source mapping and change notifications.
+//! Verified glyphs may be laid out directly from the socket between exports.
+use super::live_pages::delta::{self, Anchor, Hint, Sheet};
+use super::live_pages::{self as pages, Layout, MAX_CACHE, MAX_PAGES};
+use super::*;
+use gpui::{MouseButton, Point, RenderImage, point, size};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock, Weak, atomic::AtomicUsize};
+
+include!("native_pdf.rs");
+
+type Strips = Vec<pages::Strip<Arc<RenderImage>>>;
+type Rendered = (
+    usize,
+    u64,
+    Option<(pages::PageSize, Strips)>,
+    Option<Arc<pages::Scene>>,
+    Option<Paper>,
+);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+    index: usize,
+    width: u32,
+    revision: u64,
+}
+
+struct RenderJob {
+    target: Target,
+    path: PathBuf,
+    server: Option<Weak<LanguageServer>>,
+    saved_pdf: Option<PdfWorker>,
+    sheet: Option<Arc<Sheet>>,
+    verify: bool,
+    previous: Option<(u64, Option<Arc<pages::Scene>>, Strips)>,
+}
+
+impl RenderJob {
+    fn start(self, executor: &gpui::BackgroundExecutor) -> Pending {
+        let start = Instant::now();
+        Pending {
+            target: self.target,
+            start,
+            task: executor.spawn(self.run(start)),
+        }
+    }
+    async fn run(self, start: Instant) -> Result<Rendered> {
+        let Self {
+            target: Target { index, width, .. },
+            previous,
+            sheet,
+            verify,
+            saved_pdf,
+            server,
+            path,
+        } = self;
+        let Some(server) = server else {
+            return saved_page(saved_pdf.context("Missing PDF worker")?, path, index, width).await;
+        };
+        let server = server.upgrade().context("Tinymist stopped")?;
+        let prior = previous.as_ref().and_then(|(_, scene, _)| scene.as_deref());
+        let direct = sheet
+            .as_ref()
+            .filter(|_| !verify)
+            .and_then(|s| Some((s.total, s.patch(prior?, width)?)));
+        let (total, hash, mut bitmap, raster_start) = if let Some((total, bitmap)) = direct {
+            log::trace!("Live socket patch page={}", index + 1);
+            (total, 0, bitmap, start)
+        } else {
+            let mut value = command(
+                &server,
+                "tinymist.exportSvg",
+                vec![
+                    json!(path),
+                    json!({"pages":[(index+1).to_string()]}),
+                    json!({"write":false}),
+                ],
+            )
+            .await?
+            .context("No compiled document")?;
+            let total = value["total_pages"]
+                .as_u64()
+                .context("Missing page count")? as usize;
+            ensure!(total <= MAX_PAGES, "Too many pages");
+            if index >= total {
+                return anyhow::Ok((total, 0, None, None, None));
+            }
+            let item = &mut value["items"][0];
+            ensure!(
+                item["page"].as_u64() == Some(index as u64),
+                "Unexpected page"
+            );
+            let Value::String(data) = item["data"].take() else {
+                anyhow::bail!("Missing SVG")
+            };
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            data.hash(&mut hasher);
+            let hash = hasher.finish();
+            if previous.as_ref().is_some_and(|p| {
+                p.0 == hash && !p.1.as_ref().is_some_and(|scene| scene.provisional)
+            }) {
+                return Ok((total, hash, None, previous.and_then(|p| p.1), None));
+            }
+
+            let raster_start = Instant::now();
+            let mut bitmap = pages::rasterize(&data, width, prior)?;
+            // Verification forces an export, not the loss of the mapping used
+            // for the next edit. Pair it only with the same provisional frame.
+            if let Some(scene) = &mut bitmap.scene {
+                scene.sheet = sheet.filter(|s| {
+                    s.total == total
+                        && s.index == index
+                        && (!verify
+                            || prior
+                                .and_then(|p| p.sheet.as_ref())
+                                .is_some_and(|old| Arc::ptr_eq(s, old)))
+                });
+            }
+            (total, hash, bitmap, raster_start)
+        };
+        let old = previous
+            .as_ref()
+            .map_or(&[][..], |(_, _, strips)| strips.as_slice());
+        let mut fresh = 0usize;
+        let image = bitmap.strips(
+            old,
+            |img| img.as_bytes(0),
+            |w, h, data| {
+                fresh += data.len();
+                let buf = image::RgbaImage::from_raw(w, h, data).context("Invalid bitmap")?;
+                Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+            },
+        )?;
+        log::trace!(
+            "Live raster page={} partial={} export={:.1}ms draw={:.1}ms patched={} strips={} new_bytes={}",
+            index + 1,
+            bitmap.reused,
+            raster_start.duration_since(start).as_secs_f64() * 1000.,
+            raster_start.elapsed().as_secs_f64() * 1000.,
+            bitmap.patched,
+            image.len(),
+            fresh
+        );
+        if verify
+            && fresh != 0
+            && let Some(scene) = &mut bitmap.scene
+        {
+            scene.sheet = None;
+        }
+        // Different SVG can still produce identical pixels.
+        let frame = (fresh != 0).then_some((bitmap.size, image));
+        Ok((total, hash, frame, bitmap.scene.map(Arc::from), None))
+    }
+}
+
+struct Pending {
+    target: Target,
+    start: Instant,
+    task: Task<Result<Rendered>>,
+}
+
+struct Page {
+    revision: u64,
+    resolution: u32,
+    hash: u64,
+    scene: Option<Arc<pages::Scene>>,
+    image: Strips,
+    painted: Cell<bool>,
+    provisional: bool,
+    paper: Option<Paper>,
+}
+
+impl Page {
+    fn bytes(&self) -> usize {
+        self.image
+            .iter()
+            .map(|s| s.image.as_bytes(0).map_or(0, <[u8]>::len))
+            .sum()
+    }
+    fn release(&self, next: Option<&Page>, cx: &mut App) {
+        for strip in &self.image {
+            if next.is_none_or(|p| {
+                !p.image
+                    .iter()
+                    .any(|new| Arc::ptr_eq(&strip.image, &new.image))
+            }) {
+                cx.drop_image(strip.image.clone(), None);
+            }
+        }
+    }
+}
+
+pub(super) struct Live {
+    origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
+    window: Option<gpui::AnyWindowHandle>,
+    viewport: Bounds<Pixels>,
+    scale: f32,
+    layout: Layout,
+    pages: BTreeMap<usize, Page>,
+    preferred: Option<usize>,
+    sheet: Option<Arc<Sheet>>,
+    confirm: Option<(pages::PageBatch, Task<()>)>,
+    hint: Option<Hint>,
+    anchor: Option<Anchor>,
+    probes: delta::Probes,
+    revision: u64,
+    rendering: Option<Task<()>>,
+    batch: Option<(pages::PageBatch, Task<()>)>,
+    prefetch: Option<Task<()>>,
+    _socket: Option<Task<()>>,
+    idle_page: Arc<Mutex<Option<RenderJob>>>,
+    clicked: Option<Instant>,
+    click_context: Option<RecentClick>,
+    sender: smol::channel::Sender<Lookup>,
+    reading_page: Arc<AtomicUsize>,
+    cell_request: Option<Instant>,
+    ripple: Option<pages::Ripple>,
+    session: Option<Session>,
+    source: PathBuf,
+    visible: bool,
+    ready: Cell<Option<smol::channel::Sender<()>>>,
+    last_cursor: Option<(PathBuf, lsp::Position, u64)>,
+    follow: bool,
+    pending: Option<(usize, f32, f32)>,
+    // Keep the page-space source anchor after the scroll has completed.
+    cursor: Option<(usize, f32, f32)>,
+    failure: Option<SharedString>,
+    issue: Option<LiveIssue>,
+    drag: Option<(f32, f32)>,
+    reading: Reading,
+    pdf: PdfWorker,
+    restore_position: Option<pages::Bookmark>,
+    history: pages::History,
+    last_bar: Option<(usize, usize, u32, bool, bool, bool)>,
+    reveal_until: Option<Instant>,
+}
+
+pub(super) async fn connect(
+    port: u16,
+) -> Result<async_tungstenite::WebSocketStream<smol::net::TcpStream>> {
+    let tcp = smol::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    tcp.set_nodelay(true)?;
+    Ok(
+        async_tungstenite::client_async(format!("ws://127.0.0.1:{port}/"), tcp)
+            .await?
+            .0,
+    )
+}
+
+struct RecentClick {
+    at: Instant,
+    hit: Arc<OnceLock<delta::Click>>,
+    handled: Cell<bool>,
+}
+
+enum Lookup {
+    Click {
+        index: usize,
+        x: f32,
+        y: f32,
+        hit: Arc<OnceLock<delta::Click>>,
+    },
+    Cell {
+        id: Instant,
+        page: usize,
+        other: Option<usize>,
+        hint: delta::CellHint,
+    },
+}
+
+enum Update {
+    Changed(Option<Pending>, Option<usize>, bool, Option<Arc<Sheet>>),
+    Unchanged,
+    Jump((usize, f32, f32), Option<Arc<Sheet>>),
+    Cell(Instant, Option<(usize, f32, f32)>),
+}
+
+// Read the socket off the window thread. Once Tinymist has compiled an edit,
+// the first visible page can start exporting while GPUI is still handling
+// input. Keep at most one prepared job. No polling or additional LSP session.
+async fn watch(
+    port: u16,
+    requests: smol::channel::Receiver<Lookup>,
+    reading_page: Arc<AtomicUsize>,
+    updates: smol::channel::Sender<Update>,
+    idle: Arc<Mutex<Option<RenderJob>>>,
+    executor: gpui::BackgroundExecutor,
+) {
+    use async_tungstenite::tungstenite::Message;
+    use futures::{FutureExt as _, StreamExt as _};
+
+    for attempt in 0..4 {
+        if attempt > 0 {
+            executor.timer(Duration::from_millis(250 * attempt)).await;
+        }
+        let result: Result<()> = async {
+            let mut socket = connect(port).await?;
+            let mut store = delta::Store::default();
+            let mut last_resync: Option<Instant> = None;
+            let mut missing_page = None;
+            socket.send(Message::Text("current".into())).await?;
+            loop {
+                let incoming = futures::select_biased! {
+                    request = requests.recv().fuse() => {
+                        let Ok(request) = request else { return Ok(()) };
+                        // Scrolled / prefetched pages may have only pixels on
+                        // the UI thread. Resolve text from the socket's existing
+                        // document before a showDocument reply can arrive.
+                        match request {
+                            Lookup::Click { index, x, y, hit } => {
+                                let _ = hit.set(store.page(index).map(|s| s.nearby(x,y)).unwrap_or_default());
+                                let pos = json!({"page_no":index+1,"x":x,"y":y});
+                                socket.send(Message::Text(format!("src-point {pos}").into())).await?;
+                            }
+                            Lookup::Cell { id, page, other, hint } => {
+                                let found = std::iter::once(page).chain(other)
+                                    .find_map(|i| store.page(i)?.locate_cell(&hint));
+                                if updates.send(Update::Cell(id, found)).await.is_err() { return Ok(()) }
+                            }
+                        }
+                        continue;
+                    }
+                    incoming = socket.next().fuse() => incoming,
+                };
+                let data = incoming.context("Preview disconnected")??;
+                ensure!(!data.is_close(), "Preview closed");
+                let raw = data.into_data();
+                let mut resync = false;
+                let update = if raw.starts_with(b"diff-v1,") || raw.starts_with(b"new,") {
+                    // Merge every message in order, including retirements on a cursor-only frame.
+                    if let Some(index) = idle
+                        .try_lock()
+                        .ok()
+                        .and_then(|slot| slot.as_ref().map(|j| j.target.index))
+                    {
+                        store.focus = index;
+                    }
+                    if store.apply(&raw) {
+                        Update::Unchanged
+                    } else {
+                        let job = idle.try_lock().ok().and_then(|mut slot| slot.take());
+                        let preferred = store.history.preferred();
+                        let eager =
+                            job.filter(|job| preferred.is_none_or(|i| i == job.target.index));
+                        let index = preferred
+                            .or_else(|| eager.as_ref().map(|job| job.target.index))
+                            .unwrap_or(store.focus);
+                        let sheet = store.page(index);
+                        // After moving outside a large document's retained pages,
+                        // request a full state once on the first local edit. Scrolls
+                        // alone never cause a document download.
+                        if sheet.is_some() && missing_page == Some(index) {
+                            missing_page = None;
+                        }
+                        if sheet.is_none()
+                            && store.sparse
+                            && eager.is_some()
+                            && preferred == Some(index)
+                            && raw.starts_with(b"diff-v1,")
+                            && missing_page != Some(index)
+                            && last_resync.is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+                        {
+                            store.focus = index;
+                            missing_page = Some(index);
+                            resync = true;
+                        }
+                        Update::Changed(
+                            eager.map(|mut job| {
+                                job.target.revision += 1;
+                                job.sheet = sheet.clone();
+                                job.start(&executor)
+                            }),
+                            preferred,
+                            store.history.only_one(),
+                            sheet,
+                        )
+                    }
+                } else if let Some(pos) = pages::parse_jump(&raw, reading_page.load(Ordering::Relaxed)) {
+                    Update::Jump(pos, store.page(pos.0))
+                } else {
+                    continue;
+                };
+                drop(raw);
+                if updates.send(update).await.is_err() {
+                    return Ok(());
+                }
+                if resync {
+                    // Never hold up the current SVG render for a future edit.
+                    socket.send(Message::Text("current".into())).await?;
+                    last_resync = Some(Instant::now());
+                }
+            }
+        }
+        .await;
+        if result.is_ok() || requests.is_closed() {
+            return;
+        }
+        log::debug!("Typst preview socket: {:?}", result.err());
+    }
+}
+
+impl Live {
+    pub(super) fn new(
+        session: Option<Session>,
+        source: PathBuf,
+        port: u16,
+        ready: Option<smol::channel::Sender<()>>,
+        follow: bool,
+        origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
+        edit: Option<smol::channel::Sender<String>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (sender, receiver) = smol::channel::bounded::<Lookup>(8);
+        let reading_page = Arc::new(AtomicUsize::new(0));
+        let (updates, events) = smol::channel::bounded(4);
+        let idle_page = Arc::new(Mutex::new(None));
+        let task = session.as_ref().map(|_| {
+            let worker = cx.background_spawn(watch(
+                port,
+                receiver,
+                reading_page.clone(),
+                updates,
+                idle_page.clone(),
+                cx.background_executor().clone(),
+            ));
+            cx.spawn(async move |this, cx| {
+                let _worker = worker;
+                while let Ok(update) = events.recv().await {
+                    if this
+                        .update(cx, |view, cx| view.receive(update, cx))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                this.update(cx, |view, cx| {
+                    view.error("Tinymist disconnected. Refresh the preview.", cx);
+                })
+                .ok();
+            })
+        });
+        cx.on_release(|v, cx| {
+            for (_, p) in std::mem::take(&mut v.pages) {
+                p.release(None, cx);
+            }
+        })
+        .detach();
+        Self {
+            origin,
+            window: None,
+            viewport: Bounds::default(),
+            scale: 1.,
+            layout: Layout::new(),
+            pages: BTreeMap::new(),
+            preferred: None,
+            sheet: None,
+            confirm: None,
+            hint: None,
+            anchor: None,
+            probes: delta::Probes::default(),
+            revision: u64::from(session.is_none()),
+            rendering: None,
+            batch: None,
+            prefetch: None,
+            _socket: task,
+            idle_page,
+            clicked: None,
+            click_context: None,
+            reading_page,
+            cell_request: None,
+            ripple: None,
+            sender,
+            session,
+            source,
+            visible: true,
+            ready: Cell::new(ready),
+            last_cursor: None,
+            follow,
+            pending: None,
+            cursor: None,
+            failure: None,
+            issue: None,
+            drag: None,
+            restore_position: None,
+            history: Default::default(),
+            last_bar: None,
+            reveal_until: None,
+            reading: Reading::new(edit, cx),
+            pdf: PdfWorker::new(cx.background_executor()),
+        }
+    }
+    pub(super) fn visible(&self) -> bool {
+        self.visible
+    }
+    pub(super) fn hide(&mut self) {
+        self.pdf.invalidate();
+        self.batch = None;
+        self.prefetch = None;
+        self.set_idle_page(None);
+        self.last_cursor = None;
+        self.click_context = None;
+        self.clicked = None;
+        self.visible = false;
+        self.anchor = None;
+        self.hint = None;
+        self.sheet = None;
+        self.confirm = None;
+        self.window = None;
+        self.pending = None;
+        self.cursor = None;
+        self.drag = None;
+    }
+    pub(super) fn unanswered_source(&self) -> Option<&PathBuf> {
+        let (path, _, rev) = self.last_cursor.as_ref()?;
+        (*rev == self.revision && *path != self.source && self.probes.wait(Instant::now()))
+            .then_some(path)
+    }
+    pub(super) fn has_anchor(&self) -> bool {
+        self.anchor.is_some()
+    }
+    pub(super) fn request_cursor(
+        &mut self,
+        path: &PathBuf,
+        pos: lsp::Position,
+        hint: Hint,
+        local_only: bool,
+        once: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if (!self.follow && !once)
+            || !self.visible
+            || self.paused()
+            || self.ready.get_mut().is_some()
+        {
+            return false;
+        }
+        if once {
+            self.last_cursor = None;
+            self.clicked = None;
+            self.cursor = None;
+            self.reveal_until = Some(Instant::now() + Duration::from_secs(2));
+        }
+        if self.cursor.is_some()
+            && self
+                .last_cursor
+                .as_ref()
+                .is_some_and(|(p, loc, rev)| p == path && *loc == pos && *rev == self.revision)
+        {
+            return false;
+        }
+        let same_line = self.last_cursor.as_ref().is_some_and(|(p, old, rev)| {
+            p == path && old.line == pos.line && *rev == self.revision
+        });
+        let same_file = self
+            .last_cursor
+            .as_ref()
+            .is_some_and(|(p, _, rev)| p == path && *rev == self.revision);
+        if same_line
+            && let Some(point) = self
+                .anchor
+                .as_ref()
+                .and_then(|a| a.moved(&hint, pos.character))
+        {
+            self.last_cursor = Some((path.clone(), pos, self.revision));
+            self.hint = Some(hint);
+            self.show_cursor(point, cx);
+            return false;
+        }
+        if local_only {
+            return true;
+        }
+        self.last_cursor = Some((path.clone(), pos, self.revision));
+        self.cell_request = None;
+        if let Some(cell) = hint.cell() {
+            let id = Instant::now();
+            let page = self.layout.current();
+            let other = self.layout.visible().map(|r| r.index).find(|i| *i != page);
+            if self
+                .sender
+                .try_send(Lookup::Cell {
+                    id,
+                    page,
+                    other,
+                    hint: cell,
+                })
+                .is_ok()
+            {
+                self.cell_request = Some(id);
+                self.anchor = None;
+                self.hint = None;
+                self.pending = None;
+                self.cursor = None;
+                return false;
+            }
+        }
+        self.probes.sent(Instant::now(), same_file);
+        self.hint = Some(hint);
+        self.anchor = None;
+        true
+    }
+    pub(super) fn follow(&mut self, value: bool) {
+        self.reveal_until = None;
+        self.last_cursor = None;
+        self.follow = value;
+        self.hint = None;
+        self.anchor = None;
+        self.pending = None;
+        self.cursor = None;
+    }
+    pub(super) fn click_context(&self) -> Option<&delta::Click> {
+        // The editor and the preview subscribe to the same project event.
+        // Neither subscriber should depend on which one happens to run first.
+        let click = self.click_context.as_ref()?;
+        if !self.visible || self.paused() || click.at.elapsed() > Duration::from_secs(2) {
+            return None;
+        }
+        let hit = click.hit.get()?;
+        (!click.handled.replace(true)).then_some(hit)
+    }
+    pub(super) fn take_click(&mut self) -> bool {
+        self.visible
+            && self
+                .clicked
+                .take()
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+    }
+    pub(super) fn has_issue(&self) -> bool {
+        self.issue.is_some()
+    }
+
+    fn paused(&self) -> bool {
+        self.issue.is_some()
+            || (self.session.is_some()
+                && (self.failure.is_some() || (self.revision == 0 && !self.pages.is_empty())))
+    }
+
+    // A manual refresh (or server restart) can itself encounter the
+    // compile error. Keep the current surface until its successor mounts.
+    pub(super) fn suspend_for_restart(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.session.is_none() || self.pages.is_empty() {
+            return false;
+        }
+        self._socket = None;
+        self.rendering = None;
+        self.error("Restarting Tinymist…", cx);
+        true
+    }
+
+    pub(super) fn take_display(&mut self, old: &mut Self) {
+        if old.source != self.source || old.session.is_none() {
+            return;
+        }
+        self.layout = std::mem::take(&mut old.layout);
+        self.pages = std::mem::take(&mut old.pages);
+        // Reuse image handles only. Source maps and revision numbers
+        // belong to the previous preview session.
+        for page in self.pages.values_mut() {
+            page.revision = 0;
+            page.scene = None;
+            page.paper = None;
+            page.provisional = false;
+        }
+    }
+
+    fn hold_preview(&mut self) {
+        self.set_idle_page(None);
+        self.prefetch = None;
+        self.batch = None;
+        self.confirm = None;
+        self.pending = None;
+        self.click_context = None;
+        self.clicked = None;
+        self.cursor = None;
+        self.anchor = None;
+        self.last_cursor = None;
+        self.reveal_until = None;
+        self.layout.clamp_cached(&self.pages);
+    }
+
+    pub(super) fn set_issue(&mut self, issue: Option<LiveIssue>, cx: &mut Context<Self>) -> bool {
+        if self.issue == issue {
+            return false;
+        }
+        let recovered = issue.is_none();
+        self.issue = issue;
+        if recovered {
+            // Restoring the exact text can produce an unchanged socket
+            // frame. Resume even if that frame preceded the diagnostic.
+            self.failure = None;
+            self.refresh(cx);
+        } else {
+            self.rendering = None;
+            self.hold_preview();
+        }
+        cx.notify();
+        recovered
+    }
+
+    pub(super) fn error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.failure = Some(message.into());
+        if self.session.is_some() {
+            self.hold_preview();
+        }
+        cx.notify();
+    }
+    fn show_cursor(&mut self, pos: (usize, f32, f32), cx: &mut Context<Self>) {
+        if self.cursor != Some(pos) {
+            let previous = self
+                .ripple
+                .take()
+                .filter(|_| self.cursor.is_some_and(|p| p.0 == pos.0));
+            self.cursor = Some(pos);
+            if self.pages.contains_key(&pos.0) {
+                self.ripple = Some(pages::Ripple::moved(previous, Instant::now()));
+            }
+            cx.notify();
+        }
+        self.pending = Some(pos);
+        self.apply_jump(cx);
+    }
+    fn apply_jump(&mut self, cx: &mut Context<Self>) {
+        if let Some((index, x, y)) = self.pending
+            && self.layout.width > 0.
+            && index < self.layout.total
+        {
+            let old = (self.layout.x, self.layout.y);
+            self.layout.jump(index, x, y);
+            if self.pages.contains_key(&index) {
+                self.pending = None;
+                // Start at arrival even if exporting a cold page took >400ms.
+                if self.ripple.is_none() {
+                    self.ripple = Some(pages::Ripple::moved(None, Instant::now()));
+                }
+            }
+            log::debug!("Live jump page {}", index + 1);
+            if old != (self.layout.x, self.layout.y) {
+                self.batch = None;
+                self.refresh(cx);
+                cx.notify();
+            }
+        }
+    }
+    fn request_paint(&self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(handle) = self.window else { return };
+        // Request a normal paint on the window currently showing this page.
+        // Windows can merge this with the editor's pending paint. GPUI still
+        // owns the frame rate, layout, focus and presentation.
+        let _ = handle.update(cx, |_, window, _| {
+            use windows::Win32::{Foundation::HWND, Graphics::Gdi::InvalidateRect};
+            if let Ok(handle) = HasWindowHandle::window_handle(window)
+                && let RawWindowHandle::Win32(raw) = handle.as_raw()
+            {
+                // SAFETY: Only invalidate our own live HWND on the UI thread.
+                // A normal GPUI frame will still run if the request fails.
+                unsafe {
+                    let _ = InvalidateRect(Some(HWND(raw.hwnd.get() as *mut _)), None, false);
+                }
+            }
+        });
+    }
+    fn resolution(&self) -> u32 {
+        // Quantise by 32 physical pixels to avoid rerasterizing on every
+        // single pixel of a split-pane resize.
+        ((self.layout.width() * self.scale).ceil() as u32)
+            .clamp(32, 3072)
+            .next_multiple_of(32)
+    }
+    fn next(&self, prepare: bool) -> Option<Target> {
+        if !self.visible
+            || self.paused()
+            || self.revision == 0
+            || self.layout.width <= 0.
+            || self.layout.height <= 0.
+        {
+            return None;
+        }
+        let width = self.resolution();
+        self.layout
+            .visible()
+            .filter_map(|p| {
+                let old = self.pages.get(&p.index);
+                if !prepare
+                    && let Some(page) = old
+                    && page.resolution == width
+                    && (!page.provisional || self.confirm.is_some())
+                    && (page.revision == self.revision
+                        || self
+                            .batch
+                            .as_ref()
+                            .is_some_and(|(b, _)| b.waits(p.index, page.revision)))
+                {
+                    return None;
+                }
+                // Keep oldest-first scheduling and the first visible page on ties.
+                let age = if prepare && self.batch.is_some() {
+                    None
+                } else {
+                    old.map(|page| page.revision)
+                };
+                let area = (p.top + p.height).min(self.layout.height) - p.top.max(0.);
+                Some((
+                    age,
+                    self.preferred != Some(p.index),
+                    -(area as i32),
+                    p.index,
+                ))
+            })
+            .min()
+            .map(|(_, _, _, index)| Target {
+                index,
+                width,
+                revision: self.revision,
+            })
+    }
+    fn job(&mut self, prepare: bool) -> Option<RenderJob> {
+        let target = self.next(prepare)?;
+        let previous = self
+            .pages
+            .get(&target.index)
+            .filter(|p| p.resolution == target.width)
+            .map(|p| (p.hash, p.scene.clone(), p.image.clone()));
+        Some(RenderJob {
+            target,
+            server: self.session.as_ref().map(|s| Arc::downgrade(&s.server)),
+            path: self.source.clone(),
+            sheet: self
+                .sheet
+                .as_ref()
+                .filter(|s| s.index == target.index)
+                .cloned(),
+            verify: !prepare
+                && self.confirm.is_none()
+                && self
+                    .pages
+                    .get(&target.index)
+                    .is_some_and(|p| p.provisional && p.revision == target.revision),
+            saved_pdf: self.session.is_none().then(|| self.pdf.clone()),
+            previous,
+        })
+    }
+
+    fn second_visible(&self, first: Target) -> Option<RenderJob> {
+        // Only a cold scroll can overlap two exports. Keep edits, verification
+        // and re-zoom work serial so the first page remains responsive.
+        if self.batch.is_some() || self.confirm.is_some() || self.pages.contains_key(&first.index) {
+            return None;
+        }
+        let server = Arc::downgrade(&self.session.as_ref()?.server);
+        let index = self.layout.visible_pair(
+            first.index,
+            first.width,
+            self.pages.values().map(Page::bytes).sum(),
+        )?;
+        if self.pages.contains_key(&index) {
+            return None;
+        }
+        Some(RenderJob {
+            target: Target { index, ..first },
+            server: Some(server),
+            path: self.source.clone(),
+            previous: None,
+            sheet: self.sheet.as_ref().filter(|s| s.index == index).cloned(),
+            saved_pdf: None,
+            verify: false,
+        })
+    }
+
+    fn set_idle_page(&self, job: Option<RenderJob>) {
+        if let Ok(mut page) = self.idle_page.lock() {
+            *page = job;
+        }
+    }
+
+    fn prepare_edit(&mut self) {
+        if self.session.is_some() && !self.paused() && !self.pages.is_empty() {
+            // Only share the most visible page's existing Arc handles. No
+            // image copies, new processes or background polling while idle.
+            let job = self.job(true);
+            self.set_idle_page(job);
+        }
+    }
+
+    fn batch_neighbors(&mut self, primary: Option<usize>, cx: &mut Context<Self>) {
+        let previous = self.batch.take().map(|(b, _)| b);
+        let Some(index) = primary.filter(|_| self.visible && self.failure.is_none()) else {
+            return;
+        };
+        let Some((first, end)) = self.layout.visible_span() else {
+            return;
+        };
+        if first.index == end || !(first.index..=end).contains(&index) {
+            return;
+        }
+        let now = Instant::now();
+        let batch = pages::PageBatch::start(previous, index, self.revision, now);
+        let delay = batch.delay(now);
+        if delay.is_zero()
+            || !(first.index..=end).any(|i| {
+                self.pages
+                    .get(&i)
+                    .is_some_and(|old| batch.waits(i, old.revision))
+            })
+        {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |v, cx| {
+                v.batch = None;
+                v.refresh(cx);
+            })
+            .ok();
+        });
+        self.batch = Some((batch, task));
+    }
+
+    // The final export also covers changes that are absent from the
+    // vector stream. Coalesce checks while typing, but cap their delay.
+    fn confirm_patch(&mut self, index: usize, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let batch = pages::PageBatch::start(
+            self.confirm.take().map(|(b, _)| b),
+            index,
+            self.revision,
+            now,
+        );
+        let delay = batch.delay(now);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |v, cx| {
+                v.confirm = None;
+                v.refresh(cx);
+            })
+            .ok();
+        });
+        self.confirm = Some((batch, task));
+    }
+    fn receive(&mut self, update: Update, cx: &mut Context<Self>) {
+        let pending = match update {
+            Update::Cell(id, found) => {
+                if self.cell_request != Some(id)
+                    || !self.visible
+                    || self.paused()
+                    || self
+                        .last_cursor
+                        .as_ref()
+                        .is_none_or(|(_, _, rev)| *rev != self.revision)
+                {
+                    return;
+                }
+                let reveal = self
+                    .reveal_until
+                    .take()
+                    .is_some_and(|end| Instant::now() < end);
+                if (self.follow || reveal)
+                    && let Some(pos) = found
+                {
+                    if reveal {
+                        self.history.record(self.layout.bookmark());
+                    }
+                    self.show_cursor(pos, cx);
+                }
+                return;
+            }
+            Update::Jump(pos, sheet) => {
+                if self.cell_request.is_some() || self.last_cursor.is_none() {
+                    return;
+                }
+                self.probes.reply();
+                if self.paused() {
+                    return;
+                }
+                let reveal = self
+                    .reveal_until
+                    .take()
+                    .is_some_and(|end| Instant::now() < end);
+                if (self.follow || reveal)
+                    && self.visible
+                    && self
+                        .clicked
+                        .is_none_or(|t| t.elapsed() > Duration::from_millis(200))
+                {
+                    let located = sheet.as_ref().and_then(|s| {
+                        s.locate(
+                            pos,
+                            self.hint.as_ref()?,
+                            self.last_cursor.as_ref()?.1.character,
+                        )
+                    });
+                    let point = if let Some((point, anchor)) = located {
+                        self.anchor = Some(anchor);
+                        point
+                    } else {
+                        self.anchor = None;
+                        pos
+                    };
+                    if reveal {
+                        self.history.record(self.layout.bookmark());
+                    }
+                    self.show_cursor(point, cx);
+                }
+                return;
+            }
+            Update::Unchanged
+                if self.failure.is_none()
+                    && self.revision != 0
+                    && (!self.pages.is_empty() || self.rendering.is_some()) =>
+            {
+                log::trace!("Live unchanged cursor frame");
+                return;
+            }
+            Update::Unchanged => {
+                self.sheet = None;
+                self.batch = None;
+                None
+            }
+            Update::Changed(pending, preferred, single, sheet) => {
+                self.sheet = sheet;
+                self.anchor = None;
+                self.batch_neighbors(preferred.filter(|_| single), cx);
+                self.preferred = preferred;
+                pending
+            }
+        };
+        self.pdf.invalidate();
+        self.reading.invalidate();
+        self.prefetch = None;
+        if self.reading.find.is_some() {
+            cx.notify();
+        }
+        for p in self.pages.values_mut() {
+            p.paper = None;
+        }
+        self.revision += 1;
+        if self.failure.take().is_some() {
+            cx.notify();
+        }
+        self.start_render(pending, cx);
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.paused() {
+            self.layout.clamp_cached(&self.pages);
+            return;
+        }
+        self.start_render(None, cx);
+    }
+
+    fn start_render(&mut self, pending: Option<Pending>, cx: &mut Context<Self>) {
+        if self.rendering.is_some() {
+            return;
+        }
+        let Some(target) = self.next(false) else {
+            self.prepare_edit();
+            return;
+        };
+        // A scroll, resize or newer update may have overtaken the worker.
+        // Fall back to the normal visible-page queue in that case.
+        let mut pending = pending.filter(|p| p.target == target);
+        self.set_idle_page(None);
+        self.rendering = Some(cx.spawn(async move |this, cx| {
+            let mut failures = 0;
+            let mut skipped = std::collections::BTreeSet::new();
+            loop {
+                // Layout, scale or revision may have changed while the first
+                // response was in flight. Drop obsolete second-page work.
+                if let Some(p) = pending.as_ref()
+                    && !this
+                        .update(cx, |v, _| v.next(false) == Some(p.target))
+                        .unwrap_or(false)
+                {
+                    pending = None;
+                }
+                let queued = pending.is_some();
+                let work = if let Some(work) = pending.take() {
+                    work
+                } else {
+                    let Ok(Some((job, second))) = this.update(cx, |v, _| {
+                        let job = v.job(false)?;
+                        let second = if failures == 0 {
+                            v.second_visible(job.target)
+                        } else {
+                            None
+                        };
+                        Some((job, second))
+                    }) else {
+                        break;
+                    };
+                    let primary = job.start(cx.background_executor());
+                    pending = second.map(|j| j.start(cx.background_executor()));
+                    primary
+                };
+                let Target {
+                    index,
+                    width,
+                    revision,
+                } = work.target;
+                let start = work.start;
+                log::trace!("Live export rev={revision} queued={queued}");
+                let (total, hash, image, scene, paper) = match work.task.await {
+                    Ok(data) => {
+                        failures = 0;
+                        data
+                    }
+                    Err(e) => {
+                        if this
+                            .update(cx, |v, _| {
+                                v.revision != revision || !v.visible || v.resolution() != width
+                            })
+                            .unwrap_or(false)
+                        {
+                            failures = 0;
+                            continue;
+                        }
+                        failures += 1;
+                        log::debug!("Live page export: {e}");
+                        if failures >= 3 {
+                            this.update(cx, |v, cx| {
+                                v.error(
+                                    if v.session.is_some() {
+                                        "Cannot render this revision."
+                                    } else {
+                                        "Cannot load this PDF page. Refresh the preview."
+                                    },
+                                    cx,
+                                )
+                            })
+                            .ok();
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(150 * failures))
+                            .await;
+                        continue;
+                    }
+                };
+                let mut empty = false;
+                if this
+                    .update(cx, |v, cx| {
+                        if !v.visible || width != v.resolution() {
+                            return;
+                        }
+                        if delta::skip_result(
+                            revision,
+                            v.revision,
+                            total,
+                            v.layout.total,
+                            v.pages.contains_key(&index),
+                            skipped.contains(&index),
+                        ) {
+                            skipped.insert(index);
+                            log::trace!("Live skipped rev={revision} latest={}", v.revision);
+                            return;
+                        }
+                        skipped.remove(&index);
+                        let provisional = scene.as_ref().is_some_and(|s| s.provisional);
+                        if provisional {
+                            v.confirm_patch(index, cx);
+                        }
+                        if total == 0 {
+                            empty = true;
+                            v.error("The document has no pages.", cx);
+                            return;
+                        }
+                        let count_changed = v.layout.total != total;
+                        v.layout.set_count(total);
+                        if v.failure.take().is_some() {
+                            cx.notify();
+                        }
+                        if let Some((size, image)) = image {
+                            let anchor = v.layout.visible().next();
+                            v.layout.set_size(index, size);
+                            if let Some(anchor) = anchor {
+                                v.layout.y = v.layout.top(anchor.index) - anchor.top;
+                            }
+                            if let Some(old) = v.pages.insert(
+                                index,
+                                Page {
+                                    revision,
+                                    resolution: width,
+                                    hash,
+                                    scene,
+                                    image,
+                                    painted: Cell::new(false),
+                                    provisional,
+                                    paper,
+                                },
+                            ) {
+                                old.release(v.pages.get(&index), cx);
+                            }
+                            log::trace!(
+                                "Live rendered page {}/{} width={} rev={} in {:.1}ms",
+                                index + 1,
+                                total,
+                                width,
+                                revision,
+                                start.elapsed().as_secs_f64() * 1000.
+                            );
+                            v.request_paint(cx);
+                        } else if let Some(page) = v.pages.get_mut(&index) {
+                            page.revision = revision;
+                            page.hash = hash;
+                            page.scene = scene;
+                            page.provisional = provisional;
+                        }
+                        if count_changed {
+                            v.batch = None;
+                            cx.notify();
+                        }
+                        if let Some(pos) = v.restore_position.take() {
+                            v.layout.restore(pos);
+                        }
+                        v.layout.clamp();
+                        v.evict(cx);
+                        v.apply_jump(cx);
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                if empty {
+                    break;
+                }
+            }
+            this.update(cx, |v, _| {
+                v.rendering = None;
+                v.prepare_edit();
+            })
+            .ok();
+        }));
+    }
+    fn evict(&mut self, cx: &mut Context<Self>) {
+        let (first, end) = self.layout.cache_span(&self.pages);
+        let mut retained = 0;
+        self.pages.retain(|&index, p| {
+            let keep =
+                index < self.layout.total && index >= first.saturating_sub(1) && index <= end + 1;
+            if keep {
+                // Keep parsed data for at most two visible pages. Adjacent
+                // pages retain only their display bitmap.
+                if index < first || index > end.min(first + 1) {
+                    p.scene = None;
+                }
+                retained += p.bytes();
+            } else {
+                p.release(None, cx);
+            }
+            keep
+        });
+        if retained > MAX_CACHE {
+            self.pages.retain(|&index, p| {
+                if index < first || index > end {
+                    p.release(None, cx);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
+
+    pub(super) fn single_page(&self) -> u32 {
+        self.layout.single_page()
+    }
+    pub(super) fn compact(&self) -> bool {
+        self.layout.width < 600.
+    }
+    pub(super) fn bar(&self) -> (usize, usize, u32, bool, bool) {
+        let index = self.layout.current();
+        let (back, forward) = self.history.available();
+        let percent = (75. * self.layout.width() / self.layout.size(index).w).round() as u32;
+        (index + 1, self.layout.total, percent, back, forward)
+    }
+    pub(super) fn fit(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let i = self.layout.current();
+        let zoom = match kind {
+            "in" => self.layout.zoom * 1.2,
+            "out" => self.layout.zoom / 1.2,
+            "page" => self.layout.fit_zoom(i),
+            "actual" => self.layout.size(i).w * 4. / 3. * self.layout.zoom / self.layout.width(),
+            _ => 1.,
+        };
+        self.zoom(zoom / self.layout.zoom, None, cx);
+        if kind == "page" {
+            self.layout.y = self.layout.top(i);
+            self.scrolled(cx);
+        }
+    }
+    pub(super) fn travel(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(pos) = self.history.step(forward, self.layout.bookmark()) {
+            let l = &mut self.layout;
+            l.resize(l.width, l.height, pos.zoom, (0., 0.));
+            l.restore(pos);
+            self.scrolled(cx);
+        }
+    }
+    pub(super) fn zoom(&mut self, factor: f32, anchor: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        self.prefetch = None;
+        let l = &mut self.layout;
+        l.resize(
+            l.width,
+            l.height,
+            l.zoom * factor,
+            anchor.unwrap_or((l.width * 0.5, l.height * 0.5)),
+        );
+        self.pending = None;
+        self.refresh(cx);
+        cx.notify();
+    }
+    fn pos(&self, p: Point<Pixels>) -> (f32, f32) {
+        (
+            (p.x - self.viewport.origin.x).into(),
+            (p.y - self.viewport.origin.y).into(),
+        )
+    }
+    fn wheel(&mut self, e: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = e.delta.pixel_delta(px(38.));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if e.modifiers.control {
+            self.zoom((dy / 400.).exp(), Some(self.pos(e.position)), cx);
+        } else {
+            let previous = self.layout.y;
+            if e.modifiers.shift && dx == 0. {
+                self.layout.x -= dy;
+            } else {
+                self.layout.x -= dx;
+                self.layout.y -= dy;
+            }
+            self.scrolled(cx);
+            if self.session.is_some() && self.layout.y != previous && self.layout.total > 2 {
+                self.prefetch_neighbor(self.layout.y > previous, cx);
+            }
+        }
+        cx.stop_propagation();
+    }
+    // A settled scroll may warm one following page. Never run an idle loop
+    // or hold an extra parsed SVG. Visible pages and new edits take priority.
+    fn prefetch_neighbor(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.prefetch = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(95))
+                .await;
+            let Ok(Some(job)) = this.update(cx, |v, _| {
+                if !v.visible || v.rendering.is_some() || v.paused() {
+                    return None;
+                }
+                let width = v.resolution();
+                let retained = v.pages.values().map(Page::bytes).sum();
+                let index = v.layout.neighbor(forward, width, retained)?;
+                if v.pages
+                    .get(&index)
+                    .is_some_and(|p| p.revision == v.revision && p.resolution == width)
+                {
+                    return None;
+                }
+                Some(RenderJob {
+                    target: Target {
+                        index,
+                        width,
+                        revision: v.revision,
+                    },
+                    path: v.source.clone(),
+                    sheet: None,
+                    verify: false,
+                    saved_pdf: None,
+                    server: Some(Arc::downgrade(&v.session.as_ref()?.server)),
+                    previous: None,
+                })
+            }) else {
+                return;
+            };
+            let Target {
+                index,
+                width,
+                revision,
+            } = job.target;
+            let Ok((count, hash, Some((size, image)), _, _)) =
+                job.start(cx.background_executor()).task.await
+            else {
+                return;
+            };
+            this.update(cx, |v, cx| {
+                if !v.visible
+                    || v.revision != revision
+                    || v.resolution() != width
+                    || v.layout.total != count
+                    || v.rendering.is_some()
+                    || v.layout.neighbor(forward, width, 0) != Some(index)
+                {
+                    return;
+                }
+                let page = Page {
+                    revision,
+                    resolution: width,
+                    hash,
+                    scene: None,
+                    image,
+                    painted: Cell::new(false),
+                    provisional: false,
+                    paper: None,
+                };
+                let retained: usize = v.pages.values().map(Page::bytes).sum();
+                let bytes = page.bytes();
+                if bytes > 8 * 1024 * 1024 || retained + bytes > MAX_CACHE {
+                    return;
+                }
+                let Some((first, end)) = v.layout.visible_span() else {
+                    return;
+                };
+                // Reuse the off-screen cache slot behind the reader, instead
+                // of retaining an extra full bitmap in both directions.
+                v.pages.retain(|&i, old| {
+                    let keep = i >= first.index && i <= end;
+                    if !keep {
+                        old.release(None, cx);
+                    }
+                    keep
+                });
+                v.layout.set_size(index, size);
+                v.layout.y = v.layout.top(first.index) - first.top;
+                v.layout.clamp();
+                if let Some(old) = v.pages.insert(index, page) {
+                    old.release(None, cx);
+                }
+                log::trace!("Live prefetched page={} rev={revision}", index + 1);
+            })
+            .ok();
+        }));
+    }
+    fn scrolled(&mut self, cx: &mut Context<Self>) {
+        self.reveal_until = None;
+        self.last_cursor = None;
+        self.batch = None;
+        self.prefetch = None;
+        self.pending = None;
+        self.layout.clamp();
+        if !self.paused() {
+            self.evict(cx);
+        }
+        self.refresh(cx);
+        cx.notify();
+    }
+    fn thumb(&self) -> (f32, f32) {
+        let h = self.layout.height;
+        let max = self.layout.max_y();
+        let len = (h * h / (h + max)).max(22.).min(h);
+        ((h - len) * self.layout.y / max.max(1.), len)
+    }
+    fn press(&mut self, e: &gpui::MouseDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.pos(e.position);
+        if x >= self.layout.width - 10. && self.layout.max_y() > 0. {
+            let (top, len) = self.thumb();
+            if y < top || y > top + len {
+                self.layout.y += if y < top { -0.9 } else { 0.9 } * self.layout.height;
+                self.scrolled(cx);
+            }
+            self.drag = Some((y, self.layout.y));
+            return;
+        }
+        if self.reading.pending.is_none()
+            && !self.paused()
+            && let Some((index, x, y)) = self.layout.hit(x, y)
+            && self
+                .pages
+                .get(&index)
+                .is_some_and(|p| p.revision == self.revision)
+        {
+            self.reading.anchor = Some((index, x, y));
+            self.reading.selection = None;
+            self.reading.want_copy = false;
+            if self.session.is_none() || e.modifiers.control {
+                win.focus(&self.reading.focus, cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+    fn jump_source(&mut self, index: usize, x: f32, y: f32, cx: &mut Context<Self>) {
+        {
+            // Zed opens window/showDocument in the active pane. Finish the mouse
+            // dispatch and restore the source pane before asking for the jump.
+            let (preview, owner) = self.origin.clone();
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                owner
+                    .update(cx, |_, win, cx| {
+                        let Some(preview) = preview.upgrade() else {
+                            return;
+                        };
+                        let p = preview.read(cx);
+                        if p.live
+                            .as_ref()
+                            .is_none_or(|v| v.entity_id() != view.entity_id())
+                        {
+                            return;
+                        }
+                        let workspace = p.workspace.upgrade();
+                        let editor = p.editor.upgrade().or_else(|| p.root_editor(cx));
+                        if let (Some(ws), Some(editor)) = (workspace, editor) {
+                            ws.update(cx, |ws, cx| ws.activate_item(&editor, true, true, win, cx));
+                        }
+                        view.update(cx, |v, cx| {
+                            let hit = Arc::new(OnceLock::new());
+                            if v.visible
+                                && v.sender
+                                    .try_send(Lookup::Click {
+                                        index,
+                                        x,
+                                        y,
+                                        hit: hit.clone(),
+                                    })
+                                    .is_ok()
+                            {
+                                v.last_cursor = None;
+                                let at = Instant::now();
+                                v.clicked = Some(at);
+                                v.click_context = Some(RecentClick {
+                                    at,
+                                    hit,
+                                    handled: Cell::new(false),
+                                });
+                                v.pending = None;
+                                if v.follow {
+                                    v.ripple = Some(pages::Ripple::moved(None, at));
+                                    v.cursor = Some((index, x, y));
+                                    cx.notify();
+                                }
+                                log::debug!("Live click page={} x={} y={}", index + 1, x, y);
+                            }
+                        })
+                        .ok();
+                    })
+                    .ok();
+            });
+        }
+    }
+    fn measure(&mut self, rect: Bounds<Pixels>, scale: f32, cx: &mut Context<Self>) {
+        if self.viewport == rect && self.scale == scale {
+            return;
+        }
+        self.batch = None;
+        self.viewport = rect;
+        self.scale = scale;
+        let l = &mut self.layout;
+        l.resize(
+            rect.size.width.into(),
+            rect.size.height.into(),
+            l.zoom,
+            (0., 0.),
+        );
+        self.apply_jump(cx);
+        self.refresh(cx);
+        cx.notify();
+    }
+    fn paint(&self, b: Bounds<Pixels>, win: &mut Window) {
+        let l = &self.layout;
+        for rect in l.visible() {
+            let origin = b.origin + point(px(l.left()), px(rect.top));
+            let area = Bounds::new(origin, size(px(l.width()), px(rect.height)));
+            if let Some(p) = self.pages.get(&rect.index) {
+                let Some(last) = p.image.last() else { continue };
+                let to_y =
+                    |row: usize| origin.y + px(rect.height * (row as f32 / last.rows.end as f32));
+                let mut ok = true;
+                for strip in &p.image {
+                    let y = to_y(strip.rows.start);
+                    let bounds = Bounds::new(
+                        point(origin.x, y),
+                        size(area.size.width, to_y(strip.rows.end) - y),
+                    );
+                    if win
+                        .paint_image(b, bounds, Default::default(), strip.image.clone(), 0, false)
+                        .log_err()
+                        .is_none()
+                    {
+                        ok = false;
+                    }
+                }
+                self.highlight(win, rect.index, origin, f32::from(area.size.width), p);
+                if let Some((x, y)) = l.cursor_on(rect.index, self.cursor)
+                    && let Some((radius, alpha)) =
+                        self.ripple.as_ref().and_then(pages::Ripple::frame)
+                {
+                    let ring = Bounds::new(
+                        origin + point(px(x - radius), px(y - radius)),
+                        size(px(2. * radius), px(2. * radius)),
+                    );
+                    win.paint_quad(gpui::quad(
+                        ring,
+                        px(radius),
+                        gpui::rgba(0),
+                        px(1.8),
+                        gpui::rgba(0x086bd600 | alpha),
+                        gpui::BorderStyle::Solid,
+                    ));
+                    win.request_animation_frame();
+                }
+                if ok {
+                    if p.revision != 0
+                        && let Some(tx) = self.ready.take()
+                    {
+                        let _ = tx.try_send(());
+                    }
+                    if !p.painted.replace(true) {
+                        log::trace!(
+                            "Live paint rev={} page={} x={} y={} width={} h={} scale={} ms={}",
+                            p.revision,
+                            rect.index + 1,
+                            f32::from(origin.x),
+                            f32::from(origin.y),
+                            l.width(),
+                            rect.height,
+                            self.scale,
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis()
+                        );
+                    }
+                }
+            } else if !self.paused() {
+                win.paint_quad(gpui::fill(area, gpui::rgb(0xffffff)));
+            }
+        }
+        if l.max_y() > 0. {
+            let (top, h) = self.thumb();
+            win.paint_quad(gpui::fill(
+                Bounds::new(
+                    b.origin + point(px(l.width - 8.), px(top)),
+                    size(px(6.), px(h)),
+                ),
+                gpui::rgba(0x888888aa),
+            ));
+        }
+    }
+}
+
+impl Render for Live {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (page, total, percent, back, forward) = self.bar();
+        let bar = (page, total, percent, back, forward, self.compact());
+        if self.last_bar != Some(bar) {
+            self.reading_page.store(page - 1, Ordering::Relaxed);
+            self.last_bar = Some(bar);
+            let owner = self.origin.0.clone();
+            let id = cx.entity_id();
+            cx.defer(move |cx| {
+                owner
+                    .update(cx, |p, cx| {
+                        if p.live.as_ref().is_some_and(|v| v.entity_id() == id) {
+                            cx.notify();
+                            cx.emit(());
+                        }
+                    })
+                    .ok();
+            });
+        }
+        self.window = Some(Window::window_handle(window));
+        if !self.visible {
+            self.visible = true;
+            self.refresh(cx);
+            if self.follow && self.ready.get_mut().is_none() {
+                let owner = self.origin.0.clone();
+                cx.defer(move |cx| {
+                    owner.update(cx, |p, cx| p.schedule_sync(cx)).ok();
+                });
+            }
+        }
+        let weak = cx.weak_entity();
+        let container = div()
+            .relative()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .overflow_hidden()
+            .track_focus(&self.reading.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_scroll(cx.listener(Self::wheel))
+            .on_pinch(cx.listener(|v, e: &gpui::PinchEvent, _, cx| {
+                v.zoom(1. + e.delta, Some(v.pos(e.position)), cx)
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, win, cx| {
+                if e.pressed_button == Some(MouseButton::Left) && v.reading.anchor.is_some() {
+                    v.interact(e.position, false, false, win, cx);
+                }
+                if let Some((start, y)) = v.drag {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        v.drag = None;
+                        return;
+                    }
+                    let (_, h) = v.thumb();
+                    v.layout.y = y
+                        + (v.pos(e.position).1 - start) * v.layout.max_y()
+                            / (v.layout.height - h).max(1.);
+                    v.scrolled(cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, e: &gpui::MouseUpEvent, win, cx| {
+                    v.drag = None;
+                    v.interact(e.position, true, e.modifiers.control, win, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|v, _, _, _| {
+                    v.drag = None;
+                    v.reading.anchor = None;
+                }),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, win, cx| {
+                        let Some(view) = weak.upgrade() else { return };
+                        let v = view.read(cx);
+                        let scale = win.scale_factor();
+                        if v.viewport != bounds || v.scale != scale {
+                            let weak = weak.clone();
+                            cx.defer(move |cx| {
+                                weak.update(cx, |v, cx| v.measure(bounds, scale, cx)).ok();
+                            });
+                        }
+                        view.read(cx).paint(bounds, win);
+                    },
+                )
+                .size_full(),
+            );
+        if self.issue.is_none() && self.failure.is_none() && self.revision != 0 {
+            return self.with_controls(container, window, cx).into_any_element();
+        }
+        let mut body = v_flex().flex_1().min_h_0().w_full();
+        if let Some(issue) = self.issue.as_ref() {
+            let at = issue.clone();
+            let button = Button::new("typst-problem", issue.label.clone())
+                .color(Color::Error)
+                .tooltip(ui::Tooltip::text(issue.detail.clone()))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    let (owner, window) = v.origin.clone();
+                    let issue = at.clone();
+                    cx.defer(move |cx| {
+                        window
+                            .update(cx, |_, win, cx| {
+                                win.activate_window();
+                                owner
+                                    .update(cx, |p, cx| {
+                                        p.go_range(issue.file, issue.range, win, cx)
+                                    })
+                                    .ok();
+                            })
+                            .ok();
+                    });
+                }));
+            body = body.child(
+                h_flex()
+                    .w_full()
+                    .px_2()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(button)
+                    .when(!self.pages.is_empty(), |row| {
+                        row.child(Label::new("Last valid preview").color(Color::Muted))
+                    }),
+            );
+        } else if let Some(message) = &self.failure {
+            body = body.child(
+                div()
+                    .px_2()
+                    .text_sm()
+                    .child(message.clone())
+                    .when(self.paused() && !self.pages.is_empty(), |d| {
+                        d.child(" Showing last valid preview.")
+                    }),
+            );
+        } else if self.revision == 0 && !self.pages.is_empty() {
+            body = body.child(div().px_2().text_sm().child("Last valid preview"));
+        } else if self.pages.is_empty() && self.revision == 0 {
+            body = body.child(div().px_2().text_sm().child("Waiting for Tinymist…"));
+        }
+        body.child(self.with_controls(container, window, cx))
+            .into_any_element()
+    }
+}

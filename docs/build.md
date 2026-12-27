@@ -1,0 +1,40 @@
+# Building Zed Typst
+
+[README](../README.md) · [日本語](build.ja.md)
+
+Use Windows x64, PowerShell 7, Git, Python 3.11+, Rustup, Visual Studio C++ tools with Spectre-mitigated libraries, the Windows SDK and .NET Framework 4.8.
+
+## Local checks
+
+From the repository root, run the checks for the part you changed.
+
+```powershell
+./tests/Preview.ps1
+./builder/Build-Manager.ps1 -Test
+./builder/Build-Tools.ps1
+./tests/Tools.ps1
+python tests/test_core.py
+```
+
+## Build a release
+
+Download `BUILD.json` from the [release](https://github.com/Nevaseme/zed-typst/releases) and place it in the repository root. Use the release tag for packaging. If the editor was reused, run the editor build at `builderCommit` and copy `out/core` into the release checkout.
+
+```powershell
+$b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json
+./builder/Build-Editor.ps1 -Version $b.version -Commit $b.commit
+./builder/Package.ps1 -Tag $b.tag -Builder $b.builderCommit
+python builder/core.py check-package
+./tests/Tools.ps1
+./tests/Install.ps1
+```
+
+The package is in `out/release`. To build just Setup and Manager, run `./builder/Build-Manager.ps1`.
+
+## Distribution
+
+[Build editor](../.github/workflows/build.yml) checks the stable Zed release on push, on a schedule and on manual runs. [Build inputs](../builder/core.py) determine whether to rebuild the editor, reuse it for packaging or skip publication. A manual run with `force` bypasses the compiler cache.
+
+[Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.
+
+The editor changes, Manager and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Manager](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.

@@ -1,0 +1,40 @@
+# ビルド手順
+
+[README](../README.ja.md) ・ [English](build.md)
+
+Windows x64、PowerShell 7、Git、Python 3.11 以降、Rustup、Visual Studio の C++ ツールと Spectre 対策ライブラリ、Windows SDK、.NET Framework 4.8 を用意します。
+
+## ローカルでの確認
+
+リポジトリのルートから、変更した箇所に合わせて実行します。
+
+```powershell
+./tests/Preview.ps1
+./builder/Build-Manager.ps1 -Test
+./builder/Build-Tools.ps1
+./tests/Tools.ps1
+python tests/test_core.py
+```
+
+## 配布版のビルド
+
+[リリース](https://github.com/Nevaseme/zed-typst/releases)から `BUILD.json` を取得し、リポジトリのルートに置きます。パッケージ化にはリリースタグの版を使います。エディタを再利用した版では、`builderCommit` の版でエディタをビルドし、`out/core` をリリースタグの作業フォルダーにコピーします。
+
+```powershell
+$b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json
+./builder/Build-Editor.ps1 -Version $b.version -Commit $b.commit
+./builder/Package.ps1 -Tag $b.tag -Builder $b.builderCommit
+python builder/core.py check-package
+./tests/Tools.ps1
+./tests/Install.ps1
+```
+
+出力先は `out/release` です。Setup と Manager だけをビルドする場合は `./builder/Build-Manager.ps1` を実行します。
+
+## 配布
+
+[Build editor](../.github/workflows/build.yml) はプッシュ時、定期実行時、手動実行時に Zed の安定版を確認します。[変更されたファイル](../builder/core.py)に応じて、本体のビルド、再パッケージ、公開のスキップを選びます。手動実行で `force` を指定するとコンパイラのキャッシュを使いません。
+
+[Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。
+
+エディタの変更、Manager、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Manager](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。

@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Bounded lookup for literal Typst includes. Never evaluate a project to guess its entry point.
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use typst_syntax::{SyntaxNode, ast};
+
+pub(super) fn target(base: &Path, parent: &Path, raw: &str) -> Option<PathBuf> {
+    if raw.starts_with(['@', '\\']) || raw.starts_with("//") || raw.contains([':', '\0']) {
+        return None;
+    }
+    let mut path = if raw.starts_with('/') {
+        base.to_owned()
+    } else {
+        parent.to_owned()
+    };
+    for part in Path::new(raw.trim_start_matches('/')).components() {
+        match part {
+            Component::Normal(name) => path.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if path != base => {
+                path.pop();
+            }
+            _ => return None,
+        }
+    }
+    Some(path)
+}
+
+fn includes(node: &SyntaxNode, base: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) {
+    if let Some(include) = node.cast::<ast::ModuleInclude>()
+        && let ast::Expr::Str(s) = include.source()
+        && let Some(p) = target(base, dir, &s.get())
+    {
+        out.insert(p);
+    }
+    for child in node.children() {
+        includes(child, base, dir, out)
+    }
+}
+
+fn roots(base: &Path, file: &Path, docs: BTreeMap<PathBuf, String>) -> Vec<PathBuf> {
+    let mut parents = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
+    for (path, text) in docs {
+        if !text.contains("include") {
+            continue;
+        }
+        let mut edges = BTreeSet::new();
+        includes(
+            &typst_syntax::parse(&text),
+            base,
+            path.parent().unwrap_or(base),
+            &mut edges,
+        );
+        for child in edges {
+            parents.entry(child).or_default().push(path.clone());
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![file.to_owned()];
+    let mut found = Vec::new();
+    while let Some(path) = todo.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        if let Some(next) = parents.get(&path) {
+            todo.extend(next.iter().cloned())
+        } else if path != file {
+            found.push(path)
+        }
+    }
+    found.sort();
+    found
+}
+
+// Restrict reads to the chapter directory and its ancestors in the trusted
+// worktree. Do not guess based on an incomplete scan of a large directory.
+pub fn discover(
+    base: &Path,
+    file: &Path,
+    mut edits: BTreeMap<PathBuf, String>,
+) -> Option<Vec<PathBuf>> {
+    let mut docs = BTreeMap::new();
+    let mut bytes = 4usize * 1024 * 1024;
+    let mut entries = 4096usize;
+    let mut folder = file.parent()?;
+    for _ in 0..12 {
+        if !folder.starts_with(base) || !plain(base, folder) {
+            return None;
+        }
+        for entry in std::fs::read_dir(folder).ok()? {
+            entries = entries.checked_sub(1)?;
+            let entry = entry.ok()?;
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("typ"))
+                || !entry.file_type().ok()?.is_file()
+                || !plain(folder, &path)
+            {
+                continue;
+            }
+            if docs.len() >= 96 {
+                return None;
+            }
+            let text = if let Some(text) = edits.remove(&path) {
+                text
+            } else {
+                let f = std::fs::File::open(&path).ok()?;
+                if f.metadata().ok()?.len() > bytes as u64 {
+                    return None;
+                }
+                let mut s = String::new();
+                f.take(bytes as u64 + 1).read_to_string(&mut s).ok()?;
+                s
+            };
+            bytes = bytes.checked_sub(text.len())?;
+            docs.insert(path, text);
+        }
+        if folder == base {
+            return Some(roots(base, file, docs));
+        }
+        folder = folder.parent()?;
+    }
+    None
+}
+
+pub fn plain(base: &Path, path: &Path) -> bool {
+    if !path.starts_with(base) {
+        return false;
+    }
+    for part in path.ancestors() {
+        if part == base {
+            return true;
+        }
+        let Ok(info) = part.symlink_metadata() else {
+            return false;
+        };
+        if info.is_symlink() {
+            return false;
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::MetadataExt::file_attributes(&info) & 0x400 != 0 {
+            return false;
+        }
+    }
+    false
+}
+
+// Windows' Save dialog confirms replacement. Commit the complete export in
+// the selected directory so a failed export leaves the previous PDF intact.
+pub fn write_pdf(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    anyhow::ensure!(
+        dest.extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("pdf"))
+            && bytes.starts_with(b"%PDF-"),
+        "Invalid PDF export"
+    );
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let tmp = dest.with_file_name(format!(
+        ".typst-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = std::fs::File::create_new(&tmp)?;
+    let result = f.write_all(bytes);
+    drop(f);
+    let result = result.and_then(|_| std::fs::rename(&tmp, dest));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saved_and_unsaved_chapters_and_atomic_export() {
+        let dir = std::env::temp_dir().join(format!(
+            "typst-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let chapter = dir.join("結果.typ");
+        let root = dir.join("全体.typ");
+        std::fs::write(&chapter, "= 結果").unwrap();
+        std::fs::write(&root, r#"#include "結果.typ""#).unwrap();
+        assert_eq!(
+            discover(&dir, &chapter, BTreeMap::new()).unwrap(),
+            [root.clone()]
+        );
+        assert!(
+            discover(
+                &dir,
+                &chapter,
+                BTreeMap::from([(root.clone(), "= Standalone".into())])
+            )
+            .unwrap()
+            .is_empty()
+        );
+        let out = dir.join("出力.pdf");
+        std::fs::write(&out, b"old").unwrap();
+        assert!(write_pdf(&out, b"incomplete").is_err());
+        assert_eq!(std::fs::read(&out).unwrap(), b"old");
+        assert!(write_pdf(&chapter, b"%PDF-1.7").is_err());
+        write_pdf(&out, b"%PDF-1.7 test").unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
+        for file in [chapter, root, out] {
+            std::fs::remove_file(file).unwrap()
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn nested_includes_comments_and_multiple_papers() {
+        let base = Path::new("paper");
+        let file = base.join("章/実験.typ");
+        let mut docs=BTreeMap::from([
+            (base.join("章/index.typ"),r#"#include "実験.typ""#.into()),
+            (base.join("論文.typ"),r#"#include "章/index.typ""#.into()),
+            (base.join("例.typ"),"// #include \"章/実験.typ\"\n#import \"章/実験.typ\": *\n\x60#include \"章/実験.typ\"\x60".into()),
+        ]);
+        assert_eq!(roots(base, &file, docs.clone()), [base.join("論文.typ")]);
+        docs.insert(base.join("slides.typ"), r#"#include "/章/実験.typ""#.into());
+        assert_eq!(roots(base, &file, docs.clone()).len(), 2);
+        assert!(roots(base, &base.join("論文.typ"), docs).is_empty());
+    }
+    #[test]
+    fn cycle_and_escape_have_no_implied_root() {
+        let base = Path::new("paper");
+        let file = base.join("a.typ");
+        let docs = BTreeMap::from([
+            (file.clone(), r#"#include "b.typ""#.into()),
+            (base.join("b.typ"), r#"#include "a.typ""#.into()),
+        ]);
+        assert!(roots(base, &file, docs).is_empty());
+        assert!(target(base, base, "../a.typ").is_none());
+        assert!(target(base, base, "//server/share/a.typ").is_none());
+    }
+}
