@@ -3,47 +3,35 @@ use crate::SettingsWindow;
 use gpui::{ScrollHandle, prelude::*};
 use ui::{Checkbox, ToggleState, prelude::*};
 
-const OPTIONS: [(&str, &str, &str); 3] = [
-    (
-        "edit-pdf",
-        "Edit PDF",
-        "Correct text and numbered equations in a compiled PDF.",
-    ),
-    (
-        "draft",
-        "Draft",
-        "Replace heavy figures with placeholders in saved previews.",
-    ),
-    (
-        "low-ram",
-        "Low RAM",
-        "Pause Tinymist and display one rendered page at a time.",
-    ),
-];
+#[path = "preview_options.rs"]
+mod preview_options;
+use preview_options::Feature;
 
-fn path(name: &str) -> Option<std::path::PathBuf> {
+#[derive(Clone, Copy)]
+pub struct Features {
+    pub edit_pdf: bool,
+    pub draft: bool,
+    pub low_ram: bool,
+}
+impl gpui::Global for Features {}
+
+fn directory() -> Option<std::path::PathBuf> {
     Some(
         std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
             .join("ZedTypst")
-            .join("features")
-            .join(format!("{name}.off")),
+            .join("features"),
     )
 }
 
-fn set_enabled(name: &str, enabled: bool) -> std::io::Result<()> {
-    let file = path(name).ok_or_else(|| std::io::Error::other("Missing LOCALAPPDATA"))?;
-    if enabled {
-        return match std::fs::remove_file(file) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        };
+impl Features {
+    pub fn load() -> Self {
+        let dir = directory();
+        Self {
+            edit_pdf: Feature::EditPdf.enabled(dir.as_deref()),
+            draft: Feature::Draft.enabled(dir.as_deref()),
+            low_ram: Feature::LowRam.enabled(dir.as_deref()),
+        }
     }
-    std::fs::create_dir_all(file.parent().unwrap())?;
-    std::fs::write(file, b"")
-}
-
-pub fn enabled() -> [bool; 3] {
-    OPTIONS.map(|(name, _, _)| !path(name).is_some_and(|p| p.is_file()))
 }
 
 pub(crate) fn render(
@@ -52,7 +40,27 @@ pub(crate) fn render(
     _: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let flags = enabled();
+    let flags = *cx.global::<Features>();
+    let options = [
+        (
+            Feature::Draft,
+            flags.draft,
+            "Draft",
+            "Replace heavy figures with placeholders in saved previews.",
+        ),
+        (
+            Feature::LowRam,
+            flags.low_ram,
+            "Low RAM",
+            "Pause Tinymist and display one rendered page at a time.",
+        ),
+        (
+            Feature::EditPdf,
+            flags.edit_pdf,
+            "Edit PDF (Preview)",
+            "Select text or a numbered equation in the PDF to edit the Typst source.",
+        ),
+    ];
     v_flex()
         .id("typst-preferences")
         .size_full()
@@ -62,13 +70,12 @@ pub(crate) fn render(
         .gap_4()
         .overflow_y_scroll()
         .track_scroll(scroll)
-        .child(Label::new("Preview features"))
+        .child(Label::new("PDF preview modes"))
         .children(
-            OPTIONS
+            options
                 .into_iter()
-                .enumerate()
-                .map(|(index, (name, title, description))| {
-                    let state = if flags[index] {
+                .map(|(feature, enabled, title, description)| {
+                    let state = if enabled {
                         ToggleState::Selected
                     } else {
                         ToggleState::Unselected
@@ -76,13 +83,13 @@ pub(crate) fn render(
                     v_flex()
                         .gap_1()
                         .child(
-                            Checkbox::new(ElementId::from(name), state)
+                            Checkbox::new(ElementId::from(feature.marker()), state)
                                 .label(title)
                                 .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
-                                    if let Err(e) =
-                                        set_enabled(name, *next == ToggleState::Selected)
-                                    {
-                                        eprintln!("Could not save {name}: {e}");
+                                    let Some(dir) = directory() else { return };
+                                    match feature.save(&dir, *next == ToggleState::Selected) {
+                                        Ok(()) => cx.set_global(Features::load()),
+                                        Err(e) => eprintln!("Could not save {title}: {e}"),
                                     }
                                     cx.notify();
                                 })),

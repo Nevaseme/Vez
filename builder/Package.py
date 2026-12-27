@@ -85,7 +85,7 @@ for fn in ("editor-sources.zip","dependency-sources.zip"):
         if fn.startswith("editor"):
             require(hashlib.sha256(z.read("editor/Cargo.lock")).hexdigest()==build["cargoLockSha256"],"Lock mismatch")
             modules=["editor/crates/zed/src/"+f for f in editor.PREVIEW_MODULES]
-            modules+=["editor/crates/settings_ui/src/typst_features.rs"]
+            modules+=["editor/crates/settings_ui/src/"+f for f in ("typst_features.rs","preview_options.rs")]
             modules+=["editor/crates/markdown/src/"+f for f in ("markdown_math.rs","math_delimiters.rs","math_raster.rs")]
             for name in modules:
                 require(name in z.namelist(),"Missing preview source")

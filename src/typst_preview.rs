@@ -19,6 +19,7 @@ use lsp::{LanguageServer, LanguageServerName};
 use project::Project;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
+use settings_ui::typst_features::Features;
 use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::{Workspace, item::Item};
@@ -58,7 +59,7 @@ actions!(
         TogglePreviewWindow,
         /// Build a searchable PDF from saved files.
         PreviewPdf,
-        /// Correct literal text on a compiled PDF and save the Typst source.
+        /// Edit the Typst source from a compiled PDF (Preview).
         EditPdf,
         /// Build a draft PDF with placeholders for heavy figures.
         PreviewDraft,
@@ -74,6 +75,9 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    cx.set_global(Features::load());
+    update_edit_command(cx);
+    cx.observe_global::<Features>(update_edit_command).detach();
     schedule_updates(cx);
     cx.set_global(editor::hover_popover::ReferencePreview(
         reference_hover,
@@ -528,7 +532,6 @@ struct Preview {
     bookmark: Option<live_pages::Bookmark>,
     exporting: bool,
     export_when_ready: bool,
-    features: [bool; 3],
     session: Option<Session>,
     mapping_port: u16,
     mapping_reply: Option<smol::channel::Sender<pdf_source::SourcePoint>>,
@@ -562,13 +565,14 @@ impl Preview {
         cx: &mut Context<Self>,
         restored: Option<(String, bool, Option<live_pages::Bookmark>)>,
     ) -> Self {
-        let features = settings_ui::typst_features::enabled();
+        let features = cx.global::<Features>();
         let reopening = restored.is_some();
         let (mode, follow, bookmark) = restored.unwrap_or_else(|| ("live".into(), true, None));
         let mode = match mode.as_str() {
             "pdf" => Mode::Pdf,
-            "draft" if features[1] => Mode::Draft,
-            "edit" if features[0] => Mode::Edit,
+            "draft" if features.draft => Mode::Draft,
+            "edit" if features.edit_pdf => Mode::Edit,
+            "edit" => Mode::Pdf,
             _ => Mode::Live,
         };
         let mut this = Self {
@@ -586,7 +590,6 @@ impl Preview {
             bookmark,
             exporting: false,
             export_when_ready: false,
-            features,
             session: None,
             mapping_port: 0,
             mapping_reply: None,
@@ -627,11 +630,19 @@ impl Preview {
                 }
             });
         }
-        cx.observe_window_activation(window, |p, window, cx| {
-            if window.is_window_active() {
-                p.features = settings_ui::typst_features::enabled();
-                cx.notify();
+        cx.observe_global::<Features>(|p, cx| {
+            if p.mode == Mode::Edit && !cx.global::<Features>().edit_pdf {
+                // Keep the already loaded PDF, page and zoom. Revoke editing
+                // in both docked and detached views without recompiling.
+                p.mode = Mode::Pdf;
+                p.stop_session(cx);
+                if let Some(view) = &p.live {
+                    view.update(cx, |v, cx| v.disable_pdf_edit(cx));
+                    p.pdf_note = Some("PDF · Ctrl+F".into());
+                }
+                cx.emit(());
             }
+            cx.notify();
         })
         .detach();
         cx.subscribe_in(&workspace, window, |this, ws, event: &workspace::Event, window, cx| {

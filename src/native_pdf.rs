@@ -732,6 +732,32 @@ impl Live {
         }
         cx.notify();
     }
+    pub(super) fn disable_pdf_edit(&mut self, cx: &mut Context<Self>) {
+        let r = &mut self.reading;
+        r.edit = None;
+        if let Some(pending) = &r.pending {
+            // Invalidate late replies, but let the user copy an unfinished correction.
+            if r.field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).text(cx) != pending.old)
+            {
+                r.serial = r.serial.wrapping_add(1);
+                r.message = Some(
+                    if r.japanese {
+                        "Edit PDF はオフです。必要な変更をコピーしてから閉じてください。"
+                    } else {
+                        "Edit PDF is off. Copy any changes before closing."
+                    }
+                    .into(),
+                );
+            } else {
+                r.dismiss();
+            }
+            r.saving = false;
+        }
+        cx.notify();
+    }
+
     fn send_edit(&mut self, value: Option<String>, cx: &mut Context<Self>) {
         let Some(edit) = &self.reading.edit else {
             return;
@@ -1087,7 +1113,10 @@ impl Live {
                             "Apply and save"
                         },
                     )
-                    .disabled(self.reading.saving)
+                    .disabled(
+                        self.reading.saving
+                            || (self.reading.pending.is_some() && self.reading.edit.is_none()),
+                    )
                     .on_click(cx.listener(|v, _, win, cx| {
                         v.submit(false, cx);
                         if v.reading.field.is_none() {

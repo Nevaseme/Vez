@@ -140,6 +140,7 @@ impl PdfSession {
     fn current(&self, p: &Preview, cx: &mut App) -> Result<()> {
         ensure!(
             p.mode == Mode::Edit
+                && cx.global::<Features>().edit_pdf
                 && !p.failed
                 && p.pdf_job.is_none()
                 && path_of(&p.root, cx).as_ref() == Some(&self.path)

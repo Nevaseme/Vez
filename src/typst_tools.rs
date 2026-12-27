@@ -165,6 +165,17 @@ fn run_editor_tool(
     .detach_and_log_err(cx);
 }
 
+fn update_edit_command(cx: &mut App) {
+    let action = [std::any::TypeId::of::<EditPdf>()];
+    let enabled = cx.global::<Features>().edit_pdf;
+    let filter = command_palette_hooks::CommandPaletteFilter::global_mut(cx);
+    if enabled {
+        filter.show_action_types(&action);
+    } else {
+        filter.hide_action_types(&action);
+    }
+}
+
 fn tools_init(cx: &mut App) {
     cx.observe_new(|ws: &mut Workspace, window, _cx| {
         if window.is_none() {
@@ -195,8 +206,9 @@ fn tools_init(cx: &mut App) {
         tool!(OptimizeImage, "image");
         tool!(DocumentOutline, "outline");
         macro_rules! preview_action {
-            ($name:ty,$call:expr) => {
+            ($name:ty,$call:expr $(,$feature:ident)?) => {
                 ws.register_action(|ws, _: &$name, win, cx| {
+                    $(if !cx.global::<Features>().$feature { return; })?
                     if ws.items_of_type::<Preview>(cx).next().is_none()
                         && let Some(editor) = ws
                             .item_for_action(win, cx)
@@ -239,7 +251,11 @@ fn tools_init(cx: &mut App) {
             w,
             c
         ));
-        preview_action!(EditPdf, |v: &mut Preview, w, c| v.switch(Mode::Edit, w, c));
+        preview_action!(
+            EditPdf,
+            |v: &mut Preview, w, c| v.switch(Mode::Edit, w, c),
+            edit_pdf
+        );
         preview_action!(PreviewDraft, |v: &mut Preview, w, c| v.switch(
             Mode::Draft,
             w,
@@ -422,7 +438,7 @@ impl Preview {
         use ui::{ContextMenu, IconButton, IconName, PopoverMenu, Tooltip};
         let mut row = h_flex().flex_wrap().w_full().px_2().py_1().gap_1();
         let owner = cx.weak_entity();
-        let features = self.features;
+        let features = *cx.global::<Features>();
         let mode = self.mode;
         let low = self.light.is_some();
         let compact = self.live.as_ref().is_some_and(|v| v.read(cx).compact());
@@ -445,13 +461,13 @@ impl Preview {
                         for (next, title) in [
                             (Mode::Live, "Live"),
                             (Mode::Pdf, "PDF"),
-                            (Mode::Edit, "Edit PDF"),
+                            (Mode::Edit, "Edit PDF (Preview)"),
                             (Mode::Draft, "Draft"),
                             (Mode::Page, "Low RAM"),
                         ] {
-                            if (next == Mode::Edit && !features[0])
-                                || (next == Mode::Draft && !features[1])
-                                || (next == Mode::Page && !features[2] && !low)
+                            if (next == Mode::Edit && !features.edit_pdf)
+                                || (next == Mode::Draft && !features.draft)
+                                || (next == Mode::Page && !features.low_ram && !low)
                             {
                                 continue;
                             }
@@ -759,7 +775,7 @@ impl Preview {
         });
     }
     fn toggle_light(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if !self.features[2] && self.light.is_none() {
+        if !cx.global::<Features>().low_ram && self.light.is_none() {
             return;
         }
         if self.light.is_some() {
@@ -787,7 +803,8 @@ impl Preview {
         cx.notify();
     }
     fn switch(&mut self, mode: Mode, win: &mut Window, cx: &mut Context<Self>) {
-        if (mode == Mode::Edit && !self.features[0]) || (mode == Mode::Draft && !self.features[1]) {
+        let features = cx.global::<Features>();
+        if (mode == Mode::Edit && !features.edit_pdf) || (mode == Mode::Draft && !features.draft) {
             return;
         }
         if mode == self.mode {

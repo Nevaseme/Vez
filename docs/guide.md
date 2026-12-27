@@ -39,13 +39,16 @@ For a preview of the last saved source, save your files and open the **Live** me
 | Mode | Use |
 | --- | --- |
 | PDF | Check pagination or search the saved document. |
-| Edit PDF | Select text, review the proposed change and choose **Apply and save**. |
 | Draft | Replace images and supported figures with placeholders. |
 | Low RAM | Display one page at a time. Return to Live for completions and diagnostics. |
 
-**Edit PDF writes to your Typst source.** Undo in the editor with **Ctrl+Z** and save. A selection can wrap on the page if it occupies one source line. For a numbered equation, edit the expression between the dollar signs. Use **Edit in source** for generated or ambiguous text.
+To hide Draft or Low RAM, open **Ctrl+, → General → Zed Typst**.
 
-To hide optional modes, open **Ctrl+, → General → Zed Typst**.
+### Edit the source from the PDF (Preview)
+
+**Edit PDF (Preview)** is off by default. Enable it in **Ctrl+, → General → Zed Typst**, then select it from the menu at the top left of the preview.
+
+Select text and review the proposed change. **Apply and save** writes the change to **your Typst source**. Undo in the editor with **Ctrl+Z** and save. A selection can wrap on the page if it occupies one source line. For a numbered equation, edit the expression between the dollar signs. Use **Edit in source** for generated or ambiguous text.
 
 ### Markdown
 

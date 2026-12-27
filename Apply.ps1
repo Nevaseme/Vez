@@ -30,6 +30,7 @@ $lf = [string][char]10
 $manifest = Read-Original 'crates/zed/Cargo.toml'
 $deps = @'
 lsp.workspace = true
+command_palette_hooks.workspace = true
 async-tungstenite.workspace = true
 base64.workspace = true
 image.workspace = true
@@ -146,14 +147,16 @@ $pos = $items.IndexOf($anchor, [StringComparison]::Ordinal)
 if ($pos -lt 0 -or $pos -ne $items.LastIndexOf($anchor, [StringComparison]::Ordinal)) { throw 'Unexpected showDocument handler' }
 Write-IfDifferent $itemsPath ($items.Replace($anchor, $hook+$lf+'    if request.external {'))
 $settings='crates/settings_ui/src'
-if(Test-Path -LiteralPath "$Source/$settings/typst_features.rs"){throw 'Unexpected settings module'}
-Write-IfDifferent "$settings/typst_features.rs" (Get-Content -LiteralPath "$PSScriptRoot/src/typst_features.rs" -Raw)
+foreach($name in 'typst_features.rs','preview_options.rs'){
+    if(Test-Path -LiteralPath "$Source/$settings/$name"){throw 'Unexpected settings module'}
+    Write-IfDifferent "$settings/$name" (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
+}
 Write-IfDifferent "$settings/settings_ui.rs" (Add-At (Read-Original "$settings/settings_ui.rs") 'mod page_data;' ($lf+'pub mod typst_features;'))
 $link=@'
             SettingsPageItem::SubPageLink(SubPageLink {
                 title: "Zed Typst".into(),
                 r#type: Default::default(),
-                description: Some("Edit PDF, Draft and Low RAM".into()),
+                description: Some("PDF preview modes".into()),
                 search_aliases: &["Typst", "Live preview", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM"],
                 json_path: None, in_json: false, files: USER,
                 render: crate::typst_features::render,
