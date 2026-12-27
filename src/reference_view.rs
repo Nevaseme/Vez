@@ -697,6 +697,7 @@ fn reference_hover(ed: &Editor, at: usize, cx: &mut Context<Editor>) -> Option<g
         return None;
     }
     let key = manuscript::hover_key(snap.reversed_chars_at(pos), snap.chars_at(pos))?;
+    let dark = cx.global::<Features>().dark_preview;
     let editor = cx.entity_id();
     let (job, server, root) = preview.update(cx, |p, cx| {
         if p.mode != Mode::Live
@@ -756,7 +757,9 @@ fn reference_hover(ed: &Editor, at: usize, cx: &mut Context<Editor>) -> Option<g
                     .filter(|(i, top)| *i == page && *top > y + 20.)
                     .map(|p| p.1)
                     .fold(f32::INFINITY, f32::min);
-                let Ok(result) = cx.background_spawn(thumb(server, root, page, y, end)).await
+                let Ok(result) = cx
+                    .background_spawn(thumb(server, root, page, y, end, dark))
+                    .await
                 else {
                     return;
                 };
@@ -784,6 +787,7 @@ async fn thumb(
     page: usize,
     y: f32,
     end: f32,
+    dark: bool,
 ) -> Result<(Arc<gpui::RenderImage>, usize, f32)> {
     let mut data = command(
         &server,
@@ -802,7 +806,7 @@ async fn thumb(
         "Page changed"
     );
     let svg = item["data"].as_str().context("Missing page data")?;
-    let frame = live_pages::rasterize(svg, 640, None)?;
+    let frame = live_pages::render_page(svg, 640, None, dark)?;
     let scale = 640. / frame.size.w;
     let top = ((y * scale) as usize).saturating_sub(16);
     let bottom = (frame.height as usize)

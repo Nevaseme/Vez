@@ -598,41 +598,79 @@ impl CursorSync {
         *active = local_pending.then_some(key);
         sync
     }
+}
 
-    // Forget the visual position before deduplication. Keep the verified
-    // source mapping so another click in the same run stays local.
-    pub fn prepare_marker(self, cursor: &mut Option<(usize, f32, f32)>, ring: &mut Option<Ripple>) {
-        if self != Self::Follow {
-            *cursor = None;
-            *ring = None;
+type DocumentPoint = (usize, f32, f32);
+pub const RING_RGB: u32 = 0x66bab7;
+pub const RING_BORDER: f32 = 2.;
+const LIFETIME: Duration = Duration::from_millis(400);
+
+#[derive(Default)]
+pub struct CursorMarker {
+    pub position: Option<DocumentPoint>,
+    last_move: Option<Instant>,
+    rings: Vec<(Instant, DocumentPoint)>,
+}
+
+impl CursorMarker {
+    // A new click must survive source-position deduplication, but should
+    // neither erase earlier rings nor invalidate the verified glyph run.
+    pub fn prepare(&mut self, sync: CursorSync) {
+        if sync != CursorSync::Follow {
+            self.position = None;
+            self.last_move = None;
         }
     }
-}
 
-// Move one ring during a burst of input. Never restart the animation
-// for each keystroke, and do not keep requesting frames while typing.
-pub struct Ripple {
-    start: Instant,
-    last_move: Instant,
-}
-impl Ripple {
-    pub fn moved(previous: Option<Self>, now: Instant) -> Self {
-        let start = previous
-            .filter(|r| now.duration_since(r.last_move) < Duration::from_millis(180))
-            .map_or(now, |r| r.start);
-        Self {
-            start,
-            last_move: now,
+    pub fn show(&mut self, pos: DocumentPoint, now: Instant) -> bool {
+        if self.position == Some(pos) {
+            return false;
         }
+        let typing = self.position.is_some_and(|p| p.0 == pos.0)
+            && self
+                .last_move
+                .is_some_and(|t| now.duration_since(t) < Duration::from_millis(180));
+        self.position = Some(pos);
+        self.last_move = Some(now);
+        self.rings
+            .retain(|(t, _)| now.duration_since(*t) < LIFETIME);
+        if typing {
+            if let Some((_, last)) = self.rings.last_mut() {
+                *last = pos;
+            }
+        } else {
+            // Bound simultaneous rings even for synthetic input.
+            if self.rings.len() == 32 {
+                self.rings.remove(0);
+            }
+            self.rings.push((now, pos));
+        }
+        true
     }
-    pub fn frame(&self) -> Option<(f32, u32)> {
-        ripple(self.start.elapsed())
+
+    pub fn frames(
+        &self,
+        now: Instant,
+        width: f32,
+    ) -> impl Iterator<Item = (DocumentPoint, f32, u32)> + '_ {
+        self.rings.iter().filter_map(move |&(start, pos)| {
+            let (radius, alpha) = ripple(now.duration_since(start), width)?;
+            Some((pos, radius, (RING_RGB << 8) | alpha))
+        })
     }
 }
 
-fn ripple(elapsed: Duration) -> Option<(f32, u32)> {
-    let t = elapsed.as_secs_f32() / 0.4;
-    (t < 1.).then(|| (4. + 16. * t * (2. - t), (220. * (1. - t)).ceil() as u32))
+// Tinymist's .typst-jump-ripple animates the content box to 10vw with
+// a 2px border outside it. The viewport is the preview, independent of zoom.
+fn ripple(elapsed: Duration, width: f32) -> Option<(f32, u32)> {
+    if elapsed >= LIFETIME {
+        return None;
+    }
+    let t = elapsed.as_secs_f32() / LIFETIME.as_secs_f32();
+    Some((
+        RING_BORDER + width * 0.05 * t,
+        (255. * (1. - 0.99 * t)).round() as u32,
+    ))
 }
 
 const MAX_SVG: usize = 512 * 1024;
@@ -1152,6 +1190,7 @@ fn draw_rows<'a>(
 }
 
 pub struct Bitmap {
+    dark: bool,
     pub scene: Option<Box<Scene>>,
     pub reused: bool,
     pub patched: bool,
@@ -1217,6 +1256,15 @@ pub fn ink_at<'a, T: 'a>(
     false
 }
 impl Bitmap {
+    pub fn darken(&mut self, images: &[[f32; 4]]) {
+        if self.dark {
+            return;
+        }
+        let stride = self.width as usize * 4;
+        let data = &mut self.bgra[self.changed.start * stride..self.changed.end * stride];
+        darken(data, self.width, self.size, images);
+        self.dark = true;
+    }
     pub fn pixels(self) -> Vec<u8> {
         self.bgra
     }
@@ -1230,6 +1278,13 @@ impl Bitmap {
         let stride = self.width as usize * 4;
         let h = self.height as usize;
         let changed = self.changed.clone();
+        let blank = |pixels: &[u8]| {
+            if self.dark {
+                dark_paper(pixels)
+            } else {
+                white(pixels)
+            }
+        };
         if self.reused && changed.is_empty() && !old.is_empty() {
             return Ok(old.to_vec());
         }
@@ -1247,7 +1302,7 @@ impl Bitmap {
                     let gutter =
                         r.end.saturating_sub(2).max(changed.start)..(r.end + 2).min(changed.end);
                     if !gutter.is_empty()
-                        && !white(&self.bgra[gutter.start * stride..gutter.end * stride])
+                        && !blank(&self.bgra[gutter.start * stride..gutter.end * stride])
                     {
                         redivide = true;
                     }
@@ -1288,7 +1343,7 @@ impl Bitmap {
                         && end == changed.end
                         && changed.len() <= 64
                     {
-                        let safe = |y: usize| white(&data[(y - 2) * stride..(y + 2) * stride]);
+                        let safe = |y: usize| blank(&data[(y - 2) * stride..(y + 2) * stride]);
                         let len = r.len();
                         let top = (32..(start - r.start).saturating_sub(5))
                             .rev()
@@ -1338,7 +1393,7 @@ impl Bitmap {
         if self.scene.is_some() {
             // Keep the normal strip height when the next gap is close. For
             // tall figures, look above the figure before scanning past it.
-            let gutter = |y: usize| white(&self.bgra[(y - 2) * stride..(y + 2) * stride]);
+            let gutter = |y: usize| blank(&self.bgra[(y - 2) * stride..(y + 2) * stride]);
             let mut top = 0;
             while top + 192 + 96 < h {
                 let target = top + 192;
@@ -1378,14 +1433,122 @@ fn white(bytes: &[u8]) -> bool {
         && bytes.chunks_exact(16).remainder().iter().all(|b| *b == 255)
 }
 
+const DARK_PAPER: [u8; 16] = 0xff111111_ff111111_ff111111_ff111111u128.to_le_bytes();
+
+fn dark_paper(bytes: &[u8]) -> bool {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    tail == &DARK_PAPER[..tail.len()] && blocks.iter().all(|b| *b == DARK_PAPER)
+}
+
+// Tinymist's invert(0.933333) hue-rotate(180deg), on opaque BGRA before
+// upload. Unchanged rows are already in the target palette.
+fn dark_pixels<const RGBA: bool>(bytes: &mut [u8]) {
+    let (blocks, tail) = bytes.as_chunks_mut::<16>();
+    for block in blocks {
+        if *block == [255; 16] {
+            *block = DARK_PAPER;
+        } else {
+            dark_ink::<RGBA>(block);
+        }
+    }
+    dark_ink::<RGBA>(tail);
+}
+
+#[inline]
+fn dark_ink<const RGBA: bool>(bytes: &mut [u8]) {
+    for p in bytes.chunks_exact_mut(4) {
+        let (b, g, r) = if RGBA {
+            (p[2], p[1], p[0])
+        } else {
+            (p[0], p[1], p[2])
+        };
+        if b == g && g == r {
+            let shade = 238 - (b as u16 * 13 / 15) as u8;
+            p.copy_from_slice(&[shade, shade, shade, 255]);
+        } else {
+            let twice_y = (54 * r as i32 + 183 * g as i32 + 19 * b as i32 + 64) >> 7;
+            let channel = |c: u8| (238 + (c as i32 - twice_y) * 13 / 15).clamp(0, 255) as u8;
+            p.copy_from_slice(&[channel(b), channel(g), channel(r), 255]);
+        }
+    }
+}
+
+pub fn darken(bytes: &mut [u8], width: u32, size: PageSize, images: &[[f32; 4]]) {
+    if images.is_empty() {
+        return dark_pixels::<false>(bytes);
+    }
+    // Embedded images require a full render. Protect their rectangles
+    // without allocating a second page or a per-pixel mask.
+    let scale = width as f32 / size.w;
+    let stride = width as usize * 4;
+    let mut spans = images
+        .iter()
+        .map(|&[l, t, r, b]| {
+            (
+                ((l * scale).floor() as usize).min(width as usize) * 4,
+                ((r * scale).ceil() as usize).min(width as usize) * 4,
+                (t * scale).floor() as usize,
+                (b * scale).ceil() as usize,
+            )
+        })
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    for (y, row) in bytes.chunks_exact_mut(stride).enumerate() {
+        let mut start = 0;
+        for &(left, right, top, bottom) in &spans {
+            if y < top || y >= bottom || left >= right {
+                continue;
+            }
+            if left > start {
+                dark_pixels::<false>(&mut row[start..left]);
+            }
+            start = start.max(right);
+        }
+        dark_pixels::<false>(&mut row[start..]);
+    }
+}
+
+fn image_bounds(nodes: &[usvg::Node], out: &mut Vec<[f32; 4]>, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    for node in nodes {
+        if out.len() == 512 {
+            break;
+        }
+        match node {
+            usvg::Node::Group(g) => image_bounds(g.children(), out, depth + 1),
+            usvg::Node::Image(_) => {
+                let b = node.abs_stroke_bounding_box();
+                out.push([b.left(), b.top(), b.right(), b.bottom()]);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn rasterize(encoded: &str, width: u32, previous: Option<&Scene>) -> Result<Bitmap> {
+    render_page(encoded, width, previous, false)
+}
+
+pub fn render_page(
+    encoded: &str,
+    width: u32,
+    previous: Option<&Scene>,
+    dark: bool,
+) -> Result<Bitmap> {
     ensure!(
         encoded.len() <= 48 * 1024 * 1024,
         "SVG exceeds preview limit"
     );
     let svg = STANDARD.decode(encoded)?;
     let opt = render_options();
-    rasterize_svg(&svg, width, previous, &opt)
+    let mut bitmap = rasterize_svg(&svg, width, previous, &opt, dark)?;
+    if dark && bitmap.reused {
+        bitmap.darken(&[]);
+    }
+    Ok(bitmap)
 }
 
 fn render_options() -> usvg::Options<'static> {
@@ -1404,6 +1567,7 @@ fn rasterize_svg(
     width: u32,
     previous: Option<&Scene>,
     opt: &usvg::Options<'_>,
+    dark: bool,
 ) -> Result<Bitmap> {
     // A normal edit needs only a structural XML pass and a small SVG made
     // from the changed groups. Keep the full renderer as the reference for
@@ -1429,6 +1593,7 @@ fn rasterize_svg(
     {
         current.source = source.take();
         return Ok(Bitmap {
+            dark: false,
             size: current.size,
             width,
             height: current.height,
@@ -1499,6 +1664,7 @@ fn rasterize_svg(
         && let Some((bgra, changed)) = redraw(prev, current)
     {
         return Ok(Bitmap {
+            dark: false,
             scene,
             reused: true,
             changed,
@@ -1509,6 +1675,10 @@ fn rasterize_svg(
             bgra,
         });
     }
+    let mut images = Vec::new();
+    if dark && scene.is_none() {
+        image_bounds(nodes, &mut images, 0);
+    }
     let mut pixels = tiny_skia::Pixmap::new(w, h).context("Invalid preview dimensions")?;
     pixels.data_mut().fill(255);
     let scale = w as f32 / size.w;
@@ -1518,10 +1688,19 @@ fn rasterize_svg(
         &mut pixels.as_mut(),
     );
     let mut bgra = pixels.take();
-    for rgba in bgra.chunks_exact_mut(4) {
-        rgba.swap(0, 2);
+    if dark && images.is_empty() {
+        // Fold RGBA → BGRA into the palette conversion on text pages.
+        dark_pixels::<true>(&mut bgra);
+    } else {
+        for rgba in bgra.chunks_exact_mut(4) {
+            rgba.swap(0, 2);
+        }
+        if dark {
+            darken(&mut bgra, w, size, &images);
+        }
     }
     Ok(Bitmap {
+        dark,
         scene,
         reused: false,
         changed: 0..h as usize,
@@ -2018,27 +2197,25 @@ mod tests {
     #[test]
     fn rapid_source_clicks_keep_the_marker_visible() {
         let start = Instant::now();
-        let mut ring = Some(Ripple::moved(None, start));
-        let mut point = Some((0, 10., 20.));
+        let mut marker = CursorMarker::default();
         let mut selecting = None;
         for i in 1..=15usize {
             let key = (i, i / 3);
             let sync = CursorSync::selection(&mut selecting, key, true).unwrap();
             assert_eq!(CursorSync::selection(&mut selecting, key, false), None);
-            sync.prepare_marker(&mut point, &mut ring);
+            marker.prepare(sync);
             let now = start + Duration::from_millis(80 * i as u64);
-            // Consecutive positions may resolve to the very same glyph.
-            let hit = Some((0, 10. + (i / 3) as f32, 20.));
-            if point != hit {
-                point = hit;
-                ring = Some(Ripple::moved(ring, now));
-            }
-            let elapsed = now.duration_since(ring.as_ref().unwrap().start);
-            assert_eq!(ripple(elapsed), ripple(Duration::ZERO), "click {i}");
+            let hit = (0, 10. + (i / 3) as f32, 20.);
+            assert!(marker.show(hit, now));
+            assert_eq!(marker.frames(now, 800.).count(), i.min(5));
+            assert_eq!(marker.frames(now, 800.).last(), Some((hit, 2., 0x66bab7ff)));
         }
-        let age = start + Duration::from_millis(1600) - ring.unwrap().start;
-        assert!(ripple(age - Duration::from_millis(1)).is_some());
-        assert!(ripple(age).is_none());
+        let end = start + Duration::from_millis(1600);
+        assert_eq!(
+            marker.frames(end - Duration::from_millis(1), 800.).count(),
+            1
+        );
+        assert_eq!(marker.frames(end, 800.).count(), 0);
     }
 
     #[test]
@@ -2074,24 +2251,66 @@ mod tests {
     #[test]
     fn continuous_typing_does_not_repeat_the_animation() {
         let start = Instant::now();
-        let mut ring = Some(Ripple::moved(None, start));
-        let mut point = Some((0, 10., 20.));
+        let mut marker = CursorMarker::default();
+        marker.show((0, 0., 20.), start);
         for i in 1..=30 {
-            CursorSync::Follow.prepare_marker(&mut point, &mut ring);
-            assert!(point.is_some());
-            ring = Some(Ripple::moved(ring, start + Duration::from_millis(i * 80)));
-            assert_eq!(ring.as_ref().unwrap().start, start);
+            let now = start + Duration::from_millis(i * 80);
+            marker.prepare(CursorSync::Follow);
+            marker.show((0, i as f32, 20.), now);
+            assert_eq!(marker.frames(now, 800.).count(), usize::from(i < 5));
         }
         let now = start + Duration::from_secs(3);
-        assert_eq!(Ripple::moved(ring, now).start, now);
+        marker.show((0, 40., 20.), now);
+        assert_eq!(marker.frames(now, 800.).count(), 1);
     }
+
     #[test]
-    fn ripple_expands_and_stops_requesting_frames() {
-        let (start, alpha) = ripple(Duration::ZERO).unwrap();
-        let (mid, faded) = ripple(Duration::from_millis(200)).unwrap();
-        assert!(start < mid && alpha > faded);
-        assert!(ripple(Duration::from_millis(400)).is_none());
-        assert!(ripple(Duration::from_secs(60)).is_none());
+    fn reveal_same_position_and_stop_requesting_frames() {
+        let mut marker = CursorMarker::default();
+        let now = Instant::now();
+        for i in 0..2 {
+            marker.prepare(CursorSync::Reveal);
+            assert!(marker.show((1, 30., 50.), now + Duration::from_millis(i * 100)));
+        }
+        assert_eq!(
+            marker
+                .frames(now + Duration::from_millis(210), 700.)
+                .count(),
+            2
+        );
+        assert_eq!(
+            marker
+                .frames(now + Duration::from_millis(500), 700.)
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn tinymist_ripple_scales_with_pane_and_fades_linearly() {
+        let mid = Duration::from_millis(200);
+        assert_eq!(ripple(Duration::ZERO, 800.), Some((2., 255)));
+        assert_eq!(ripple(mid, 800.), Some((22., 129)));
+        assert_eq!(ripple(mid, 1200.), Some((32., 129)));
+        assert!(ripple(Duration::from_millis(400), 800.).is_none());
+        assert!(ripple(Duration::from_secs(60), 800.).is_none());
+    }
+
+    #[test]
+    fn previous_clicks_stay_on_their_own_pages_until_expiry() {
+        let mut marker = CursorMarker::default();
+        let t = Instant::now();
+        for i in 0..50 {
+            marker.prepare(CursorSync::Click);
+            assert!(marker.show((i, 20., 10.), t + Duration::from_millis(i as u64)));
+        }
+        let now = t + Duration::from_millis(100);
+        assert_eq!(marker.frames(now, 800.).count(), 32);
+        assert_eq!(marker.frames(now, 800.).next().unwrap().0, (18, 20., 10.));
+        assert_eq!(
+            marker.frames(t + Duration::from_millis(449), 800.).count(),
+            0
+        );
     }
 
     #[test]
@@ -2224,7 +2443,48 @@ mod tests {
     }
 
     #[test]
+    fn dark_rows_handle_partial_blocks_and_overlapping_photos() {
+        let mut data = vec![255; 11 * 2 * 4];
+        darken(
+            &mut data,
+            11,
+            PageSize { w: 11., h: 2. },
+            &[[4., 0., 7., 1.], [1., 0., 6., 1.], [9., 0., 22., 1.]],
+        );
+        assert!(dark_paper(&data[..4]));
+        assert!(white(&data[4..28]));
+        assert!(dark_paper(&data[28..36]));
+        assert!(white(&data[36..44]));
+        assert!(dark_paper(&data[44..]));
+        assert!(!dark_paper(&data));
+    }
+
+    #[test]
+    fn dark_paper_preserves_image_pixels_and_transforms_ink() {
+        let page = svg(r#"<path fill="black" d="M10 5h10v10h-10Z"/>
+            <g transform="translate(20 30)"><image width="20" height="20"
+            xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4aCIBAAMnAS6wVi8zAAAAAElFTkSuQmCC"/></g>"#);
+        let normal = super::rasterize(&page, 240, None).unwrap();
+        let dark = render_page(&page, 240, None, true).unwrap();
+        let pixel = |b: &Bitmap, x: usize, y: usize| {
+            let at: usize = (240 * y + x) * 4;
+            <[u8; 4]>::try_from(&b.bgra[at..at + 4]).unwrap()
+        };
+        assert_eq!(pixel(&normal, 0, 0), [255; 4]);
+        assert_eq!(pixel(&dark, 0, 0), [17, 17, 17, 255]);
+        assert_eq!(pixel(&dark, 30, 20), [238, 238, 238, 255]);
+        assert_eq!(pixel(&normal, 60, 80), [24, 52, 225, 255]);
+        assert_eq!(pixel(&dark, 60, 80), pixel(&normal, 60, 80));
+    }
+
+    #[test]
     fn strips_survive_edits_and_move_out_of_the_way_of_new_ink() {
+        for dark in [false, true] {
+            check_strip_updates(dark);
+        }
+    }
+
+    fn check_strip_updates(dark: bool) {
         let mut old: Vec<Strip<Arc<Vec<u8>>>> = Vec::new();
         let mut prior = None;
         for (i, y) in [25, 22, 61, 61, 28].into_iter().enumerate() {
@@ -2233,7 +2493,7 @@ mod tests {
                 <path fill="blue" d="M9 198h50v15H9Z"/>
                 <path fill="red" d="M9 {y}h50v10H9Z"/><defs/>"##
             ));
-            let mut b = super::rasterize(&page, 360, prior.as_deref()).unwrap();
+            let mut b = render_page(&page, 360, prior.as_deref(), dark).unwrap();
             let pieces = b
                 .strips(
                     &old,
@@ -2241,7 +2501,7 @@ mod tests {
                     |_, _, data| Ok(Arc::new(data)),
                 )
                 .unwrap();
-            let full = super::rasterize(&page, 360, None).unwrap();
+            let full = render_page(&page, 360, None, dark).unwrap();
             assert!(
                 pieces
                     .iter()

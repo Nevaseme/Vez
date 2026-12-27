@@ -1214,6 +1214,7 @@ impl Sheet {
         current.sheet = Some(self.clone());
         current.provisional = true;
         Some(Bitmap {
+            dark: false,
             size: current.size,
             width,
             height: current.height,

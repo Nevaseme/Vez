@@ -108,6 +108,7 @@ impl PdfWorker {
         width: u32,
         input: Option<&[u8]>,
         query: Option<&[u8]>,
+        dark: bool,
     ) -> Result<PdfReply> {
         use smol::io::{AsyncReadExt, AsyncWriteExt};
         let writer = child.stdin.as_mut().context("Missing PDF input")?;
@@ -115,6 +116,7 @@ impl PdfWorker {
         // Empty searches are never sent by Find. An empty payload selects
         // the bounded, one-pass blank-page check instead of a text search.
         header[0] = match query {
+            None if dark && width > 0 => 3,
             None => 0,
             Some([]) => 2,
             Some(_) => 1,
@@ -163,6 +165,7 @@ impl PdfWorker {
         width: u32,
         input: Option<Arc<Vec<u8>>>,
         query: Option<Vec<u8>>,
+        dark: bool,
     ) -> Result<PdfReply> {
         // No file or document is retained by the helper between requests.
         let mut slot = self.idle.lock().await;
@@ -182,6 +185,7 @@ impl PdfWorker {
                 width,
                 input.as_deref().map(Vec::as_slice),
                 query.as_deref(),
+                dark,
             )
             .await
             {
@@ -217,14 +221,27 @@ impl PdfWorker {
     }
 }
 
-fn decode_page(bytes: &[u8]) -> Result<(usize, pages::PageSize, Paper)> {
-    let (count, w, h, text, links): (usize, f32, f32, Vec<Glyph>, Vec<Destination>) =
-        serde_json::from_slice(bytes)?;
+fn decode_page(bytes: &[u8]) -> Result<(usize, pages::PageSize, Paper, Vec<[f32; 4]>)> {
+    #[derive(serde::Deserialize)]
+    struct Metadata(
+        usize,
+        f32,
+        f32,
+        Vec<Glyph>,
+        Vec<Destination>,
+        #[serde(default)] Vec<[f32; 4]>,
+    );
+    let Metadata(count, w, h, text, links, images) = serde_json::from_slice(bytes)?;
     ensure!(
         count > 0 && count <= MAX_PAGES && w > 0. && h > 0. && w.is_finite() && h.is_finite(),
         "Invalid PDF page"
     );
-    Ok((count, pages::PageSize { w, h }, Paper { text, links }))
+    Ok((
+        count,
+        pages::PageSize { w, h },
+        Paper { text, links },
+        images,
+    ))
 }
 
 async fn saved_page(
@@ -232,10 +249,16 @@ async fn saved_page(
     path: PathBuf,
     index: usize,
     width: u32,
+    dark: bool,
 ) -> Result<Rendered> {
     ensure!(width > 0, "Invalid PDF resolution");
-    let reply = worker.request(&path, index, width, None, None).await?;
-    let (count, size, paper) = decode_page(&reply.metadata)?;
+    let mut reply = worker
+        .request(&path, index, width, None, None, dark)
+        .await?;
+    let (count, size, paper, images) = decode_page(&reply.metadata)?;
+    if dark {
+        pages::darken(&mut reply.pixels, width, size, &images);
+    }
     let height = reply.pixels.len() / (width as usize * 4);
     let pixels = image::RgbaImage::from_raw(width, height as u32, reply.pixels)
         .context("Invalid PDF pixels")?;
@@ -275,7 +298,14 @@ async fn live_text(
 ) -> Result<Paper> {
     let bytes = worker.bytes(server, source).await?;
     let result = worker
-        .request(std::path::Path::new("-"), index, 0, Some(bytes), None)
+        .request(
+            std::path::Path::new("-"),
+            index,
+            0,
+            Some(bytes),
+            None,
+            false,
+        )
         .await?;
     Ok(decode_page(&result.metadata)?.2)
 }
@@ -299,6 +329,7 @@ impl Live {
                     0,
                     Some(bytes),
                     Some(Vec::new()),
+                    false,
                 )
                 .await?;
             Ok(serde_json::from_slice(&data.metadata)?)
@@ -327,7 +358,7 @@ async fn search_document(
         (path, None)
     };
     let data = worker
-        .request(&path, 0, 0, bytes, Some(query.into_bytes()))
+        .request(&path, 0, 0, bytes, Some(query.into_bytes()), false)
         .await?;
     Ok(serde_json::from_slice(&data.metadata)?)
 }

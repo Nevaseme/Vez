@@ -135,9 +135,19 @@ async function checkPdf(previousPdf) {
     assert.deepEqual(replies[0],run(["pdf-frame",saved,"1","256"]));
     assert.deepEqual(JSON.parse(replies[1]),hits);
     assert.deepEqual(replies[2],run(["pdf-frame",saved,"0","0"]));
+    // Dark preview requests the image bounds but leaves the PDF and pixels intact.
+    const [dark] = frames(saved, [packet(3,1,256)]);
+    const darkEnd = 4 + dark.readUInt32LE(0);
+    const normalEnd = 4 + replies[0].readUInt32LE(0);
+    const info = JSON.parse(dark.subarray(4,darkEnd));
+    assert.deepEqual(info.slice(0,5), JSON.parse(replies[0].subarray(4,normalEnd)));
+    assert.deepEqual(info[5], []);
+    assert.deepEqual(dark.subarray(darkEnd), replies[0].subarray(normalEnd));
     assert.deepEqual(JSON.parse(frames("-",[packet(2,0,0,pdf)])[0]),[]);
     // Query after a previous SVG export, including a chapter with unsaved changes.
     const query = path.join(root, ".zt-test.tmp");
+    const photo = path.join(root, "image.png");
+    fs.writeFileSync(photo, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4aCIBAAMnAS6wVi8zAAAAAElFTkSuQmCC", "base64"));
     fs.writeFileSync(query, `#set page(numbering: "1")
 #include "./章.typ"
 See @chart
@@ -145,6 +155,7 @@ See @chart
 #box(width:0pt)[]
 #pagebreak()
 #figure(rect(fill: blue, width: 50pt, height: 25pt), caption: [Test]) <chart>
+#image("image.png",width:20pt)
 #context [#metadata(query(selector(figure).or(heading, math.equation.where(block:true))).map(it => {
   let pos = it.location().position()
   (repr(it.at("label", default:none)), pos.page, pos.x.pt(), pos.y.pt())
@@ -160,9 +171,15 @@ See @chart
         const blank = frames("-",[packet(2,0,0,bytes),packet(true,0,0,bytes,"UnsavedBeta")]);
         assert.equal(JSON.parse(blank[1]).length,1);
         assert.deepEqual(JSON.parse(blank[0]),[2]);
+        const [preview] = frames("-", [packet(3,2,256,bytes)]);
+        const boxes = JSON.parse(preview.subarray(4,4+preview.readUInt32LE(0)))[5];
+        assert.equal(boxes.length,1);
+        const [[left,top,right,bottom]] = boxes;
+        assert.ok(Math.abs(right-left-20)<0.1 && Math.abs(bottom-top-20)<0.1);
         console.log("PASS reference location and blank body with page number");
     } finally {
         fs.unlinkSync(query);
+        fs.unlinkSync(photo);
     }
     const edited = previousPdf;
     const selected = frames("-",[packet(true,0,0,pdf,"alpha"),packet(false,1,0,edited),

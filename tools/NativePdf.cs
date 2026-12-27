@@ -18,6 +18,10 @@ namespace TypstTools {
         [DllImport(Dll)] static extern int FPDF_GetPageCount(IntPtr doc);
         [DllImport(Dll)] static extern IntPtr FPDF_LoadPage(IntPtr doc,int index);
         [DllImport(Dll)] static extern void FPDF_ClosePage(IntPtr pg);
+        [DllImport(Dll)] static extern int FPDFPage_CountObjects(IntPtr pg);
+        [DllImport(Dll)] static extern IntPtr FPDFPage_GetObject(IntPtr pg,int index);
+        [DllImport(Dll)] static extern int FPDFPageObj_GetType(IntPtr obj);
+        [DllImport(Dll)] static extern int FPDFPageObj_GetBounds(IntPtr obj,out float l,out float b,out float r,out float t);
         [DllImport(Dll)] static extern float FPDF_GetPageWidthF(IntPtr pg);
         [DllImport(Dll)] static extern float FPDF_GetPageHeightF(IntPtr pg);
         [DllImport(Dll)] static extern IntPtr FPDFBitmap_CreateEx(int w,int h,int format,IntPtr data,int stride);
@@ -62,7 +66,20 @@ namespace TypstTools {
             }
             return list;
         }
-        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed){
+        static List<float[]> Images(IntPtr pg,float height){
+            const int ImageObject=3;
+            var images=new List<float[]>();
+            int count=Math.Min(100000,FPDFPage_CountObjects(pg));
+            for(int i=0;i<count && images.Count<512;i++){
+                var obj=FPDFPage_GetObject(pg,i);
+                if(obj==IntPtr.Zero || FPDFPageObj_GetType(obj)!=ImageObject)continue;
+                float left,bottom,right,top;
+                if(FPDFPageObj_GetBounds(obj,out left,out bottom,out right,out top)!=0)
+                    images.Add(new[]{left,height-top,right,height-bottom});
+            }
+            return images;
+        }
+        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed,bool dark){
             int total=FPDF_GetPageCount(doc);
             Require(total>0&&total<=100000&&index>=0&&index<total);
             IntPtr pg=FPDF_LoadPage(doc,index);
@@ -81,7 +98,9 @@ namespace TypstTools {
                         chars.Add(new double[]{c,Math.Round(left,2),Math.Round(h-top,2),Math.Round(right,2),Math.Round(h-bottom,2)});
                     }
                 }finally{FPDFText_ClosePage(text);}
-                var meta=new object[]{total,w,h,chars,Links(doc,pg,h)};
+                var links=Links(doc,pg,h);
+                var meta=dark ? new object[]{total,w,h,chars,links,Images(pg,h)}
+                              : new object[]{total,w,h,chars,links};
                 byte[] header=Program.Utf8.GetBytes(new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Serialize(meta));
                 int height=(int)Math.Ceiling(width*(double)h/w);
                 Require(width==0||(width>0&&width<=3072&&height>0&&height<=16384&&(long)width*height<=16777216));
@@ -226,7 +245,7 @@ namespace TypstTools {
                 try{
                     if(kind==2)BlankPages(doc,output);
                     else if(kind==1)Search(doc,input,output,framed);
-                    else Frame(doc,index,width,output,framed);
+                    else Frame(doc,index,width,output,framed,kind==3);
                 }finally{FPDF_CloseDocument(doc);}
             }finally{handle.Free();FPDF_DestroyLibrary();}
         }
@@ -244,7 +263,7 @@ namespace TypstTools {
                 // requests is valid. A truncated payload terminates the stream.
                 int kind;
                 while((kind=input.BaseStream.ReadByte())!=-1){
-                    Require(kind==0||kind==1||kind==2);
+                    Require(kind==0||kind==1||kind==2||kind==3);
                     int index=input.ReadInt32(),width=input.ReadInt32();
                     ProcessRequest(path,index,width,kind,input,output,true);
                     output.Flush();

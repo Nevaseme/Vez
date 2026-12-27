@@ -3,6 +3,7 @@ use std::{fs, io, path::Path};
 
 #[derive(Clone, Copy)]
 pub enum Feature {
+    DarkPreview,
     EditPdf,
     Draft,
     LowRam,
@@ -11,6 +12,7 @@ pub enum Feature {
 impl Feature {
     pub fn marker(self) -> &'static str {
         match self {
+            Self::DarkPreview => "dark-preview.on",
             Self::EditPdf => "edit-pdf.on",
             Self::Draft => "draft.off",
             Self::LowRam => "low-ram.off",
@@ -20,7 +22,7 @@ impl Feature {
     // Previous releases only recorded opt-outs. Neither an absent marker
     // nor a legacy edit-pdf.off grants permission to edit the source.
     fn default_on(self) -> bool {
-        !matches!(self, Self::EditPdf)
+        !matches!(self, Self::DarkPreview | Self::EditPdf)
     }
 
     pub fn enabled(self, dir: Option<&Path>) -> bool {
@@ -43,6 +45,19 @@ impl Feature {
 #[cfg(test)]
 mod tests {
     use super::{Feature::*, *};
+
+    #[test]
+    fn dark_preview_is_opt_in_and_independent_of_pdf_modes() {
+        let dir = std::env::temp_dir().join(format!("zed-typst-dark-{}", std::process::id()));
+        assert!(!DarkPreview.enabled(None));
+        DarkPreview.save(&dir, true).unwrap();
+        assert!(DarkPreview.enabled(Some(&dir)));
+        assert!(!EditPdf.enabled(Some(&dir)));
+        assert!(Draft.enabled(Some(&dir)));
+        DarkPreview.save(&dir, false).unwrap();
+        assert!(!DarkPreview.enabled(Some(&dir)));
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn edit_requires_opt_in_and_other_modes_keep_their_preferences() {

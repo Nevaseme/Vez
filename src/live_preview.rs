@@ -21,6 +21,7 @@ type Rendered = (
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Target {
+    dark: bool,
     index: usize,
     width: u32,
     revision: u64,
@@ -47,7 +48,9 @@ impl RenderJob {
     }
     async fn run(self, start: Instant) -> Result<Rendered> {
         let Self {
-            target: Target { index, width, .. },
+            target: Target {
+                index, width, dark, ..
+            },
             previous,
             sheet,
             verify,
@@ -56,7 +59,14 @@ impl RenderJob {
             path,
         } = self;
         let Some(server) = server else {
-            return saved_page(saved_pdf.context("Missing PDF worker")?, path, index, width).await;
+            return saved_page(
+                saved_pdf.context("Missing PDF worker")?,
+                path,
+                index,
+                width,
+                dark,
+            )
+            .await;
         };
         let server = server.upgrade().context("Tinymist stopped")?;
         let prior = previous.as_ref().and_then(|(_, scene, _)| scene.as_deref());
@@ -64,7 +74,10 @@ impl RenderJob {
             .as_ref()
             .filter(|_| !verify)
             .and_then(|s| Some((s.total, s.patch(prior?, width)?)));
-        let (total, hash, mut bitmap, raster_start) = if let Some((total, bitmap)) = direct {
+        let (total, hash, mut bitmap, raster_start) = if let Some((total, mut bitmap)) = direct {
+            if dark {
+                bitmap.darken(&[]);
+            }
             log::trace!("Live socket patch page={}", index + 1);
             (total, 0, bitmap, start)
         } else {
@@ -105,7 +118,7 @@ impl RenderJob {
             }
 
             let raster_start = Instant::now();
-            let mut bitmap = pages::rasterize(&data, width, prior)?;
+            let mut bitmap = pages::render_page(&data, width, prior, dark)?;
             // Verification forces an export, not the loss of the mapping used
             // for the next edit. Pair it only with the same provisional frame.
             if let Some(scene) = &mut bitmap.scene {
@@ -162,6 +175,7 @@ struct Pending {
 }
 
 struct Page {
+    dark: bool,
     revision: u64,
     resolution: u32,
     hash: u64,
@@ -196,6 +210,7 @@ pub(super) struct Live {
     origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
     window: Option<gpui::AnyWindowHandle>,
     viewport: Bounds<Pixels>,
+    dark: bool,
     scale: f32,
     layout: Layout,
     pages: BTreeMap<usize, Page>,
@@ -216,7 +231,7 @@ pub(super) struct Live {
     sender: smol::channel::Sender<Lookup>,
     reading_page: Arc<AtomicUsize>,
     cell_request: Option<Instant>,
-    ripple: Option<pages::Ripple>,
+    marker: pages::CursorMarker,
     session: Option<Session>,
     source: PathBuf,
     visible: bool,
@@ -224,8 +239,6 @@ pub(super) struct Live {
     last_cursor: Option<(PathBuf, lsp::Position, u64)>,
     follow: bool,
     pending: Option<(usize, f32, f32)>,
-    // Keep the page-space source anchor after the scroll has completed.
-    cursor: Option<(usize, f32, f32)>,
     failure: Option<SharedString>,
     issue: Option<LiveIssue>,
     drag: Option<(f32, f32)>,
@@ -456,8 +469,22 @@ impl Live {
             }
         })
         .detach();
+        cx.observe_global::<Features>(|view, cx| {
+            let dark = cx.global::<Features>().dark_preview;
+            if view.dark != dark {
+                view.dark = dark;
+                view.set_idle_page(None);
+                view.prefetch = None;
+                view.batch = None;
+                view.confirm = None;
+                view.refresh(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             origin,
+            dark: cx.global::<Features>().dark_preview,
             window: None,
             viewport: Bounds::default(),
             scale: 1.,
@@ -479,7 +506,7 @@ impl Live {
             click_context: None,
             reading_page,
             cell_request: None,
-            ripple: None,
+            marker: Default::default(),
             sender,
             session,
             source,
@@ -488,7 +515,6 @@ impl Live {
             last_cursor: None,
             follow,
             pending: None,
-            cursor: None,
             failure: None,
             issue: None,
             drag: None,
@@ -518,7 +544,7 @@ impl Live {
         self.confirm = None;
         self.window = None;
         self.pending = None;
-        self.cursor = None;
+        self.marker = Default::default();
         self.drag = None;
     }
     pub(super) fn unanswered_source(&self) -> Option<&PathBuf> {
@@ -545,7 +571,7 @@ impl Live {
         {
             return false;
         }
-        sync.prepare_marker(&mut self.cursor, &mut self.ripple);
+        self.marker.prepare(sync);
         if sync != CursorSync::Follow {
             self.pending = None;
             self.clicked = None;
@@ -555,7 +581,7 @@ impl Live {
             self.last_cursor = None;
             self.reveal_until = Some(Instant::now() + Duration::from_secs(2));
         }
-        if self.cursor.is_some()
+        if self.marker.position.is_some()
             && self
                 .last_cursor
                 .as_ref()
@@ -619,7 +645,7 @@ impl Live {
         self.hint = None;
         self.anchor = None;
         self.pending = None;
-        self.cursor = None;
+        self.marker = Default::default();
     }
     pub(super) fn current_click(&self, at: Instant) -> bool {
         self.visible
@@ -635,8 +661,8 @@ impl Live {
             && let Some(click) = self.click_context.as_ref()
             && click.hit.get().is_some_and(|hit| !hit.words.is_empty())
         {
-            self.cursor = Some(click.position);
-            self.ripple = Some(pages::Ripple::moved(None, Instant::now()));
+            self.marker.prepare(CursorSync::Click);
+            self.marker.show(click.position, Instant::now());
             cx.notify();
         }
     }
@@ -703,7 +729,7 @@ impl Live {
         self.pending = None;
         self.click_context = None;
         self.clicked = None;
-        self.cursor = None;
+        self.marker = Default::default();
         self.anchor = None;
         self.last_cursor = None;
         self.reveal_until = None;
@@ -739,25 +765,12 @@ impl Live {
     fn clear_marker(&mut self, cx: &mut Context<Self>) {
         self.pending = None;
         self.anchor = None;
-        if self.cursor.is_some() || self.ripple.is_some() {
-            self.cursor = None;
-            self.ripple = None;
+        if self.marker.position.take().is_some() {
             cx.notify();
         }
     }
 
     fn show_cursor(&mut self, pos: (usize, f32, f32), cx: &mut Context<Self>) {
-        if self.cursor != Some(pos) {
-            let previous = self
-                .ripple
-                .take()
-                .filter(|_| self.cursor.is_some_and(|p| p.0 == pos.0));
-            self.cursor = Some(pos);
-            if self.pages.contains_key(&pos.0) {
-                self.ripple = Some(pages::Ripple::moved(previous, Instant::now()));
-            }
-            cx.notify();
-        }
         self.pending = Some(pos);
         self.apply_jump(cx);
     }
@@ -771,8 +784,8 @@ impl Live {
             if self.pages.contains_key(&index) {
                 self.pending = None;
                 // Start at arrival even if exporting a cold page took >400ms.
-                if self.ripple.is_none() {
-                    self.ripple = Some(pages::Ripple::moved(None, Instant::now()));
+                if self.marker.show((index, x, y), Instant::now()) {
+                    cx.notify();
                 }
             }
             log::debug!("Live jump page {}", index + 1);
@@ -826,6 +839,7 @@ impl Live {
                 if !prepare
                     && let Some(page) = old
                     && page.resolution == width
+                    && page.dark == self.dark
                     && (!page.provisional || self.confirm.is_some())
                     && (page.revision == self.revision
                         || self
@@ -851,6 +865,7 @@ impl Live {
             })
             .min()
             .map(|(_, _, _, index)| Target {
+                dark: self.dark,
                 index,
                 width,
                 revision: self.revision,
@@ -861,7 +876,7 @@ impl Live {
         let previous = self
             .pages
             .get(&target.index)
-            .filter(|p| p.resolution == target.width)
+            .filter(|p| p.resolution == target.width && p.dark == target.dark)
             .map(|p| (p.hash, p.scene.clone(), p.image.clone()));
         Some(RenderJob {
             target,
@@ -1144,6 +1159,7 @@ impl Live {
                     index,
                     width,
                     revision,
+                    dark,
                 } = work.target;
                 let start = work.start;
                 log::trace!("Live export rev={revision} queued={queued}");
@@ -1155,7 +1171,10 @@ impl Live {
                     Err(e) => {
                         if this
                             .update(cx, |v, _| {
-                                v.revision != revision || !v.visible || v.resolution() != width
+                                v.dark != dark
+                                    || v.revision != revision
+                                    || !v.visible
+                                    || v.resolution() != width
                             })
                             .unwrap_or(false)
                         {
@@ -1187,7 +1206,7 @@ impl Live {
                 let mut empty = false;
                 if this
                     .update(cx, |v, cx| {
-                        if !v.visible || width != v.resolution() {
+                        if !v.visible || width != v.resolution() || dark != v.dark {
                             return;
                         }
                         if delta::skip_result(
@@ -1246,6 +1265,7 @@ impl Live {
                                 index,
                                 Page {
                                     revision,
+                                    dark,
                                     resolution: width,
                                     hash,
                                     scene,
@@ -1416,14 +1436,14 @@ impl Live {
                 let width = v.resolution();
                 let retained = v.pages.values().map(Page::bytes).sum();
                 let index = v.layout.neighbor(forward, width, retained)?;
-                if v.pages
-                    .get(&index)
-                    .is_some_and(|p| p.revision == v.revision && p.resolution == width)
-                {
+                if v.pages.get(&index).is_some_and(|p| {
+                    p.revision == v.revision && p.resolution == width && p.dark == v.dark
+                }) {
                     return None;
                 }
                 Some(RenderJob {
                     target: Target {
+                        dark: v.dark,
                         index,
                         width,
                         revision: v.revision,
@@ -1442,6 +1462,7 @@ impl Live {
                 index,
                 width,
                 revision,
+                dark,
             } = job.target;
             let Ok((count, hash, Some((size, image)), _, _)) =
                 job.start(cx.background_executor()).task.await
@@ -1453,12 +1474,14 @@ impl Live {
                     || v.revision != revision
                     || v.resolution() != width
                     || v.layout.total != count
+                    || v.dark != dark
                     || v.rendering.is_some()
                     || v.layout.neighbor(forward, width, 0) != Some(index)
                 {
                     return;
                 }
                 let page = Page {
+                    dark,
                     revision,
                     resolution: width,
                     hash,
@@ -1624,6 +1647,8 @@ impl Live {
     }
     fn paint(&self, b: Bounds<Pixels>, win: &mut Window) {
         let l = &self.layout;
+        let now = Instant::now();
+        let mut animate = false;
         for rect in l.visible() {
             let origin = b.origin + point(px(l.left()), px(rect.top));
             let area = Bounds::new(origin, size(px(l.width()), px(rect.height)));
@@ -1647,10 +1672,10 @@ impl Live {
                     }
                 }
                 self.highlight(win, rect.index, origin, f32::from(area.size.width), p);
-                if let Some((x, y)) = l.cursor_on(rect.index, self.cursor)
-                    && let Some((radius, alpha)) =
-                        self.ripple.as_ref().and_then(pages::Ripple::frame)
-                {
+                for (pos, radius, color) in self.marker.frames(now, l.width) {
+                    let Some((x, y)) = l.cursor_on(rect.index, Some(pos)) else {
+                        continue;
+                    };
                     let ring = Bounds::new(
                         origin + point(px(x - radius), px(y - radius)),
                         size(px(2. * radius), px(2. * radius)),
@@ -1659,11 +1684,11 @@ impl Live {
                         ring,
                         px(radius),
                         gpui::rgba(0),
-                        px(1.8),
-                        gpui::rgba(0x086bd600 | alpha),
+                        px(pages::RING_BORDER),
+                        gpui::rgba(color),
                         gpui::BorderStyle::Solid,
                     ));
-                    win.request_animation_frame();
+                    animate = true;
                 }
                 if ok {
                     if p.revision != 0
@@ -1689,8 +1714,14 @@ impl Live {
                     }
                 }
             } else if !self.paused() {
-                win.paint_quad(gpui::fill(area, gpui::rgb(0xffffff)));
+                win.paint_quad(gpui::fill(
+                    area,
+                    gpui::rgb(if self.dark { 0x111111 } else { 0xffffff }),
+                ));
             }
+        }
+        if animate {
+            win.request_animation_frame();
         }
         if l.max_y() > 0. {
             let (top, h) = self.thumb();
@@ -1739,6 +1770,7 @@ impl Render for Live {
         let weak = cx.weak_entity();
         let container = div()
             .relative()
+            .when(self.dark, |d| d.bg(gpui::rgb(0x212121)))
             .flex_1()
             .w_full()
             .min_h_0()

@@ -9,6 +9,7 @@ use preview_options::Feature;
 
 #[derive(Clone, Copy)]
 pub struct Features {
+    pub dark_preview: bool,
     pub edit_pdf: bool,
     pub draft: bool,
     pub low_ram: bool,
@@ -27,6 +28,7 @@ impl Features {
     pub fn load() -> Self {
         let dir = directory();
         Self {
+            dark_preview: Feature::DarkPreview.enabled(dir.as_deref()),
             edit_pdf: Feature::EditPdf.enabled(dir.as_deref()),
             draft: Feature::Draft.enabled(dir.as_deref()),
             low_ram: Feature::LowRam.enabled(dir.as_deref()),
@@ -42,6 +44,12 @@ pub(crate) fn render(
 ) -> AnyElement {
     let flags = *cx.global::<Features>();
     let options = [
+        (
+            Feature::DarkPreview,
+            flags.dark_preview,
+            "Dark preview",
+            "Use dark pages in Live and PDF previews. Exported PDFs keep their original colors.",
+        ),
         (
             Feature::Draft,
             flags.draft,
@@ -70,7 +78,7 @@ pub(crate) fn render(
         .gap_4()
         .overflow_y_scroll()
         .track_scroll(scroll)
-        .child(Label::new("PDF preview modes"))
+        .child(Label::new("Typst preview"))
         .children(
             options
                 .into_iter()
