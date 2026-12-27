@@ -245,7 +245,7 @@ fn tools_init(cx: &mut App) {
         preview_action!(CheckDocument, |v: &mut Preview, _, c| v
             .research_open(true, c));
         preview_action!(RevealInPreview, |v: &mut Preview, _, cx| v
-            .sync_cursor(true, cx));
+            .sync_cursor(CursorSync::Reveal, cx));
         preview_action!(PreviewPdf, |v: &mut Preview, w, c| v.switch(
             Mode::Pdf,
             w,
@@ -576,7 +576,9 @@ impl Preview {
                     row = row.child(
                         IconButton::new("reveal", IconName::Crosshair)
                             .tooltip(Tooltip::text("Show cursor once"))
-                            .on_click(cx.listener(|p, _, _, cx| p.sync_cursor(true, cx))),
+                            .on_click(
+                                cx.listener(|p, _, _, cx| p.sync_cursor(CursorSync::Reveal, cx)),
+                            ),
                     );
                 }
             }

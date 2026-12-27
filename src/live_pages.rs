@@ -574,6 +574,41 @@ pub fn parse_jump(data: &[u8], current: usize) -> Option<(usize, f32, f32)> {
     best
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CursorSync {
+    Follow,
+    Click,
+    Reveal,
+}
+
+impl CursorSync {
+    // Each mouse selection gets a fresh ID, even at the same offset. Drags
+    // keep it. A click inside selected text may have no separate End event.
+    pub fn selection<T: Eq>(
+        active: &mut Option<(usize, T)>,
+        key: (usize, T),
+        local_pending: bool,
+    ) -> Option<Self> {
+        let sync = match active.as_ref() {
+            Some(previous) if *previous == key => None,
+            Some((id, _)) if *id == key.0 => Some(Self::Follow),
+            _ if local_pending => Some(Self::Click),
+            _ => Some(Self::Follow),
+        };
+        *active = local_pending.then_some(key);
+        sync
+    }
+
+    // Forget the visual position before deduplication. Keep the verified
+    // source mapping so another click in the same run stays local.
+    pub fn prepare_marker(self, cursor: &mut Option<(usize, f32, f32)>, ring: &mut Option<Ripple>) {
+        if self != Self::Follow {
+            *cursor = None;
+            *ring = None;
+        }
+    }
+}
+
 // Move one ring during a burst of input. Never restart the animation
 // for each keystroke, and do not keep requesting frames while typing.
 pub struct Ripple {
@@ -1981,15 +2016,74 @@ mod tests {
     }
 
     #[test]
+    fn rapid_source_clicks_keep_the_marker_visible() {
+        let start = Instant::now();
+        let mut ring = Some(Ripple::moved(None, start));
+        let mut point = Some((0, 10., 20.));
+        let mut selecting = None;
+        for i in 1..=15usize {
+            let key = (i, i / 3);
+            let sync = CursorSync::selection(&mut selecting, key, true).unwrap();
+            assert_eq!(CursorSync::selection(&mut selecting, key, false), None);
+            sync.prepare_marker(&mut point, &mut ring);
+            let now = start + Duration::from_millis(80 * i as u64);
+            // Consecutive positions may resolve to the very same glyph.
+            let hit = Some((0, 10. + (i / 3) as f32, 20.));
+            if point != hit {
+                point = hit;
+                ring = Some(Ripple::moved(ring, now));
+            }
+            let elapsed = now.duration_since(ring.as_ref().unwrap().start);
+            assert_eq!(ripple(elapsed), ripple(Duration::ZERO), "click {i}");
+        }
+        let age = start + Duration::from_millis(1600) - ring.unwrap().start;
+        assert!(ripple(age - Duration::from_millis(1)).is_some());
+        assert!(ripple(age).is_none());
+    }
+
+    #[test]
+    fn clicking_selected_text_needs_no_separate_release_event() {
+        let mut selecting = None;
+        for id in 1..=3 {
+            assert_eq!(
+                CursorSync::selection(&mut selecting, (id, 7), true),
+                Some(CursorSync::Click)
+            );
+        }
+    }
+
+    #[test]
+    fn dragging_typing_and_remote_selections_do_not_replay_clicks() {
+        let mut selecting = None;
+        for (key, local_pending, expected) in [
+            ((1, 7), false, Some(CursorSync::Follow)),
+            ((2, 7), true, Some(CursorSync::Click)),
+            ((2, 7), true, None),
+            ((2, 8), true, Some(CursorSync::Follow)),
+            ((2, 8), false, None),
+            ((2, 9), false, Some(CursorSync::Follow)),
+            ((3, 1), false, Some(CursorSync::Follow)),
+        ] {
+            assert_eq!(
+                CursorSync::selection(&mut selecting, key, local_pending),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn continuous_typing_does_not_repeat_the_animation() {
         let start = Instant::now();
-        let mut ring = Ripple::moved(None, start);
+        let mut ring = Some(Ripple::moved(None, start));
+        let mut point = Some((0, 10., 20.));
         for i in 1..=30 {
-            ring = Ripple::moved(Some(ring), start + Duration::from_millis(i * 80));
-            assert_eq!(ring.start, start);
+            CursorSync::Follow.prepare_marker(&mut point, &mut ring);
+            assert!(point.is_some());
+            ring = Some(Ripple::moved(ring, start + Duration::from_millis(i * 80)));
+            assert_eq!(ring.as_ref().unwrap().start, start);
         }
         let now = start + Duration::from_secs(3);
-        assert_eq!(Ripple::moved(Some(ring), now).start, now);
+        assert_eq!(Ripple::moved(ring, now).start, now);
     }
     #[test]
     fn ripple_expands_and_stops_requesting_frames() {

@@ -535,20 +535,24 @@ impl Live {
         pos: lsp::Position,
         hint: Hint,
         local_only: bool,
-        once: bool,
+        sync: CursorSync,
         cx: &mut Context<Self>,
     ) -> bool {
-        if (!self.follow && !once)
+        if (!self.follow && sync != CursorSync::Reveal)
             || !self.visible
             || self.paused()
             || self.ready.get_mut().is_some()
         {
             return false;
         }
-        if once {
-            self.last_cursor = None;
+        sync.prepare_marker(&mut self.cursor, &mut self.ripple);
+        if sync != CursorSync::Follow {
+            self.pending = None;
             self.clicked = None;
-            self.cursor = None;
+            self.click_context = None;
+        }
+        if sync == CursorSync::Reveal {
+            self.last_cursor = None;
             self.reveal_until = Some(Instant::now() + Duration::from_secs(2));
         }
         if self.cursor.is_some()

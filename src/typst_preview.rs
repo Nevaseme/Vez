@@ -32,6 +32,7 @@ mod live_preview;
 mod manuscript;
 #[path = "preview_root.rs"]
 mod preview_root;
+use live_pages::CursorSync;
 use live_preview::Live;
 
 actions!(
@@ -758,11 +759,21 @@ impl Preview {
         );
         log::debug!("Typst preview tracking editor {:?}", editor.entity_id());
         self.editor = editor.downgrade();
-        self.selection = Some(cx.subscribe(editor, |this, _, event: &EditorEvent, cx| {
-            if matches!(event, EditorEvent::SelectionsChanged { .. }) {
-                this.schedule_sync(cx);
-            }
-        }));
+        let mut selecting = None;
+        self.selection = Some(cx.subscribe(
+            editor,
+            move |this, editor, event: &EditorEvent, cx| {
+                if let EditorEvent::SelectionsChanged { local } = event {
+                    let selections = &editor.read(cx).selections;
+                    let newest = selections.newest_anchor();
+                    let key = (newest.id, newest.head());
+                    let pending = *local && selections.pending_anchor().is_some();
+                    if let Some(sync) = CursorSync::selection(&mut selecting, key, pending) {
+                        this.sync_cursor(sync, cx);
+                    }
+                }
+            },
+        ));
     }
 
     fn position(&self, cx: &App) -> Option<live_pages::Bookmark> {
@@ -772,46 +783,53 @@ impl Preview {
             .or(self.bookmark)
     }
     fn schedule_sync(&mut self, cx: &mut Context<Self>) {
-        self.sync_cursor(false, cx);
+        self.sync_cursor(CursorSync::Follow, cx);
     }
-    fn sync_cursor(&mut self, once: bool, cx: &mut Context<Self>) {
+    fn sync_cursor(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
         self.sync_task = None;
+        let automatic = sync == CursorSync::Follow;
         if self.mode != Mode::Live
             || !self.live.as_ref().is_some_and(|v| v.read(cx).visible())
-            || !once
+            || automatic
                 && self
                     .reverse_jump
                     .is_some_and(|t| t.elapsed() < Duration::from_millis(150))
         {
             return;
         }
-        let Some(session) = self.session.clone().filter(|_| self.follow || once) else {
+        let Some(session) = self
+            .session
+            .clone()
+            .filter(|_| self.follow || sync == CursorSync::Reveal)
+        else {
             return;
         };
         // Consecutive misses on a secondary document still get a final
         // lookup when the cursor stops. Returning to the paper is immediate.
-        let quiet = self
-            .live
-            .as_ref()
-            .and_then(|v| v.read(cx).unanswered_source())
-            .is_some_and(|path| {
-                self.editor
-                    .upgrade()
-                    .and_then(|e| source(&e, cx))
-                    .and_then(|b| path_of(&b, cx))
-                    .as_ref()
-                    == Some(path)
-            });
+        let quiet = automatic
+            && self
+                .live
+                .as_ref()
+                .and_then(|v| v.read(cx).unanswered_source())
+                .is_some_and(|path| {
+                    self.editor
+                        .upgrade()
+                        .and_then(|e| source(&e, cx))
+                        .and_then(|b| path_of(&b, cx))
+                        .as_ref()
+                        == Some(path)
+                });
         // Resolve an already mapped glyph without waiting for the LSP debounce.
         // A miss moves no state forward. Re-read the editor after the delay.
-        let local = !once && !quiet && self.live.as_ref().is_some_and(|v| v.read(cx).has_anchor());
+        let local =
+            automatic && !quiet && self.live.as_ref().is_some_and(|v| v.read(cx).has_anchor());
         self.sync_task = Some(cx.spawn(async move |this, cx| {
             for local_only in [true, false] {
                 if local_only {
                     if !local {
                         continue;
                     }
-                } else if !once {
+                } else if automatic {
                     cx.background_executor()
                         .timer(Duration::from_millis(if quiet { 180 } else { 45 }))
                         .await;
@@ -867,7 +885,7 @@ impl Preview {
                         this.live
                             .as_ref()?
                             .update(cx, |v, cx| {
-                                v.request_cursor(&path, pos, hint, local_only, once, cx)
+                                v.request_cursor(&path, pos, hint, local_only, sync, cx)
                             })
                             .then_some((path, pos))
                     })
