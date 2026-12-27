@@ -172,6 +172,8 @@ Write-Output 'PASS installed preview tools and Tinymist'
 if((Get-Command node -ErrorAction SilentlyContinue) -and (node -p 'typeof WebSocket') -eq 'function'){
     node "$PSScriptRoot\Live.cjs" "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe" $tool
     if($LASTEXITCODE){throw 'Live preview protocol failed'}
+}elseif($env:GITHUB_ACTIONS -eq 'true'){
+    throw 'The release must pass the Live protocol test. Use Node with WebSocket support.'
 }else{Write-Output 'Live protocol test needs Node with WebSocket support'}
 $nativeApp="$env:ZTM_TEST_ROOT\versions\$first\app"
 if(!(Test-Path "$nativeApp\pdfium.dll") -or (Test-Path "$nativeApp\pdfjs") -or (Test-Path "$nativeApp\WebView2Loader.dll")){throw 'Invalid native PDF package'}
@@ -235,8 +237,28 @@ try{
 Set-Feed $newTag
 Invoke-Client auto
 if((Read-State).current.directory -ne $first){throw 'Automatic check ran before the six-hour interval'}
-[IO.File]::SetLastWriteTimeUtc("$env:ZTM_TEST_ROOT\checked",[datetime]::UtcNow.AddDays(-1))
+$checked="$env:ZTM_TEST_ROOT\checked"
+$retry="$env:ZTM_TEST_ROOT\retry"
+[IO.File]::SetLastWriteTimeUtc($checked,[datetime]::UtcNow.AddDays(-1))
+$lastSuccess=[IO.File]::GetLastWriteTimeUtc($checked)
+$env:ZTM_TEST_OFFLINE='1'
+try{
+    Invoke-Client auto 1
+    if([IO.File]::GetLastWriteTimeUtc($checked) -ne $lastSuccess -or (Get-Item $retry).Length -ne 1){throw 'Failed check recorded as successful'}
+    Invoke-Client auto
+    if((Read-State).current.directory -ne $first){throw 'Retry bypassed cooldown'}
+    [IO.File]::SetLastWriteTimeUtc($retry,[datetime]::UtcNow.AddMinutes(-16))
+    Invoke-Client auto 1
+    if((Get-Item $retry).Length -ne 2){throw 'Second failure must back off'}
+    [IO.File]::SetLastWriteTimeUtc($retry,[datetime]::UtcNow.AddMinutes(-16))
+    Invoke-Client auto
+    Invoke-Client update 1
+    if((Get-Item $retry).Length -ne 2){throw 'Manual retry changed automatic cooldown'}
+}finally{$env:ZTM_TEST_OFFLINE=$null}
+[IO.File]::SetLastWriteTimeUtc($retry,[datetime]::UtcNow.AddMinutes(-61))
 Invoke-Client auto
+if((Test-Path $retry) -or [IO.File]::GetLastWriteTimeUtc($checked) -le $lastSuccess){throw 'Successful update did not reset backoff'}
+Write-Output 'PASS offline recovery, manual retry and bounded automatic backoff'
 if((Read-State).current.tag -ne $newTag -or (Read-State).previous.directory -ne $first){throw 'Automatic update failed'}
 if((Get-FileHash -LiteralPath $sample).Hash -ne $sampleHash -or
    (Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$((Read-State).current.directory)\example.typ")){
@@ -684,3 +706,36 @@ try {
 $env:ZTM_TEST_UNINSTALL='confirm'
 Invoke-Client uninstall
 Write-Output 'PASS recovery after removal of the installed release'
+
+# A pre-Setup 2.0.0 installation cannot fetch the feed itself. Setup should
+# update it even if the user deleted the copy at the installation root.
+$env:ZTM_TEST_ROOT="$test\first"
+$slot='0123456789abcdef'
+$versionDir="$env:ZTM_TEST_ROOT\versions\$slot"
+[void](New-Item -ItemType Directory -Path "$versionDir\app" -Force)
+$name='Zed-Typst-Manager.exe'
+(Get-Content "$test\OldLauncher.cs" -Raw).Replace('2.4.0.0','2.0.0.0') |
+    Set-Content "$test\FirstLauncher.cs" -Encoding utf8NoBOM
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:winexe "/out:$versionDir\$name" "$test\FirstLauncher.cs"
+if($LASTEXITCODE){throw 'First Manager fixture failed'}
+Copy-Item -LiteralPath "$versionDir\$name" -Destination "$versionDir\app\Zed.exe"
+Copy-Item -LiteralPath "$versionDir\$name" -Destination $env:ZTM_TEST_ROOT
+$sha=(Get-FileHash "$versionDir\$name").Hash.ToLowerInvariant()
+$firstTag='v1.33.0-r1'
+@{tag=$firstTag;files=@{$name=$sha}} | ConvertTo-Json | Set-Content "$versionDir\package.json" -Encoding utf8NoBOM
+$index=(Get-FileHash "$versionDir\package.json").Hash.ToLowerInvariant()
+@{schema=1;tabs=$true;auto=$true;current=@{tag=$firstTag;directory=$slot;manager=$sha;index=$index}} |
+    ConvertTo-Json | Set-Content "$env:ZTM_TEST_ROOT\state.json" -Encoding utf8NoBOM
+$env:ZTM_TEST_LEGACY=$env:ZTM_CAPTURE='1'
+try{
+    $window=Start-Process -FilePath $setup -WindowStyle Hidden -PassThru -Wait
+    if($window.ExitCode -or !(Test-Path "$env:ZTM_TEST_ROOT\layout.ok")){throw 'Missing Update in Setup'}
+}finally{$env:ZTM_TEST_LEGACY=$env:ZTM_CAPTURE=$null}
+Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\$name" -NewName 'missing.exe'
+$env:ZTM_TEST_ZIP="$files\Zed-Typst-Windows-x64.zip"
+Set-Feed $tag
+Invoke-Client setup-repair
+Assert-SingleManager
+if((Read-State).current.tag -ne $tag -or (Read-State).previous.tag -ne $firstTag){throw 'Old Manager restored'}
+Invoke-Client uninstall
+Write-Output 'PASS upgrade from the first Manager through Setup'

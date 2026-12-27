@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Choose an editor build or reuse a verified core from an immutable release."""
 import argparse
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -139,6 +140,39 @@ def plan(version, commit, force):
     return route, info["tag"] if route == "reuse" else ""
 
 
+def pending_release(runs, current, now):
+    # A scheduled run can sit behind a push in the build queue and start
+    # before workflow_run has published the resulting binaries.
+    for run in runs:
+        if run["id"] == current:
+            continue
+        if run["path"] == ".github/workflows/publish.yml":
+            if run["status"] != "completed":
+                return True
+        elif (run["path"] == ".github/workflows/build.yml"
+              and run["event"] != "schedule" and run["conclusion"] == "success"
+              and now - datetime.fromisoformat(run["updated_at"]) < timedelta(minutes=2)):
+            return True
+    return False
+
+
+def scheduled_overlap():
+    head = os.environ["GITHUB_SHA"]
+    require(re.fullmatch("[a-f0-9]{40}", head), "Invalid workflow revision")
+    runs = json.loads(subprocess.check_output([
+        "gh", "api", f"repos/{REPO}/actions/runs?head_sha={head}&per_page=20"
+    ]))["workflow_runs"]
+    return pending_release(runs, int(os.environ["GITHUB_RUN_ID"]), datetime.now(timezone.utc))
+
+
+def already_published(info):
+    # Recheck inside the serialized publishing workflow. ZIP timestamps,
+    # CI run IDs and tags differ even for identical build inputs.
+    require(decide(info["version"], info["commit"], info) == "skip", "Inconsistent build inputs")
+    route, _ = plan(info["version"], info["commit"], False)
+    return route == "skip"
+
+
 def extract(package, directory, info, root=ROOT):
     # Never unpack untrusted paths or copy back an old Manager/runtime.
     key = editor_key(info["version"], info["commit"], root)
@@ -181,6 +215,8 @@ if __name__ == "__main__":
     check.add_argument("version")
     check.add_argument("commit")
     check.add_argument("--force", action="store_true")
+    check.add_argument("--scheduled", action="store_true")
+    commands.add_parser("check-publication")
     commands.add_parser("seal")
     commands.add_parser("check-package")
     commands.add_parser("restore").add_argument("tag")
@@ -190,6 +226,12 @@ if __name__ == "__main__":
         seal(stage)
     elif args.action == "restore":
         restore(args.tag, stage)
+    elif args.action == "check-publication":
+        info = json.loads((ROOT / "out/release/BUILD.json").read_text(encoding="utf-8-sig"))
+        duplicate = already_published(info)
+        print("Already published:", duplicate)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("publish=" + ("false" if duplicate else "true"), file=output)
     elif args.action == "check-package":
         published = ROOT / "out/release"
         info = json.loads((published / "BUILD.json").read_text(encoding="utf-8"))
@@ -200,7 +242,10 @@ if __name__ == "__main__":
             extract(published / PACKAGE, Path(name), info)
         print("Package passed editor recovery test")
     else:
-        route, tag = plan(args.version, args.commit, args.force)
+        if args.scheduled and not args.force and scheduled_overlap():
+            route, tag = "skip", ""
+        else:
+            route, tag = plan(args.version, args.commit, args.force)
         print("Editor decision:", route, tag)
         if route == "reuse":
             Path("reuse.txt").write_text(tag + "\n", encoding="utf-8")

@@ -502,21 +502,30 @@ pub fn preview_column<'a>(chunks: impl Iterator<Item = &'a str>) -> u32 {
 // Tinymist may return several placements of the same source span.
 pub fn parse_jump(data: &[u8], current: usize) -> Option<(usize, f32, f32)> {
     let text = std::str::from_utf8(data.strip_prefix(b"jump,")?).ok()?;
-    text.split(',')
-        .filter_map(|candidate| {
-            let mut parts = candidate.split_ascii_whitespace();
-            let page = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
-            let x = parts.next()?.parse::<f32>().ok()?;
-            let y = parts.next()?.parse::<f32>().ok()?;
-            (parts.next().is_none()
-                && page < MAX_PAGES
-                && x.is_finite()
-                && y.is_finite()
-                && x >= 0.
-                && y >= 0.)
-                .then_some((page, x, y))
-        })
-        .min_by_key(|(page, _, _)| page.abs_diff(current))
+    let mut best = None;
+    let mut distance = usize::MAX;
+    for target in text.split(',').filter_map(|candidate| {
+        let mut parts = candidate.split_ascii_whitespace();
+        let page = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
+        let x = parts.next()?.parse::<f32>().ok()?;
+        let y = parts.next()?.parse::<f32>().ok()?;
+        (parts.next().is_none()
+            && page < MAX_PAGES
+            && x.is_finite()
+            && y.is_finite()
+            && x >= 0.
+            && y >= 0.)
+            .then_some((page, x, y))
+    }) {
+        let d = target.0.abs_diff(current);
+        if d < distance {
+            distance = d;
+            best = Some(target);
+        } else if d == distance && best != Some(target) {
+            best = None;
+        }
+    }
+    best
 }
 
 // Move one ring during a burst of input. Never restart the animation
@@ -1871,6 +1880,14 @@ mod tests {
         l.clamp();
         assert!(l.visible().next().is_none());
     }
+    #[test]
+    fn conflicting_coordinates_are_not_a_cursor_target() {
+        assert_eq!(parse_jump(b"jump,1 20 30,1 20 30", 0), Some((0, 20., 30.)));
+        assert_eq!(parse_jump(b"jump,1 20 30,1 20 40", 0), None);
+        assert_eq!(parse_jump(b"jump,1 0 0,3 1 1", 1), None);
+        assert_eq!(parse_jump(b"jump,1 0 0,3 1 1,2 9 2", 1), Some((1, 9., 2.)));
+    }
+
     #[test]
     fn nearest_valid_jump_tracks_the_reading_page() {
         let msg = b"jump,2 11 20,8 nan 4,8 -3 5,9 2 17,12 6 12";

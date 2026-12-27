@@ -440,6 +440,7 @@ impl Probes {
 pub struct Click {
     pub words: Vec<String>,
     pub offset: usize,
+    pub same_row: usize,
 }
 
 pub struct CellHint {
@@ -474,7 +475,9 @@ impl Hint {
             .rev()
             .chain(&self.right[..j])
             .collect();
-        if text.is_empty() || text.trim() != text {
+        let leading = text.chars().take_while(|c| c.is_whitespace()).count();
+        let text = text.trim();
+        if text.is_empty() || i < leading || i - leading > text.chars().count() {
             return None;
         }
         fn neighbor(side: &[char], at: usize) -> &[char] {
@@ -486,14 +489,15 @@ impl Hint {
         }
         let before = neighbor(&self.left, i).iter().rev().collect::<String>();
         let after = neighbor(&self.right, j).iter().collect::<String>();
+        let (before, after) = (before.trim(), after.trim());
         if before.is_empty() && after.is_empty() {
             return None;
         }
         Some(CellHint {
-            text,
-            glyph: i,
-            before,
-            after,
+            text: text.to_owned(),
+            glyph: i - leading,
+            before: before.to_owned(),
+            after: after.to_owned(),
         })
     }
     pub fn new(left: impl Iterator<Item = char>, right: impl Iterator<Item = char>) -> Self {
@@ -501,11 +505,29 @@ impl Hint {
         // further only for a possible table row, never across a newline.
         let mut before = left.take_while(|c| !matches!(c, '\n' | '\r'));
         let mut after = right.take_while(|c| !matches!(c, '\n' | '\r'));
-        let left: Vec<_> = before.by_ref().take(16).collect();
-        let right: Vec<_> = after.by_ref().take(16).collect();
-        let quoted_row = (left.contains(&'|') || right.contains(&'|'))
-            && (left.contains(&'"') || before.take(240).any(|c| c == '"'))
-            && (right.contains(&'"') || after.take(240).any(|c| c == '"'));
+        let mut left: Vec<_> = before.by_ref().take(16).collect();
+        let mut right: Vec<_> = after.by_ref().take(16).collect();
+        let mut quoted_row = false;
+        if left.contains(&'|') || right.contains(&'|') {
+            for (side, iter) in [
+                (&mut left, &mut before as &mut dyn Iterator<Item = char>),
+                (&mut right, &mut after),
+            ] {
+                if !side.contains(&'"') {
+                    for c in iter.take(240) {
+                        side.push(c);
+                        if c == '"' {
+                            break;
+                        }
+                    }
+                }
+            }
+            quoted_row = left.contains(&'"') && right.contains(&'"');
+            if !quoted_row {
+                left.truncate(16);
+                right.truncate(16);
+            }
+        }
         Self {
             left,
             right,
@@ -514,11 +536,24 @@ impl Hint {
     }
 }
 impl Run {
-    fn offset(&self, hint: &Hint) -> Option<(usize, f32)> {
-        let chars = self.text.chars().collect::<Vec<_>>();
-        if chars.len() != self.glyphs.len() {
-            return None;
+    fn offset(&self, hint: &Hint) -> Result<Option<(usize, f32)>, ()> {
+        let count = self.glyphs.len();
+        if count < 3 || self.text.chars().count() != count {
+            return Ok(None);
         }
+        // Common lines fit on the stack. A wrapped paragraph can contain
+        // hundreds of runs and should not allocate once per candidate.
+        let mut local = ['\0'; 96];
+        let long;
+        let chars: &[char] = if count <= local.len() {
+            for (out, c) in local.iter_mut().zip(self.text.chars()) {
+                *out = c;
+            }
+            &local[..count]
+        } else {
+            long = self.text.chars().collect::<Vec<_>>();
+            &long
+        };
         let mut best = 0;
         let mut found = None;
         for i in 0..=chars.len() {
@@ -537,7 +572,10 @@ impl Run {
                 found = None;
             }
         }
-        found
+        if best > 0 && found.is_none() {
+            return Err(());
+        }
+        Ok(found)
     }
 }
 
@@ -551,10 +589,35 @@ pub struct Anchor {
 }
 impl Anchor {
     pub fn moved(&self, hint: &Hint, column: u32) -> Option<Point> {
-        let (i, x) = self.run.offset(hint)?;
-        if column as i64 - self.column as i64 != i as i64 - self.glyph as i64 {
+        // This run already has a verified one-to-one glyph mapping. Check
+        // only the expected UTF-8 boundary rather than scanning every offset.
+        let i = usize::try_from(self.glyph as i64 + column as i64 - self.column as i64).ok()?;
+        let n = self.run.glyphs.len();
+        if i > n || hint.quoted_row {
             return None;
         }
+        let left = i.min(hint.left.len());
+        let right = (n - i).min(hint.right.len());
+        let text = &self.run.text;
+        let at = if i == n {
+            text.len()
+        } else {
+            text.char_indices().nth(i)?.0
+        };
+        if left + right < 3
+            || !text[..at]
+                .chars()
+                .rev()
+                .take(left)
+                .eq(hint.left[..left].iter().copied())
+            || !text[at..]
+                .chars()
+                .take(right)
+                .eq(hint.right[..right].iter().copied())
+        {
+            return None;
+        }
+        let x = self.run.glyphs.get(i).map_or(self.run.end, |g| g.x);
         Some((self.origin.0, self.origin.1 + x, self.origin.2))
     }
 }
@@ -576,7 +639,7 @@ impl Sheet {
                 }
                 let dx = (leaf.at.x - x).max(x - leaf.at.x - run.end).max(0.);
                 let s = run.text.trim();
-                if s.is_empty() || s.len() > 128 {
+                if s.is_empty() {
                     return None;
                 }
                 Some((dy * 8. + dx, dx, dy, em, leaf, run))
@@ -589,6 +652,8 @@ impl Sheet {
         if dx > 2. || dy > 0.75 * em {
             return Click::default();
         }
+        let value = run.text.trim();
+        let count = value.chars().count();
         let leading = run.text.chars().take_while(|c| c.is_whitespace()).count();
         let offset = run
             .glyphs
@@ -596,20 +661,64 @@ impl Sheet {
             .rposition(|g| leaf.at.x + g.x <= x)
             .unwrap_or(0)
             .saturating_sub(leading)
-            .min(run.text.trim().chars().count() - 1);
-        let words = runs
-            .into_iter()
-            .take(24)
-            .map(|(.., r)| r.text.trim().to_owned())
-            .collect();
-        Click { words, offset }
+            .min(count - 1);
+        // A long Japanese run can easily exceed 128 bytes. Keep a bounded
+        // window centred on the clicked glyph, not an arbitrary byte prefix.
+        let (clicked, offset) = if count <= 64 {
+            (value, offset)
+        } else {
+            let start = offset.saturating_sub(24).min(count - 64);
+            let mut chars = value.chars();
+            chars.by_ref().take(start).for_each(drop);
+            let tail = chars.as_str();
+            chars.by_ref().take(64).for_each(drop);
+            (&tail[..tail.len() - chars.as_str().len()], offset - start)
+        };
+        let mut words = Vec::with_capacity(runs.len().min(24));
+        words.push(clicked.to_owned());
+        let mut same_row = 1;
+        for row in [true, false] {
+            for (.., adjacent, r) in runs.iter().skip(1) {
+                if words.len() == 24 {
+                    break;
+                }
+                if ((adjacent.at.y - leaf.at.y).abs() <= 0.25) != row {
+                    continue;
+                }
+                let text = r.text.trim();
+                if text.len() > 128 {
+                    continue;
+                }
+                words.push(text.to_owned());
+                if row {
+                    same_row += 1;
+                }
+            }
+        }
+        Click {
+            words,
+            offset,
+            same_row,
+        }
     }
 
     // Match a literal value together with its adjacent column, never a
     // number by itself. Only inspect an already received visible page.
-    pub fn locate_cell(&self, hint: &CellHint) -> Option<Point> {
-        let mut best = 0;
+    #[cfg(test)]
+    fn locate_cell(&self, hint: &CellHint) -> Option<Point> {
+        Self::unique_cell([self], hint)
+    }
+    pub fn unique_cell<'a>(
+        sheets: impl IntoIterator<Item = &'a Sheet>,
+        hint: &CellHint,
+    ) -> Option<Point> {
         let mut point = None;
+        for sheet in sheets {
+            sheet.match_cells(hint, &mut point)?;
+        }
+        point
+    }
+    fn match_cells(&self, hint: &CellHint, point: &mut Option<Point>) -> Option<()> {
         let mut examined = 0;
         for leaf in &self.leaves {
             let Some(run) = &leaf.text else { continue };
@@ -636,35 +745,41 @@ impl Sheet {
                     *neighbor = Some((dx.abs(), text.text.trim()));
                 }
             }
-            let score = u8::from(
-                !hint.before.is_empty() && left.is_some_and(|(_, s)| s.ends_with(&hint.before)),
-            ) + u8::from(
-                !hint.after.is_empty() && right.is_some_and(|(_, s)| s.starts_with(&hint.after)),
-            );
-            if score > best {
-                best = score;
-                let x = run.glyphs.get(hint.glyph).map_or(run.end, |g| g.x);
-                point = Some((self.index, leaf.at.x + x, leaf.at.y));
-            } else if score == best {
-                point = None;
+            if (!hint.before.is_empty() && left.is_none_or(|(_, s)| s != hint.before))
+                || (!hint.after.is_empty() && right.is_none_or(|(_, s)| s != hint.after))
+            {
+                continue;
             }
-        }
-        point
-    }
-
-    pub fn locate(&self, pos: Point, hint: &Hint, column: u32) -> Option<(Point, Anchor)> {
-        if self.index != pos.0 {
-            return None;
-        }
-        self.match_line(pos, hint, column, false).or_else(|| {
-            // panelScrollTo can identify the first glyph of a long source
-            // span several visual lines before the caret. Require unique
-            // literal context before accepting another baseline.
-            if column < 16 {
+            if point.is_some() || run.glyphs.len() != run.text.chars().count() {
                 return None;
             }
-            self.match_line(pos, hint, column, true)
-        })
+            let x = run.glyphs.get(hint.glyph).map_or(run.end, |g| g.x);
+            *point = Some((self.index, leaf.at.x + x, leaf.at.y));
+        }
+        Some(())
+    }
+
+    #[cfg(test)]
+    pub fn locate(&self, pos: Point, hint: &Hint, column: u32) -> Option<(Point, Anchor)> {
+        self.resolve(pos, hint, column).ok().flatten()
+    }
+
+    // An unsupported span can still use the compiler's point. A conflict
+    // between two equally plausible lines must not fall back to that point.
+    pub fn resolve(
+        &self,
+        pos: Point,
+        hint: &Hint,
+        column: u32,
+    ) -> Result<Option<(Point, Anchor)>, ()> {
+        if self.index != pos.0 {
+            return Err(());
+        }
+        let direct = self.match_line(pos, hint, column, false)?;
+        if direct.is_some() || column < 16 {
+            return Ok(direct);
+        }
+        self.match_line(pos, hint, column, true)
     }
 
     fn match_line(
@@ -673,17 +788,24 @@ impl Sheet {
         hint: &Hint,
         column: u32,
         wrapped: bool,
-    ) -> Option<(Point, Anchor)> {
+    ) -> Result<Option<(Point, Anchor)>, ()> {
         // Japanese text is frequently split at each change of script.
         // Only join consecutive text at the same baseline, with no gap.
         let mut found = None;
+        // A math span may end just before the space introducing the next
+        // text run. Never bridge a table column or a different baseline.
+        let gap = if hint.left.iter().take(16).any(|c| c.is_whitespace()) {
+            4.0
+        } else {
+            0.0
+        };
         let mut it = self.leaves.iter().peekable();
         while let Some(leaf) = it.next() {
             let Some(first) = &leaf.text else { continue };
             if wrapped && leaf.at.y < pos.2 - 0.02 {
                 continue;
             }
-            if !wrapped && ((leaf.at.y - pos.2).abs() > 0.02 || leaf.at.x > pos.1 + 0.02) {
+            if !wrapped && ((leaf.at.y - pos.2).abs() > 0.02 || leaf.at.x > pos.1 + gap + 0.02) {
                 continue;
             }
             let mut run = first.clone();
@@ -711,9 +833,15 @@ impl Sheet {
             if !wrapped && pos.1 > leaf.at.x + run.end + 0.02 {
                 continue;
             }
-            let Some((glyph, x)) = run.offset(hint) else {
+            let Some((glyph, x)) = run.offset(hint)? else {
                 continue;
             };
+            if !wrapped
+                && leaf.at.x > pos.1 + 0.02
+                && (hint.left.get(glyph).is_none_or(|c| !c.is_whitespace()) || run.glyphs.len() < 3)
+            {
+                continue;
+            }
             if wrapped
                 && (glyph.min(hint.left.len()) + (run.glyphs.len() - glyph).min(hint.right.len())
                     < 6
@@ -723,7 +851,7 @@ impl Sheet {
                 continue;
             }
             if found.is_some() {
-                return None;
+                return Err(());
             }
             let origin = (self.index, leaf.at.x, leaf.at.y);
             found = Some((
@@ -736,7 +864,7 @@ impl Sheet {
                 },
             ));
         }
-        found
+        Ok(found)
     }
 }
 
@@ -1026,14 +1154,14 @@ mod tests {
     fn cursor_uses_glyph_advances_and_requires_a_unique_match() {
         let hint = Hint::new("反応".chars().rev(), "速度".chars());
         let line = test_line("反応速度");
-        assert_eq!(line.offset(&hint), Some((2, 20.)));
-        assert_eq!(test_line("反応速度反応速度").offset(&hint), None);
-        assert_eq!(test_line("反応式").offset(&hint), None);
+        assert_eq!(line.offset(&hint), Ok(Some((2, 20.))));
+        assert_eq!(test_line("反応速度反応速度").offset(&hint), Err(()));
+        assert_eq!(test_line("反応式").offset(&hint), Ok(None));
         let mut ligature = test_line("office");
         ligature.glyphs.pop();
         assert_eq!(
             ligature.offset(&Hint::new("off".chars().rev(), "ice".chars())),
-            None
+            Ok(None)
         );
     }
 
@@ -1180,6 +1308,7 @@ mod tests {
         let h = Hint::new("\"予測|0.".chars().rev(), "428\"".chars());
         let cell = h.cell().unwrap();
         assert_eq!(sheet.locate_cell(&cell), Some((1, 70., 29.)));
+        assert_eq!(Sheet::unique_cell([&sheet, &sheet], &cell), None);
         sheet.leaves[0].text = Some(Arc::new(test_line("予測")));
         assert_eq!(sheet.locate_cell(&cell), None);
         assert!(Hint::new("予測".chars(), "値".chars()).cell().is_none());
@@ -1245,6 +1374,7 @@ mod tests {
             text: copy,
         });
         assert!(sheet.locate((6, 10., 20.), &h, 170).is_none());
+        assert!(sheet.resolve((6, 10., 20.), &h, 170).is_err());
     }
     #[test]
     fn invalid_references_and_cycles_do_not_expand() {
@@ -1491,6 +1621,88 @@ mod tests {
         store.entries.insert([2; 16], Node::Group(vec![text; 100]));
         store.apply(&super::super::tests::cursor_frame(2));
         assert!(store.page(0).is_none());
+    }
+
+    #[test]
+    fn table_cells_require_complete_matching_columns() {
+        let mut sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (400., 300.),
+            leaves: vec![],
+        };
+        for (x, text) in [(10., "第十一班"), (110., "1.50"), (200., "北側")] {
+            sheet.leaves.push(Leaf {
+                at: Entry {
+                    x,
+                    y: 32.,
+                    id: [0; 16],
+                },
+                text: Some(Arc::new(test_line(text))),
+            });
+        }
+        let at = |a: &str, b: &str| {
+            let hint = Hint::new(a.chars().rev(), b.chars());
+            hint.cell().and_then(|h| sheet.locate_cell(&h))
+        };
+        assert_eq!(at("\"一班|1.", "50|北\""), None);
+        assert_eq!(at("\"第十一班|1.", "50|南側\""), None);
+        assert_eq!(at("\"第十一班 | 1.", "50 | 北側\""), Some((0, 130., 32.)));
+    }
+
+    #[test]
+    fn long_mixed_text_keeps_click_context_and_glyph_offset() {
+        let text = "夜空に輝く星の観測記録。".repeat(10);
+        let run = test_line(&text);
+        let sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (1500., 600.),
+            leaves: vec![Leaf {
+                at: Entry {
+                    x: 10.,
+                    y: 40.,
+                    id: [0; 16],
+                },
+                text: Some(Arc::new(run)),
+            }],
+        };
+        let hit = sheet.nearby(712., 37.);
+        let word = hit.words.first().expect("long run");
+        assert!(word.chars().count() <= 64);
+        assert_eq!(word.chars().nth(hit.offset), text.chars().nth(70));
+    }
+
+    #[test]
+    fn cursor_after_math_uses_glyph_positions_past_the_leading_space() {
+        let mut page = Sheet {
+            epoch: Arc::new(()),
+            index: 39,
+            total: 40,
+            size: (600., 800.),
+            leaves: vec![Leaf {
+                at: Entry {
+                    x: 103.,
+                    y: 80.,
+                    id: [0; 16],
+                },
+                text: Some(Arc::new(test_line("North"))),
+            }],
+        };
+        let prefix = "星空🌠の観測 $x^2 + y^2$ ";
+        for i in 0..=5 {
+            let s = format!("{prefix}{}", &"North"[..i]);
+            let hint = Hint::new(s.chars().rev(), "North"[i..].chars());
+            let (p, _) = page
+                .locate((39, 100., 80.), &hint, s.chars().count() as u32)
+                .unwrap();
+            assert_eq!(p, (39, 103. + i as f32 * 10., 80.));
+        }
+        page.leaves[0].at.x = 115.;
+        let h = Hint::new(prefix.chars().rev(), "North".chars());
+        assert!(page.locate((39, 100., 80.), &h, 19).is_none());
     }
 
     fn test_line(text: &str) -> Run {

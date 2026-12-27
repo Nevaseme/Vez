@@ -284,14 +284,44 @@ fn schedule_updates(cx: &mut App) {
         .detach();
     }
     cx.spawn(async move |cx| {
-        let mut immediate = integrated.is_some();
+        // The separate launcher starts a background worker. Give it time
+        // to write its result before scheduling the next check.
+        if integrated.is_none() {
+            cx.background_executor()
+                .timer(Duration::from_secs(60))
+                .await;
+        }
+        let mut check_now = integrated.is_some();
         loop {
-            if !immediate {
-                cx.background_executor()
-                    .timer(Duration::from_secs(6 * 3600 + 15))
+            if !check_now {
+                let base = root.clone();
+                let delay = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let Ok(marker) = std::fs::metadata(base.join("retry")) else {
+                            return Duration::from_secs(6 * 3600 + 15);
+                        };
+                        let minutes = match marker.len() {
+                            1 => 15,
+                            2 => 60,
+                            _ => 360,
+                        };
+                        let elapsed = marker
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .unwrap_or_default();
+                        // A paused installation may retain an expired marker.
+                        // Never keep spawning workers when auto-update is off.
+                        Duration::from_secs(minutes * 60 + 15)
+                            .checked_sub(elapsed)
+                            .unwrap_or(Duration::from_secs(6 * 3600 + 15))
+                            .max(Duration::from_secs(60))
+                    })
                     .await;
+                cx.background_executor().timer(delay).await;
             }
-            immediate = false;
+            check_now = false;
             if !manager.is_file() {
                 break;
             }

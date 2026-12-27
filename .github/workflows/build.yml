@@ -12,6 +12,7 @@ on:
     - cron: "23 1,9,17 * * *"
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: stable-editor
   cancel-in-progress: false
@@ -42,6 +43,7 @@ jobs:
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           extra=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then extra+=(--scheduled); fi
           if [[ "$FORCE" == true ]]; then extra+=(--force); fi
           python3 builder/core.py plan "${tag#v}" "$commit" "${extra[@]}"
       - name: Record the verified release for packaging

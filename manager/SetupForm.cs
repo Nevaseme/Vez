@@ -96,7 +96,8 @@ internal sealed class SetupForm:Form {
     void RefreshPage(){
         var state=Manager.State();
         ready=state.current!=null||Manager.Integrated;
-        repair=ready&&Manager.MissingManager(state.current);
+        bool legacy;
+        repair=Manager.NeedsRepair(state.current,out legacy);
         if(ready)folder.Text=Manager.InstallDir;
         heading.Text=repair?T("Zed Typst の復旧","Recover Zed Typst"):ready?T("Zed Typst はインストール済みです","Zed Typst is installed"):T("Zed Typst のインストール","Install Zed Typst");
         caption.Text=T("インストール先","Installation folder");
@@ -115,6 +116,11 @@ internal sealed class SetupForm:Form {
         if(repair)action.Text=T("再インストール","Reinstall");
         status.Text=repair?T("Manager を復元できます。","Reinstall to restore Manager."):ready?T("次回からはスタートメニューから起動できます。","You can open the editor and Manager from Start."):
             T("アプリ本体の保存先です。設定はユーザーごとに保存されます。","Settings stay in your Windows user profile.");
+        if(legacy){
+            heading.Text=T("Zed Typst の更新","Update Zed Typst");
+            action.Text=T("更新","Update");
+            status.Text=T("この Setup から旧版を更新できます。","Use this Setup to update the old Manager.");
+        }
         if(!ready)ShowChoice();
     }
     void ShowChoice(){
@@ -193,6 +199,8 @@ internal sealed class SetupForm:Form {
             }
             if(repair&&Manager.Integrated&&(!manage.Visible||manage.Text!=T("公式 Zed に戻す","Restore official Zed")||
                 action.Text!=T("再インストール","Reinstall")))throw new Exception("Recovery choices missing");
+            if(Environment.GetEnvironmentVariable("ZTM_TEST_LEGACY")=="1"&&
+                (!repair||manage.Visible||action.Text!=T("更新","Update")))throw new Exception("Missing legacy update action");
             foreach(Control control in Controls)
                 if(control.Visible&&!ClientRectangle.Contains(control.Bounds))throw new Exception("Clipped "+control.Text);
             using(var img=new Bitmap(Width,Height)){

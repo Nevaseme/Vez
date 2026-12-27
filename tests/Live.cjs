@@ -326,6 +326,31 @@ async function run() {
     await lastPage("48ca72");
     assert.equal(fs.readFileSync(chapter,"utf8"),original);
     console.log("PASS exact diagnostic range and in-place recovery on page 40");
+    // A mixed-script mathematical paragraph after 39 page breaks. LSP
+    // ranges are UTF-16, whereas panelScrollTo expects a character count.
+    const prefix = "星空🌠の観測 $x^2 + y^2$ ";
+    const tail = "North";
+    const text = prefix + tail;
+    const changed = frame;
+    edit(9,source("4d2e67")+"\n\n"+text+'\n\n#table(columns:2, [東], [1.50], [西], [1.50])');
+    await until(() => frame > changed, "equation and repeated cells in last chapter");
+    await lastPage("4d2e67");
+    positions.length=0;
+    jump=null;
+    await command("tinymist.scrollPreview",id,{event:"panelScrollTo",filepath:chapter,line:4,character:[...prefix].length});
+    await until(() => jump, "after emoji and math on page 40");
+    assert.equal(jump[0],40);
+    // Tinymist's raw span includes the leading space. Probe the ink of
+    // the first capital, not the space (the Rust tests check both).
+    socket.send("src-point "+JSON.stringify({page_no:40,x:jump[1]+6,y:jump[2]-3}));
+    await until(() => positions.length, "after equation reverse jump");
+    const hit=positions.at(-1);
+    assert.equal(decodeURIComponent(hit.uri).toLowerCase(),decodeURIComponent(uri).toLowerCase());
+    assert.equal(hit.selection.start.line,4);
+    assert.ok(hit.takeFocus);
+    assert.equal(hit.selection.start.character,prefix.length);
+    assert.equal(fs.readFileSync(chapter,"utf8"),original);
+    console.log("PASS page 40 round trip after Japanese, emoji and math");
     await command("tinymist.doKillPreview",id);
     console.log("PASS native Live protocol, in-memory SVG, unsaved include and both jump directions");
 }

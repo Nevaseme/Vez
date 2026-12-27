@@ -356,6 +356,27 @@ pub fn definition<'a>(file: &'a Path, raw: &'a str, row: u32) -> Option<Definiti
         tree,
     })
 }
+// The compiler may return the space before a text span. Only correct
+// within the reported row and only when exactly one literal matches.
+pub fn literal_column(raw: &str, row: u32, reported: u32, word: &str, glyph: usize) -> Option<u32> {
+    if word.chars().count() < 3 || word.contains(['\r', '\n']) {
+        return None;
+    }
+    let line = raw.split('\n').nth(row as usize)?;
+    let mut hits = line.match_indices(word);
+    let (at, _) = hits.next()?;
+    if hits.next().is_some() {
+        return None;
+    }
+    let start = line[..at].encode_utf16().count() as u32;
+    let edge = start.checked_sub(1) == Some(reported) && line[..at].ends_with(char::is_whitespace);
+    if !edge && !(start..start + word.encode_utf16().count() as u32).contains(&reported) {
+        return None;
+    }
+    let (inside, _) = word.char_indices().nth(glyph)?;
+    let col = start + word[..inside].encode_utf16().count() as u32;
+    (col != reported).then_some(col)
+}
 fn binding_name(def: &str) -> Option<&str> {
     let name = def
         .strip_prefix("let")?
@@ -380,19 +401,47 @@ fn called_name<'a>(node: &LinkedNode<'_>, raw: &'a str) -> Option<&'a str> {
 // A short, bounded context from the visible page is enough to distinguish
 // most generated rows. A closer piece of evidence outweighs all farther ones.
 fn matches_value<'a>(text: &'a str, value: &'a str) -> impl Iterator<Item = usize> + 'a {
-    let numeric = value.starts_with(|c: char| c.is_ascii_digit());
-    let part = |c: char| c.is_ascii_digit() || c == '.';
+    let numeric = is_number(value);
     text.match_indices(value).filter_map(move |(at, _)| {
-        (!numeric || (!text[..at].ends_with(part) && !text[at + value.len()..].starts_with(part)))
-            .then_some(at)
+        let left = &text[..at];
+        let right = &text[at + value.len()..];
+        if numeric
+            && (left.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | '−'))
+                || right.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+                || right.strip_prefix(['e', 'E']).is_some_and(|n| {
+                    n.trim_start_matches(['-', '+'])
+                        .starts_with(|c: char| c.is_ascii_digit())
+                })
+                || (left.ends_with(['e', 'E'])
+                    && left[..left.len() - 1].ends_with(|c: char| c.is_ascii_digit())))
+        {
+            return None;
+        }
+        Some(at)
     })
 }
 
-pub fn best_call<'a>(
+fn is_number(text: &str) -> bool {
+    text.trim_start_matches(['+', '-', '−'])
+        .starts_with(|c: char| c.is_ascii_digit())
+}
+
+#[cfg(test)]
+fn best_call<'a>(
     def: &Definition<'a>,
     files: impl Iterator<Item = (&'a Path, &'a str)>,
     nearby: &[String],
     glyph: usize,
+) -> Option<(PathBuf, u32, u32)> {
+    resolve_call(def, files, nearby, glyph, nearby.len())
+}
+
+pub fn resolve_call<'a>(
+    def: &Definition<'a>,
+    files: impl Iterator<Item = (&'a Path, &'a str)>,
+    nearby: &[String],
+    glyph: usize,
+    same_row: usize,
 ) -> Option<(PathBuf, u32, u32)> {
     let words: Vec<_> = nearby
         .iter()
@@ -459,8 +508,8 @@ pub fn best_call<'a>(
         }
         let start = range.start + callee.len();
         let call = &raw[start..range.end];
-        let score = |text: &str| {
-            words.iter().fold(0u32, |bits, s| {
+        let score = |text: &str, limit: usize| {
+            words.iter().take(limit).fold(0u32, |bits, s| {
                 bits * 2 + u32::from(matches_value(text, s).next().is_some())
             })
         };
@@ -473,17 +522,24 @@ pub fn best_call<'a>(
         };
         // A numeric cell must match exactly. A neighboring label alone
         // cannot corroborate a rounded or computed number.
-        if value != clicked && clicked.starts_with(|c: char| c.is_ascii_digit()) {
+        if value != clicked && is_number(clicked) {
             continue;
         }
-        let context = score(call);
+        // For a literal cell, rows above and below must not break a tie.
+        // For a generated header they can still identify its call site.
+        let limit = if value == clicked {
+            same_row.max(1)
+        } else {
+            words.len()
+        };
+        let context = score(call, limit);
         let mut positions = matches_value(call, value);
         // Do not spend unbounded time scoring large generated arrays.
         let mut rows = 0;
         for at in positions.by_ref().take(64) {
             let row_start = call[..at].rfind('\n').map_or(0, |n| n + 1);
             let row = call[row_start..].split('\n').next()?;
-            let rank = (value == clicked, score(row), context);
+            let rank = (value == clicked, score(row, limit), context);
             let inside = if value == clicked {
                 value.char_indices().nth(glyph).map_or(0, |(at, _)| at)
             } else {
@@ -566,6 +622,47 @@ mod tests {
         assert!(lookup(&["0.428".into()]).is_none());
         assert!(lookup(&["0.42".into()]).is_none());
         assert!(lookup(&["0.42".into(), "B".into()]).is_none());
+    }
+
+    #[test]
+    fn correct_only_an_unambiguous_literal_on_the_reported_line() {
+        let prefix = "星空🌠の観測 $x^2 + y^2$ ";
+        let raw = format!("他の行\n{prefix}North\nNorth North");
+        assert_eq!(literal_column(&raw, 1, 19, "North", 0), Some(20));
+        assert_eq!(literal_column(&raw, 1, 20, "North", 3), Some(23));
+        assert_eq!(literal_column(&raw, 1, 13, "North", 0), None);
+        assert_eq!(literal_column(&raw, 2, 0, "North", 1), None);
+        assert_eq!(literal_column("🔭春の星図", 0, 0, "🔭春の星図", 2), Some(3));
+    }
+
+    #[test]
+    fn duplicate_values_ignore_unrelated_rows() {
+        let file = Path::new("chapter.typ");
+        let def = definition(Path::new("lib.typ"), "#let grid(x)=text(x)", 0).unwrap();
+        let raw = "#grid((\"北|1.50\",\n\"南|1.50\",))";
+        let words = vec!["1.50".into(), "南".into()];
+        let at = |n| resolve_call(&def, [(file, raw)].into_iter(), &words, 2, n);
+        assert!(at(1).is_none());
+        assert_eq!(at(2), Some((file.to_owned(), 1, 5)));
+    }
+
+    #[test]
+    fn numeric_click_never_matches_a_different_sign_or_exponent() {
+        let file = Path::new("input.typ");
+        let def = definition(Path::new("lib.typ"), "#let tab(x)=text(x)", 0).unwrap();
+        for value in ["-2.5", "−2.5", "12.5", "2.50", "2.5e3"] {
+            let raw = format!("#tab((\"北|{value}\",))");
+            assert!(
+                best_call(
+                    &def,
+                    [(file, raw.as_str())].into_iter(),
+                    &["2.5".into(), "北".into()],
+                    0
+                )
+                .is_none(),
+                "{value}"
+            );
+        }
     }
 
     #[test]

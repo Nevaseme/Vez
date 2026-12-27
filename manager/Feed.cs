@@ -96,6 +96,7 @@ internal static class Feed {
     }
     static string Fetch(string suffix) {
 #if TEST
+        if(Environment.GetEnvironmentVariable("ZTM_TEST_OFFLINE")=="1")throw new HttpRequestException("Offline");
         var path=Environment.GetEnvironmentVariable(suffix.StartsWith("?")?"ZTM_TEST_LIST":"ZTM_TEST_JSON");
         if(!String.IsNullOrEmpty(path))return File.ReadAllText(path,Encoding.UTF8);
 #endif

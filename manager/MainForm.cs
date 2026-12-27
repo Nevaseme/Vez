@@ -164,12 +164,12 @@ internal sealed partial class MainForm:ManagerWindow {
             else if(menu.Enabled)Repair();
             else MessageBox.Show(this,I18n.T("更新が完了してからやり直してください。","Wait for the update to finish and try again."),Text);
         });
-        var nextCheck=DateTime.UtcNow.AddHours(6).AddSeconds(15);
+        var nextCheck=DateTime.UtcNow.AddMinutes(1);
         timer.Tick+=(o,e)=>{
             try{
                 if(DateTime.UtcNow>=nextCheck){
-                    Manager.Auto();
-                    nextCheck=DateTime.UtcNow.AddHours(6).AddSeconds(15);
+                    Manager.Auto(displayState);
+                    nextCheck=DateTime.UtcNow.AddMinutes(1);
                 }
                 RefreshState();
             }catch(IOException){}catch(Exception ex){status.Text=ex.Message;timer.Stop();}

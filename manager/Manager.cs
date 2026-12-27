@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Zed Typst Manager")]
 #endif
 [assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.9.2.0")]
+[assembly: AssemblyVersion("2.9.3.0")]
 // csc.exe does not emit this attribute automatically. Let Windows negotiate TLS.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -154,7 +154,28 @@ internal static partial class Manager {
     }
     static bool Due(Selection s) {
         if(!s.tabs||s.current==null||!s.auto)return false;
-        return DateTime.UtcNow-File.GetLastWriteTimeUtc(Path.Combine(Root,"checked"))>TimeSpan.FromHours(6);
+        var now=DateTime.UtcNow;
+        var last=File.GetLastWriteTimeUtc(Path.Combine(Root,"checked"));
+        if(last<=now && now-last<TimeSpan.FromHours(6))return false;
+        var retry=new FileInfo(RetryFile);
+        if(!retry.Exists||retry.LastWriteTimeUtc>now)return true;
+        return now-retry.LastWriteTimeUtc>=TimeSpan.FromMinutes(retry.Length==1?15:retry.Length==2?60:360);
+    }
+    // Only successful checks advance the six-hour clock. A failed background
+    // check leaves a one-, two- or three-byte marker for both launchers.
+    static string RetryFile {get{return Path.Combine(Root,"retry");}}
+    static void RetryLater(){
+        try{
+            var retry=new FileInfo(RetryFile);
+            int failures=retry.Exists?(int)Math.Min(2,retry.Length):0;
+            File.WriteAllBytes(RetryFile,new byte[failures+1]);
+        }catch(Exception e){WriteLog("Retry: "+e.Message);}
+    }
+    static void Checked(){
+        try{
+            File.WriteAllText(Path.Combine(Root,"checked"),"");
+            File.Delete(RetryFile);
+        }catch(Exception e){WriteLog("Update timestamp: "+e.Message);}
     }
     internal static bool Busy(){
         try{
@@ -170,10 +191,19 @@ internal static partial class Manager {
         string args=repair?"--setup-repair":(here?"--install-here ":"--install ")+Quote(path)+(here&&editor!=null?" "+Quote(editor):"");
         return Process.Start(new ProcessStartInfo(Application.ExecutablePath,args){UseShellExecute=false,WorkingDirectory=Root,CreateNoWindow=true});
     }
-    internal static bool MissingManager(Slot current){
+    internal static bool NeedsRepair(Slot current,out bool legacy){
+        legacy=false;
         if(current==null)return Integrated;
-        if(!File.Exists(Controller))return true;
-        return !String.IsNullOrEmpty(current.managerVersion)&&Feed.Hash(Controller)!=current.manager;
+        try{
+            if(!String.IsNullOrEmpty(current.managerVersion))
+                return !File.Exists(Controller)||Feed.Hash(Controller)!=current.manager;
+            // The first Manager predates Windows TLS defaults and cannot
+            // fetch updates itself. Use Setup's verified full package.
+            legacy=AssemblyName.GetAssemblyName(CheckedController(current)).Version==FirstManager;
+            return legacy||!File.Exists(Controller);
+        }catch(IOException){return true;}
+        catch(UnauthorizedAccessException){return true;}
+        catch(BadImageFormatException){return true;}
     }
     internal static int RestoreFromSetup(){
         if(!Integrated)throw new InvalidOperationException("No integration record");
@@ -441,11 +471,14 @@ internal static partial class Manager {
         RegisterApp(s);
         Tidy(s);
     }
-    static void RestoreManager(Selection s){
+    static readonly Version FirstManager=new Version(2,0,0,0);
+    static bool RestoreManager(Selection s){
         var slot=s.current;
         if(File.Exists(Path.Combine(slot.PathName(),Feed.Program))){
             // Pre-2.5 Managers still require their original package layout.
-            if(AssemblyNameForSlot(slot.PathName())<new Version(2,5,0,0))CopyMissing(CheckedController(slot),Controller);
+            var version=AssemblyNameForSlot(slot.PathName());
+            if(version==FirstManager){CheckedController(slot);return false;}
+            if(version<new Version(2,5,0,0))CopyMissing(CheckedController(slot),Controller);
             else CommitManager(s);
         }
         else{
@@ -460,6 +493,7 @@ internal static partial class Manager {
         }
         CreateShortcut(false,true,true);
         Progress(I18n.T("Manager を復元しました。","Manager restored."),100);
+        return true;
     }
     static void ValidateSlot(Slot slot) {
         var dir=slot.PathName();
@@ -506,8 +540,6 @@ internal static partial class Manager {
         return I18n.T("Zed Typst の更新が完了しました。","Zed Typst updated.");
     }
     static void Update(Selection s,string cmd) {
-        if(cmd=="auto"&&!Due(s))return;
-        if(cmd=="auto")File.WriteAllText(Path.Combine(Root,"checked"),"");
         Progress(I18n.T("更新を確認中…","Checking for updates…"),2);
         bool select=cmd.StartsWith("select-",StringComparison.Ordinal);
         if(select&&s.current==null)throw new InvalidOperationException("Install first");
@@ -522,7 +554,7 @@ internal static partial class Manager {
                 }
             }
             if(s.current.tag==release.tag_name&&cmd!="repair"){
-                File.WriteAllText(Path.Combine(Root,"checked"),"");
+                Checked();
                 Progress(I18n.T("利用できる更新はありません。","No updates available."),100);return;
             }
             if(!select&&(new Version(m.Groups[1].Value)<new Version(s.current.Version())||
@@ -573,7 +605,7 @@ internal static partial class Manager {
                 finally{EnsureShortcuts();}
             }
             if(cmd=="repair")CreateShortcut(false,true,true);
-            File.WriteAllText(Path.Combine(Root,"checked"),"");
+            Checked();
             Progress(Pending?RestartMessage:select?SelectedMessage:cmd=="install-here"?I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."):before==null?I18n.T("エディタをインストールしました。","Editor installed."):
                 cmd=="repair"?I18n.T("修復が完了しました。","Repair complete."):
                 UpdateMessage(before.Version(),p.version,nextManager),100);
@@ -619,10 +651,9 @@ internal static partial class Manager {
                 if(s.current==null&&!Integrated)throw new IOException("No installation to repair");
                 Directory.CreateDirectory(InstallDir);
                 if(s.current!=null&&!File.Exists(Controller)&&File.Exists(Path.Combine(s.current.PathName(),Feed.Editor))){
-                    try{RestoreManager(s);return 0;}
+                    try{if(RestoreManager(s))return 0;}
                     catch(Feed.MissingRelease){
-                        // Only a retired tag permits recovery through the full,
-                        // verified release. Keep all other failures fatal.
+                        // Verification failures must never trigger this fallback.
                         WriteLog("Installed release retired. Repairing from latest.");
                     }
                 }
@@ -679,6 +710,11 @@ internal static partial class Manager {
                         var old=s.current;s.current=s.previous;s.previous=old;s.auto=false;s.tabs=true;
                         Commit(s);Progress(Pending?RestartMessage:SelectedMessage);
                     }
+                    break;
+                case "auto":
+                    if(!Due(s))break;
+                    try{Update(s,cmd);}
+                    catch{RetryLater();throw;}
                     break;
                 default:Update(s,cmd);break;
             }

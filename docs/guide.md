@@ -59,9 +59,11 @@ Launch **Zed Typst Manager** from Start. Choose **More → 日本語** to change
 - Replacement backs up Zed and copies settings, key bindings, themes, tasks, snippets and extensions from the default profile. Linked development extensions are skipped. Typst support is bundled.
 - If you replaced Zed before 2.6.1, close it and choose **More → Maintenance → Import settings from Zed…** to copy your preferences.
 
-You can delete Setup after installation. Keep Manager installed. Automatic updates check at launch and every six hours while the editor or Manager is open. Restart the editor to use an update.
+You can delete Setup after installation. Keep Manager installed. Automatic updates check at launch and every six hours while the editor or Manager is open. If the connection fails, Manager retries after 15 minutes, then after an hour, then every six hours. Restart the editor to use an update.
 
 For a manual update, use **Check for updates**. If an old downloaded Manager still shows the previous version, open Manager from Start. **More → Versions** lists available releases. Switching versions pauses automatic updates.
+
+If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**.
 
 ## Restore Zed
 

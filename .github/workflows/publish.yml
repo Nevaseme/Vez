@@ -66,6 +66,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       tag: ${{ steps.package.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -108,7 +109,13 @@ jobs:
       - name: Verify installation, validation failures and rollback
         shell: pwsh
         run: ./tests/Install.ps1
+      - id: release
+        name: Check for an identical published build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python builder/core.py check-publication
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.release.outputs.publish == 'true'
         with:
           name: validated-release
           path: out/release/
@@ -117,6 +124,7 @@ jobs:
           retention-days: 2
   publish:
     needs: assemble
+    if: needs.assemble.outputs.publish == 'true'
     permissions:
       contents: write
       actions: read

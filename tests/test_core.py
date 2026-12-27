@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
@@ -43,6 +44,19 @@ class Routing(unittest.TestCase):
 
     def route(self):
         return core.decide(VERSION, COMMIT, self.info, self.root)
+
+    def test_schedule_during_publication(self):
+        now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        run = dict(id=1, event="push", path=".github/workflows/build.yml",
+                   updated_at="2026-01-01T11:59:40Z", status="completed", conclusion="success")
+        pending = lambda **fields: core.pending_release([run | fields], 2, now)
+        self.assertTrue(pending())
+        self.assertFalse(pending(id=2))
+        self.assertFalse(pending(event="schedule"))
+        self.assertFalse(pending(conclusion="failure"))
+        self.assertFalse(pending(updated_at="2026-01-01T11:55:00Z"))
+        self.assertTrue(pending(path=".github/workflows/publish.yml", status="in_progress"))
+        self.assertFalse(pending(path=".github/workflows/publish.yml", status="completed"))
 
     def test_skip(self):
         (self.root / "README.md").write_text("docs")
@@ -114,6 +128,12 @@ class Routing(unittest.TestCase):
 
         with patch.object(core, "api", api), patch.object(core.subprocess, "run", download):
             self.assertEqual(core.plan(VERSION, COMMIT, False), ("skip", ""))
+            candidate = self.info | {"tag": "v1.33.0-r999", "builderCommit": "d"*40}
+            self.assertTrue(core.already_published(candidate))
+            with patch.object(core, "plan", return_value=("reuse", TAG)):
+                self.assertFalse(core.already_published(candidate))
+            with self.assertRaisesRegex(ValueError, "Inconsistent"):
+                core.already_published(candidate | {"packageKey": "0"*64})
             with patch.object(core, "package_key", return_value="c"*64):
                 self.assertEqual(core.plan(VERSION, COMMIT, False), ("reuse", TAG))
             dest = self.base / "restored"

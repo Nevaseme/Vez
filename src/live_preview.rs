@@ -273,7 +273,7 @@ enum Lookup {
 enum Update {
     Changed(Option<Pending>, Option<usize>, bool, Option<Arc<Sheet>>),
     Unchanged,
-    Jump((usize, f32, f32), Option<Arc<Sheet>>),
+    Jump(Option<(usize, f32, f32)>, Option<Arc<Sheet>>),
     Cell(Instant, Option<(usize, f32, f32)>),
 }
 
@@ -315,8 +315,9 @@ async fn watch(
                                 socket.send(Message::Text(format!("src-point {pos}").into())).await?;
                             }
                             Lookup::Cell { id, page, other, hint } => {
-                                let found = std::iter::once(page).chain(other)
-                                    .find_map(|i| store.page(i)?.locate_cell(&hint));
+                                let current=store.page(page);
+                                let adjacent=other.and_then(|i|store.page(i));
+                                let found=Sheet::unique_cell(current.iter().chain(&adjacent).map(Arc::as_ref),&hint);
                                 if updates.send(Update::Cell(id, found)).await.is_err() { return Ok(()) }
                             }
                         }
@@ -377,8 +378,9 @@ async fn watch(
                             sheet,
                         )
                     }
-                } else if let Some(pos) = pages::parse_jump(&raw, reading_page.load(Ordering::Relaxed)) {
-                    Update::Jump(pos, store.page(pos.0))
+                } else if raw.starts_with(b"jump,") {
+                    let pos = pages::parse_jump(&raw, reading_page.load(Ordering::Relaxed));
+                    Update::Jump(pos, pos.and_then(|p| store.page(p.0)))
                 } else {
                     continue;
                 };
@@ -588,10 +590,8 @@ impl Live {
                 .is_ok()
             {
                 self.cell_request = Some(id);
-                self.anchor = None;
                 self.hint = None;
-                self.pending = None;
-                self.cursor = None;
+                self.clear_marker(cx);
                 return false;
             }
         }
@@ -604,6 +604,7 @@ impl Live {
         self.reveal_until = None;
         self.last_cursor = None;
         self.follow = value;
+        self.cell_request = None;
         self.hint = None;
         self.anchor = None;
         self.pending = None;
@@ -705,6 +706,16 @@ impl Live {
         }
         cx.notify();
     }
+    fn clear_marker(&mut self, cx: &mut Context<Self>) {
+        self.pending = None;
+        self.anchor = None;
+        if self.cursor.is_some() || self.ripple.is_some() {
+            self.cursor = None;
+            self.ripple = None;
+            cx.notify();
+        }
+    }
+
     fn show_cursor(&mut self, pos: (usize, f32, f32), cx: &mut Context<Self>) {
         if self.cursor != Some(pos) {
             let previous = self
@@ -955,9 +966,10 @@ impl Live {
                     .reveal_until
                     .take()
                     .is_some_and(|end| Instant::now() < end);
-                if (self.follow || reveal)
-                    && let Some(pos) = found
-                {
+                if self.follow || reveal {
+                    let Some(pos) = found else {
+                        return self.clear_marker(cx);
+                    };
                     if reveal {
                         self.history.record(self.layout.bookmark());
                     }
@@ -983,13 +995,18 @@ impl Live {
                         .clicked
                         .is_none_or(|t| t.elapsed() > Duration::from_millis(200))
                 {
-                    let located = sheet.as_ref().and_then(|s| {
-                        s.locate(
-                            pos,
-                            self.hint.as_ref()?,
-                            self.last_cursor.as_ref()?.1.character,
-                        )
-                    });
+                    let Some(pos) = pos else {
+                        return self.clear_marker(cx);
+                    };
+                    let located = match (&sheet, &self.hint, &self.last_cursor) {
+                        (Some(sheet), Some(hint), Some((_, cursor, _))) => {
+                            match sheet.resolve(pos, hint, cursor.character) {
+                                Ok(hit) => hit,
+                                Err(()) => return self.clear_marker(cx),
+                            }
+                        }
+                        _ => None,
+                    };
                     let point = if let Some((point, anchor)) = located {
                         self.anchor = Some(anchor);
                         point
@@ -1505,6 +1522,10 @@ impl Live {
                         view.update(cx, |v, cx| {
                             let hit = Arc::new(OnceLock::new());
                             if v.visible
+                                && !v.paused()
+                                && v.pages
+                                    .get(&index)
+                                    .is_some_and(|p| p.revision == v.revision)
                                 && v.sender
                                     .try_send(Lookup::Click {
                                         index,
@@ -1515,6 +1536,8 @@ impl Live {
                                     .is_ok()
                             {
                                 v.last_cursor = None;
+                                v.cell_request = None;
+                                v.anchor = None;
                                 let at = Instant::now();
                                 v.clicked = Some(at);
                                 v.click_context = Some(RecentClick {

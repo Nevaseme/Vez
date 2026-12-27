@@ -551,7 +551,26 @@ fn redirect_generated(
         return None;
     }
     let raw = b.read(cx).text();
-    let def = manuscript::definition(&file, &raw, point.line)?;
+    let Some(def) = manuscript::definition(&file, &raw, point.line) else {
+        let character = manuscript::literal_column(
+            &raw,
+            point.line,
+            point.character,
+            hit.words.first()?,
+            hit.offset,
+        )?;
+        let pos = lsp::Position {
+            line: point.line,
+            character,
+        };
+        return Some(PreviewJump::Go(
+            request.uri.clone(),
+            lsp::Range {
+                start: pos,
+                end: pos,
+            },
+        ));
+    };
     let mut files = Map::new();
     let mut budget = 1024 * 1024usize;
     for b in
@@ -568,11 +587,12 @@ fn redirect_generated(
             files.insert(path, b.read(cx).text());
         }
     }
-    let Some((target, line, character)) = manuscript::best_call(
+    let Some((target, line, character)) = manuscript::resolve_call(
         &def,
         files.iter().map(|(p, s)| (p.as_path(), s.as_str())),
         &hit.words,
         hit.offset,
+        hit.same_row,
     ) else {
         return Some(PreviewJump::Ambiguous);
     };
