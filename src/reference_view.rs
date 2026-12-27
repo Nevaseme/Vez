@@ -522,14 +522,14 @@ impl Preview {
     }
 }
 
-// Guard the existing showDocument path with a recent, local preview click.
-// Preserve the original LSP response and focus handling; no second jump.
+// Intercept only a live preview click. Return the resolved range to Zed's
+// existing handler so it still opens, focuses and selects exactly once.
 fn redirect_generated(
     ws: &Workspace,
     request: &project::LanguageServerShowDocumentRequest,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
 ) -> Option<editor::hover_popover::PreviewJump> {
-    use editor::hover_popover::PreviewJump;
     if !request.uri.as_str().ends_with(".typ") {
         return None;
     }
@@ -538,72 +538,134 @@ fn redirect_generated(
     if p.mode != Mode::Live {
         return None;
     }
-    let point = request.selection?.start;
-    let hit = p.live.as_ref()?.read(cx).click_context()?;
-    let file = url::Url::parse(request.uri.as_str())
+    let live = p.live.clone()?;
+    let (at, hit) = live.read(cx).click_context()?;
+    let root = path_of(&p.root, cx)?;
+    let project = p.project.clone();
+    let original = (request.uri.clone(), request.selection?);
+    let file = url::Url::parse(original.0.as_str())
         .ok()?
         .to_file_path()
         .ok()?;
-    let project = p.project.read(cx);
-    let pp = project.project_path_for_absolute_path(&file, cx)?;
-    let b = project.get_open_buffer(&pp, cx)?;
-    if b.read(cx).len() > 1024 * 1024 {
+    let base = workspace_root(&project, &root, cx).ok()?;
+    if !file.starts_with(&base) {
         return None;
     }
-    let raw = b.read(cx).text();
-    let Some(def) = manuscript::definition(&file, &raw, point.line) else {
-        let character = manuscript::literal_column(
-            &raw,
-            point.line,
-            point.character,
-            hit.words.first()?,
-            hit.offset,
-        )?;
-        let pos = lsp::Position {
-            line: point.line,
-            character,
-        };
-        return Some(PreviewJump::Go(
-            request.uri.clone(),
-            lsp::Range {
-                start: pos,
-                end: pos,
-            },
-        ));
-    };
-    let mut files = Map::new();
-    let mut budget = 1024 * 1024usize;
-    for b in
-        std::iter::once(p.root.clone()).chain(p.editor.upgrade().and_then(|ed| source(&ed, cx)))
-    {
-        if let Some(path) = path_of(&b, cx)
-            && path != file
-            && !files.contains_key(&path)
-        {
-            let Some(left) = budget.checked_sub(b.read(cx).len()) else {
-                return Some(PreviewJump::Ambiguous);
-            };
-            budget = left;
-            files.insert(path, b.read(cx).text());
+    let pos = original.1.start;
+    // Rope clones share their text. Materialize a string only for a file
+    // actually visited by the resolver, on the background executor.
+    let mut snapshots = Map::new();
+    for b in project.read(cx).opened_buffers(cx) {
+        let buf = b.read(cx);
+        if let Some(path) = path_of(&b, cx).filter(|path| path.starts_with(&base)) {
+            if buf.len() > 8 * 1024 * 1024 {
+                if path == file || buf.is_dirty() {
+                    return Some(Task::ready(None));
+                }
+                continue;
+            }
+            if path == file || buf.is_dirty() || path == root {
+                snapshots.insert(path, buf.as_rope().clone());
+            }
         }
     }
-    let Some((target, line, character)) = manuscript::resolve_call(
-        &def,
-        files.iter().map(|(p, s)| (p.as_path(), s.as_str())),
-        &hit.words,
-        hit.offset,
-        hit.same_row,
-    ) else {
-        return Some(PreviewJump::Ambiguous);
-    };
-    let pos = lsp::Position { line, character };
-    Some(PreviewJump::Go(
-        lsp::Uri::from_file_path(target).ok()?,
-        lsp::Range {
-            start: pos,
-            end: pos,
-        },
-    ))
+    let dir = base.clone();
+    let check = cx.background_spawn(async move {
+        manuscript::resolve_jump(&dir, &root, &file, pos.line, pos.character, &hit, |p| {
+            snapshots.remove(p).map(|r| r.to_string())
+        })
+    });
+    let active = ws.active_item(cx).map(|item| item.item_id());
+    let live = live.downgrade();
+    let view = view.downgrade();
+    Some(cx.spawn_in(window, async move |ws, cx| {
+        let valid = |workspace: &Workspace, cx: &App| {
+            workspace.active_item(cx).map(|item| item.item_id()) == active
+                && view.upgrade().is_some_and(|p| {
+                    p.read(cx).live.as_ref().is_some_and(|v| {
+                        v.entity_id() == live.entity_id() && v.read(cx).current_click(at)
+                    })
+                })
+        };
+        let result = check.await;
+        if !ws.update(cx, |w, cx| valid(w, cx)).ok()? {
+            return None;
+        }
+        let target = match result {
+            manuscript::Jump::Original => {
+                live.update(cx, |v, cx| v.confirm_click(at, cx)).ok()?;
+                return Some(original);
+            }
+            manuscript::Jump::Blocked => return None,
+            manuscript::Jump::Exact(t) => t,
+            manuscript::Jump::Choose(mut options) => {
+                let mut first = 0;
+                loop {
+                    let group = &options[first..(first + 3).min(options.len())];
+                    let detail = group
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| {
+                            format!(
+                                "{}. {} · {}:{}\n{}",
+                                i + 1,
+                                t.path.strip_prefix(&base).unwrap_or(&t.path).display(),
+                                t.line + 1,
+                                t.col + 1,
+                                t.excerpt
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    let mut buttons = vec!["1", "2", "3"];
+                    buttons.truncate(group.len());
+                    if options.len() > 3 {
+                        buttons.push("More…");
+                    }
+                    buttons.push("Cancel");
+                    let prompt = cx
+                        .update(|win, cx| {
+                            win.prompt(
+                                gpui::PromptLevel::Info,
+                                "Go to source",
+                                Some(&detail),
+                                &buttons,
+                                cx,
+                            )
+                        })
+                        .ok()?;
+                    let chosen = prompt.await.ok()?;
+                    if !ws.update(cx, |w, cx| valid(w, cx)).ok()? {
+                        return None;
+                    }
+                    if chosen < group.len() {
+                        break options.swap_remove(first + chosen);
+                    }
+                    if chosen != group.len() || options.len() <= 3 {
+                        return None;
+                    }
+                    first = (first + group.len()) % options.len();
+                }
+            }
+        };
+        live.update(cx, |v, cx| v.confirm_click(at, cx)).ok()?;
+        view.update(cx, |p, _| {
+            p.reverse_jump = Some(Instant::now());
+            p.sync_task = None;
+        })
+        .ok()?;
+        let point = lsp::Position {
+            line: target.line,
+            character: target.col,
+        };
+        Some((
+            lsp::Uri::from_file_path(target.path).ok()?,
+            lsp::Range {
+                start: point,
+                end: point,
+            },
+        ))
+    }))
 }
 
 struct Peek {

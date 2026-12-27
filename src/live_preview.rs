@@ -251,6 +251,8 @@ pub(super) async fn connect(
 
 struct RecentClick {
     at: Instant,
+    revision: u64,
+    position: (usize, f32, f32),
     hit: Arc<OnceLock<delta::Click>>,
     handled: Cell<bool>,
 }
@@ -310,7 +312,12 @@ async fn watch(
                         // document before a showDocument reply can arrive.
                         match request {
                             Lookup::Click { index, x, y, hit } => {
-                                let _ = hit.set(store.page(index).map(|s| s.nearby(x,y)).unwrap_or_default());
+                                let sheet = store.page(index);
+                                let context = sheet.as_ref().map(|s| s.nearby(x, y)).unwrap_or_default();
+                                if sheet.is_some() && context.words.is_empty() {
+                                    continue;
+                                }
+                                let _ = hit.set(context);
                                 let pos = json!({"page_no":index+1,"x":x,"y":y});
                                 socket.send(Message::Text(format!("src-point {pos}").into())).await?;
                             }
@@ -610,7 +617,26 @@ impl Live {
         self.pending = None;
         self.cursor = None;
     }
-    pub(super) fn click_context(&self) -> Option<&delta::Click> {
+    pub(super) fn current_click(&self, at: Instant) -> bool {
+        self.visible
+            && !self.paused()
+            && self
+                .click_context
+                .as_ref()
+                .is_some_and(|c| c.at == at && c.revision == self.revision)
+    }
+    pub(super) fn confirm_click(&mut self, at: Instant, cx: &mut Context<Self>) {
+        if self.follow
+            && self.current_click(at)
+            && let Some(click) = self.click_context.as_ref()
+            && click.hit.get().is_some_and(|hit| !hit.words.is_empty())
+        {
+            self.cursor = Some(click.position);
+            self.ripple = Some(pages::Ripple::moved(None, Instant::now()));
+            cx.notify();
+        }
+    }
+    pub(super) fn click_context(&self) -> Option<(Instant, delta::Click)> {
         // The editor and the preview subscribe to the same project event.
         // Neither subscriber should depend on which one happens to run first.
         let click = self.click_context.as_ref()?;
@@ -618,7 +644,7 @@ impl Live {
             return None;
         }
         let hit = click.hit.get()?;
-        (!click.handled.replace(true)).then_some(hit)
+        (!click.handled.replace(true)).then(|| (click.at, hit.clone()))
     }
     pub(super) fn take_click(&mut self) -> bool {
         self.visible
@@ -1188,11 +1214,30 @@ impl Live {
                             cx.notify();
                         }
                         if let Some((size, image)) = image {
-                            let anchor = v.layout.visible().next();
-                            v.layout.set_size(index, size);
-                            if let Some(anchor) = anchor {
-                                v.layout.y = v.layout.top(anchor.index) - anchor.top;
+                            // While reading independently of the editor, keep a
+                            // surviving line at its screen height across reflow.
+                            if !v.follow
+                                && v.pending.is_none()
+                                && v.restore_position.is_none()
+                                && v.layout.current() == index
+                                && let Some(old) = v
+                                    .pages
+                                    .get(&index)
+                                    .and_then(|p| p.scene.as_ref()?.sheet.as_ref())
+                                && let Some(new) = scene.as_ref().and_then(|s| s.sheet.as_ref())
+                                && !Arc::ptr_eq(old, new)
+                            {
+                                let scale = v.layout.width() / v.layout.size(index).w;
+                                let center = (v.layout.y + v.layout.height * 0.5
+                                    - v.layout.top(index))
+                                    / scale;
+                                if let Some(dy) =
+                                    new.reading_shift(old, center, v.layout.height * 0.5 / scale)
+                                {
+                                    v.layout.y += dy * scale;
+                                }
                             }
+                            v.layout.update_size(index, size);
                             if let Some(old) = v.pages.insert(
                                 index,
                                 Page {
@@ -1436,9 +1481,7 @@ impl Live {
                     }
                     keep
                 });
-                v.layout.set_size(index, size);
-                v.layout.y = v.layout.top(first.index) - first.top;
-                v.layout.clamp();
+                v.layout.update_size(index, size);
                 if let Some(old) = v.pages.insert(index, page) {
                     old.release(None, cx);
                 }
@@ -1467,6 +1510,12 @@ impl Live {
         ((h - len) * self.layout.y / max.max(1.), len)
     }
     fn press(&mut self, e: &gpui::MouseDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+        self.reading.anchor = None;
+        self.reading.target = None;
+        self.reading.dragged = false;
+        self.reading.link_press = e.modifiers.control;
+        self.click_context = None;
+        self.clicked = None;
         let (x, y) = self.pos(e.position);
         if x >= self.layout.width - 10. && self.layout.max_y() > 0. {
             let (top, len) = self.thumb();
@@ -1542,16 +1591,12 @@ impl Live {
                                 v.clicked = Some(at);
                                 v.click_context = Some(RecentClick {
                                     at,
+                                    position: (index, x, y),
+                                    revision: v.revision,
                                     hit,
                                     handled: Cell::new(false),
                                 });
-                                v.pending = None;
-                                if v.follow {
-                                    v.ripple = Some(pages::Ripple::moved(None, at));
-                                    v.cursor = Some((index, x, y));
-                                    cx.notify();
-                                }
-                                log::debug!("Live click page={} x={} y={}", index + 1, x, y);
+                                v.clear_marker(cx);
                             }
                         })
                         .ok();
@@ -1567,13 +1612,8 @@ impl Live {
         self.batch = None;
         self.viewport = rect;
         self.scale = scale;
-        let l = &mut self.layout;
-        l.resize(
-            rect.size.width.into(),
-            rect.size.height.into(),
-            l.zoom,
-            (0., 0.),
-        );
+        self.layout
+            .resize_viewport(rect.size.width.into(), rect.size.height.into());
         self.apply_jump(cx);
         self.refresh(cx);
         cx.notify();

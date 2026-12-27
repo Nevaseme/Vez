@@ -98,13 +98,10 @@ foreach ($module in @('zed','markdown')) {
 $hoverPath = 'crates/editor/src/hover_popover.rs'
 $hover = Read-Original $hoverPath
 $bridge = @'
-pub enum PreviewJump {
-    Go(lsp::Uri, lsp::Range),
-    Ambiguous,
-}
+pub type PreviewJump = Task<Option<(lsp::Uri, lsp::Range)>>;
 pub struct ReferencePreview(
     pub fn(&Editor, usize, &mut Context<Editor>) -> Option<gpui::AnyView>,
-    pub fn(&workspace::Workspace, &project::LanguageServerShowDocumentRequest, &App) -> Option<PreviewJump>,
+    pub fn(&workspace::Workspace, &project::LanguageServerShowDocumentRequest, &mut Window, &mut Context<workspace::Workspace>) -> Option<PreviewJump>,
 );
 impl gpui::Global for ReferencePreview {}
 
@@ -126,21 +123,33 @@ $items = Read-Original $itemsPath
 $hook = @'
     let mut request = request.clone();
     if !request.external && request.take_focus && request.selection.is_some()
-        && let Some(provider) = cx.try_global::<crate::hover_popover::ReferencePreview>()
-        && let Some(jump) = (provider.1)(workspace, &request, cx)
+        && let Some(resolve) = cx.try_global::<crate::hover_popover::ReferencePreview>().map(|p|p.1)
+        && let Some(task) = resolve(workspace, &request, window, cx)
     {
-        use crate::hover_popover::PreviewJump;
-        match jump {
-            PreviewJump::Go(uri, range) => {
-                request.uri = uri;
-                request.selection = Some(range);
-            }
-            PreviewJump::Ambiguous => {
+        return cx.spawn_in(window, async move |ws, cx| {
+            let Some((uri, range)) = task.await else {
                 request.respond(false);
-                return Task::ready(());
+                return;
+            };
+            request.uri = uri;
+            request.selection = Some(range);
+            let result = ws.update_in(cx, |workspace, window, cx|
+                show_resolved_document(workspace, request.clone(), window, cx));
+            match result {
+                Ok(open) => open.await,
+                Err(_) => request.respond(false),
             }
-        }
+        });
     }
+    show_resolved_document(workspace, request, window, cx)
+}
+
+fn show_resolved_document(
+    workspace: &mut Workspace,
+    request: LanguageServerShowDocumentRequest,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Task<()> {
 '@
 $anchor = '    let request = request.clone();'+$lf+'    if request.external {'
 $pos = $items.IndexOf($anchor, [StringComparison]::Ordinal)

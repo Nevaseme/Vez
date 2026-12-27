@@ -436,9 +436,10 @@ impl Probes {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Click {
     pub words: Vec<String>,
+    pub neighbors: [Option<String>; 2],
     pub offset: usize,
     pub same_row: usize,
 }
@@ -622,15 +623,66 @@ impl Anchor {
     }
 }
 impl Sheet {
+    // Only follow an unchanged, unique line on the same sheet and socket epoch.
+    pub fn reading_shift(&self, old: &Sheet, center: f32, radius: f32) -> Option<f32> {
+        if self.index != old.index || !Arc::ptr_eq(&self.epoch, &old.epoch) || self.size != old.size
+        {
+            return None;
+        }
+        let line = old
+            .leaves
+            .iter()
+            .filter(|l| {
+                (l.at.y - center).abs() <= radius
+                    && l.text
+                        .as_ref()
+                        .is_some_and(|r| r.text.trim().chars().take(6).count() == 6)
+            })
+            .min_by(|a, b| (a.at.y - center).abs().total_cmp(&(b.at.y - center).abs()))?;
+        let same = |l: &&Leaf| l.at.id == line.at.id && (l.at.x - line.at.x).abs() < 0.1;
+        if old.leaves.iter().filter(same).nth(1).is_some() {
+            return None;
+        }
+        let mut matches = self.leaves.iter().filter(same);
+        let dy = matches.next()?.at.y - line.at.y;
+        (matches.next().is_none() && dy.abs() <= radius).then_some(dy)
+    }
+
+    fn em(run: &Run) -> f32 {
+        run.style.map_or(10., |style| {
+            f32::from_le_bytes(style[8..12].try_into().unwrap()).clamp(4., 48.)
+        })
+    }
+    fn glyph_at(leaf: &Leaf, run: &Run, x: f32, y: f32) -> Option<usize> {
+        let dx = x - leaf.at.x;
+        let em = Self::em(run);
+        if !(0.0..run.end).contains(&dx)
+            || !(leaf.at.y - 0.95 * em..=leaf.at.y + 0.24 * em).contains(&y)
+        {
+            return None;
+        }
+        let index = run.glyphs.iter().rposition(|g| g.x <= dx).unwrap_or(0);
+        run.text
+            .chars()
+            .nth(index)
+            .filter(|c| !c.is_whitespace())
+            .map(|_| index)
+    }
+    pub fn text_at(&self, x: f32, y: f32) -> bool {
+        self.leaves.iter().any(|l| {
+            l.text
+                .as_ref()
+                .is_some_and(|r| Self::glyph_at(l, r, x, y).is_some())
+        })
+    }
+
     pub fn nearby(&self, x: f32, y: f32) -> Click {
         let mut runs: Vec<_> = self
             .leaves
             .iter()
             .filter_map(|leaf| {
                 let run = leaf.text.as_ref()?;
-                let em = run.style.map_or(10., |style| {
-                    f32::from_le_bytes(style[8..12].try_into().unwrap()).clamp(4., 48.)
-                });
+                let em = Self::em(run);
                 // A text origin is a baseline. Rank the ink above it, especially
                 // in dense rows where the preceding baseline may be closer.
                 let dy = (leaf.at.y - 0.35 * em - y).abs();
@@ -646,22 +698,19 @@ impl Sheet {
             })
             .collect();
         runs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let Some(&(_, dx, dy, em, leaf, run)) = runs.first() else {
+        let Some((selected, glyph)) = runs
+            .iter()
+            .enumerate()
+            .find_map(|(i, (.., leaf, run))| Self::glyph_at(leaf, run, x, y).map(|g| (i, g)))
+        else {
             return Click::default();
         };
-        if dx > 2. || dy > 0.75 * em {
-            return Click::default();
-        }
+        let (.., leaf, run) = runs[selected];
         let value = run.text.trim();
         let count = value.chars().count();
         let leading = run.text.chars().take_while(|c| c.is_whitespace()).count();
-        let offset = run
-            .glyphs
-            .iter()
-            .rposition(|g| leaf.at.x + g.x <= x)
-            .unwrap_or(0)
-            .saturating_sub(leading)
-            .min(count - 1);
+        let offset = glyph.saturating_sub(leading).min(count - 1);
+        let mut neighbors = [None, None];
         // A long Japanese run can easily exceed 128 bytes. Keep a bounded
         // window centred on the clicked glyph, not an arbitrary byte prefix.
         let (clicked, offset) = if count <= 64 {
@@ -678,7 +727,10 @@ impl Sheet {
         words.push(clicked.to_owned());
         let mut same_row = 1;
         for row in [true, false] {
-            for (.., adjacent, r) in runs.iter().skip(1) {
+            for (i, (.., adjacent, r)) in runs.iter().enumerate() {
+                if i == selected {
+                    continue;
+                }
                 if words.len() == 24 {
                     break;
                 }
@@ -692,6 +744,10 @@ impl Sheet {
                 words.push(text.to_owned());
                 if row {
                     same_row += 1;
+                    let side = usize::from(adjacent.at.x > leaf.at.x);
+                    if neighbors[side].is_none() && (adjacent.at.x - leaf.at.x).abs() > 0.25 {
+                        neighbors[side] = Some(text.to_owned());
+                    }
                 }
             }
         }
@@ -699,6 +755,7 @@ impl Sheet {
             words,
             offset,
             same_row,
+            neighbors,
         }
     }
 
@@ -776,10 +833,33 @@ impl Sheet {
             return Err(());
         }
         let direct = self.match_line(pos, hint, column, false)?;
-        if direct.is_some() || column < 16 {
+        if direct.is_some() {
             return Ok(direct);
         }
-        self.match_line(pos, hint, column, true)
+        let prose = hint
+            .left
+            .iter()
+            .chain(hint.right.iter())
+            .filter(|c| c.is_alphanumeric())
+            .take(6)
+            .count()
+            == 6;
+        if column < 16 && !prose {
+            return Ok(None);
+        }
+        let located = self.match_line(pos, hint, column, true)?;
+        if located.is_none()
+            && prose
+            && hint
+                .left
+                .iter()
+                .take(8)
+                .chain(hint.right.iter().take(8))
+                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．'))
+        {
+            return Err(());
+        }
+        Ok(located)
     }
 
     fn match_line(
@@ -1149,6 +1229,54 @@ impl Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_anchor_uses_unique_visible_text_only() {
+        let make = |y| Sheet {
+            epoch: Arc::new(()),
+            index: 3,
+            total: 5,
+            size: (600., 800.),
+            leaves: vec![Leaf {
+                at: Entry {
+                    x: 23.,
+                    y,
+                    id: [1; 16],
+                },
+                text: Some(Arc::new(test_line("月の満ち欠けを観測する"))),
+            }],
+        };
+        let old = make(400.);
+        let mut new = make(418.);
+        assert_eq!(new.reading_shift(&old, 400., 100.), None);
+        new.epoch = old.epoch.clone();
+        assert_eq!(new.reading_shift(&old, 400., 100.), Some(18.));
+        new.leaves.extend(make(430.).leaves);
+        assert_eq!(new.reading_shift(&old, 400., 100.), None);
+    }
+    #[test]
+    fn gaps_and_whitespace_are_not_glyphs() {
+        let sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (300., 400.),
+            leaves: vec![Leaf {
+                at: Entry {
+                    x: 10.,
+                    y: 40.,
+                    id: [2; 16],
+                },
+                text: Some(Arc::new(test_line("星 空"))),
+            }],
+        };
+        for (x, y) in [(9., 37.), (25., 37.), (40., 37.), (11., 44.)] {
+            assert!(!sheet.text_at(x, y));
+            assert!(sheet.nearby(x, y).words.is_empty());
+        }
+        assert!(sheet.text_at(30., 37.));
+        assert_eq!(sheet.nearby(31., 37.).offset, 2);
+    }
 
     #[test]
     fn cursor_uses_glyph_advances_and_requires_a_unique_match() {

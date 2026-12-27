@@ -429,10 +429,29 @@ impl Layout {
     }
     // Preserve the point under the pointer on zoom, including documents with
     // mixed page sizes. The origin is relative to the preview canvas.
+    pub fn resize_viewport(&mut self, width: f32, height: f32) {
+        if width <= 0. || height <= 0. {
+            return;
+        }
+        self.resize_around(
+            width,
+            height,
+            self.zoom,
+            (self.width * 0.5, self.height * 0.5),
+            (width * 0.5, height * 0.5),
+        );
+    }
     pub fn resize(&mut self, w: f32, h: f32, zoom: f32, anchor: (f32, f32)) {
+        self.resize_around(w, h, zoom, anchor, anchor);
+    }
+    fn resize_around(&mut self, w: f32, h: f32, zoom: f32, anchor: (f32, f32), to: (f32, f32)) {
         let (ax, ay) = anchor;
         let x = (ax - self.left()) / self.width();
-        let row = self.visible().take_while(|p| p.top <= ay).last();
+        let row = self
+            .visible()
+            .take_while(|p| p.top <= ay)
+            .last()
+            .or_else(|| self.visible().next());
         let first = self.width <= 0.;
         self.width = w;
         self.height = h;
@@ -442,14 +461,35 @@ impl Layout {
         }
         if !first {
             self.x = 0.;
-            self.x = self.left() + x * self.width() - ax;
+            self.x = self.left() + x * self.width() - to.0;
             if let Some(p) = row {
-                self.y = self.top(p.index)
-                    + (ay - p.top) * self.height_for(self.size(p.index)) / p.height
-                    - ay;
+                // The gutter between sheets is fixed in screen pixels.
+                let ratio = ((ay - p.top) / p.height).clamp(0., 1.);
+                let gap = ay - p.top - ratio * p.height;
+                self.y =
+                    self.top(p.index) + ratio * self.height_for(self.size(p.index)) + gap - to.1;
             }
         }
         self.clamp();
+    }
+    // Retain the same document point as dimensions become known out of order.
+    pub fn update_size(&mut self, index: usize, size: PageSize) {
+        if self.size(index) == size {
+            self.set_size(index, size);
+            return;
+        }
+        let middle = self.height * 0.5;
+        let row = self
+            .visible()
+            .find(|p| p.top + p.height >= middle)
+            .or_else(|| self.visible().last());
+        self.set_size(index, size);
+        if let Some(row) = row {
+            let ratio = ((middle - row.top) / row.height).clamp(0., 1.);
+            self.y = self.top(row.index) - row.top
+                + ratio * (self.height_for(self.size(row.index)) - row.height);
+            self.clamp();
+        }
     }
     pub fn cursor_on(
         &self,
@@ -492,6 +532,12 @@ impl Layout {
         let scale = self.size(p.index).w / self.width();
         Some((p.index, col * scale, (y - p.top) * scale))
     }
+}
+
+// Measure the gesture in logical screen pixels, independently of paper zoom.
+pub fn is_click(dragged: &mut bool, delta: (f32, f32), scale: f32) -> bool {
+    *dragged |= (delta.0.abs() + delta.1.abs()) * scale >= 2.;
+    !*dragged
 }
 
 // panelScrollTo uses Typst's line_column_to_byte, unlike UTF-16 LSP ranges.
@@ -1501,6 +1547,44 @@ mod tests {
         ];
         frame.extend(trailer.into_iter().flat_map(i32::to_le_bytes));
         frame
+    }
+
+    #[test]
+    fn a_drag_returning_to_the_origin_is_still_a_selection() {
+        let mut drag = false;
+        assert!(is_click(&mut drag, (1., 0.), 1.));
+        assert!(!is_click(&mut drag, (1., 0.), 2.));
+        assert!(!is_click(&mut drag, (0., 0.), 2.));
+        assert!(is_click(&mut false, (3., 0.), 0.5));
+    }
+
+    #[test]
+    fn resizing_keeps_the_center_even_on_deep_mixed_pages() {
+        let mut l = sample();
+        l.y = l.top(34) + 125.;
+        let center = |l: &Layout| l.hit(l.width / 2., l.height / 2.).unwrap();
+        let p = center(&l);
+        for (w, h) in [(870., 510.), (610., 460.), (1200., 750.)] {
+            l.resize_viewport(w, h);
+            l.update_size(8, PageSize { w: 400., h: w });
+            let q = center(&l);
+            assert_eq!(p.0, q.0);
+            assert!((p.1 - q.1).abs() < 0.05 && (p.2 - q.2).abs() < 0.05);
+        }
+        l.resize_viewport(0., 0.);
+        assert_eq!(l.width, 1200.);
+    }
+    #[test]
+    fn zoom_keeps_mouse_location_and_does_not_scale_page_gaps() {
+        let mut l = sample();
+        l.y = l.top(12) - 4.;
+        l.resize(l.width, l.height, 1.5, (300., 0.));
+        assert!((l.top(12) - l.y - 4.).abs() < 0.01);
+        let p = l.hit(240., 320.).unwrap();
+        l.resize(l.width, l.height, 2., (240., 320.));
+        let q = l.hit(240., 320.).unwrap();
+        assert_eq!(p.0, q.0);
+        assert!((p.1 - q.1).abs() < 0.01 && (p.2 - q.2).abs() < 0.01);
     }
 
     #[test]

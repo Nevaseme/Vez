@@ -398,6 +398,8 @@ struct Find {
 struct Reading {
     focus: FocusHandle,
     anchor: Option<(usize, f32, f32)>,
+    dragged: bool,
+    link_press: bool,
     selection: Option<(usize, usize, usize)>,
     target: Option<(usize, f32, f32, f32, f32, bool, bool)>,
     loading: Option<Task<()>>,
@@ -439,6 +441,8 @@ impl Reading {
         Self {
             focus: cx.focus_handle(),
             anchor: None,
+            dragged: false,
+            link_press: false,
             selection: None,
             target: None,
             loading: None,
@@ -559,18 +563,29 @@ impl Live {
         }
         let (sx, sy) = self.pos(pos);
         let Some((j, u, v)) = self.layout.hit(sx, sy) else {
+            self.reading.dragged = true;
             return;
         };
         if i != j || self.reading.saving {
+            self.reading.dragged = true;
             return;
         }
-        let click = (x - u).abs() + (y - v).abs() < 2.;
+        let click = pages::is_click(
+            &mut self.reading.dragged,
+            (x - u, y - v),
+            self.layout.width() / self.layout.size(i).w,
+        );
+        let ctrl = ctrl || self.reading.link_press;
         if click && !released {
             return;
         }
         if click && self.session.is_some() && !ctrl {
             if self.pages.get(&i).is_some_and(|p| {
                 p.revision == self.revision
+                    && p.scene
+                        .as_ref()
+                        .and_then(|s| s.sheet.as_ref())
+                        .is_none_or(|s| s.text_at(x, y))
                     && pages::ink_at(
                         &p.image,
                         p.resolution as usize,
@@ -651,6 +666,9 @@ impl Live {
             {
                 cx.open_url(url.as_str());
             }
+            return;
+        }
+        if click && self.session.is_some() {
             return;
         }
         let Some(start) = map.nearest(x, y) else {

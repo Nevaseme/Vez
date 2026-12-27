@@ -370,7 +370,14 @@ pub fn literal_column(raw: &str, row: u32, reported: u32, word: &str, glyph: usi
     }
     let start = line[..at].encode_utf16().count() as u32;
     let edge = start.checked_sub(1) == Some(reported) && line[..at].ends_with(char::is_whitespace);
-    if !edge && !(start..start + word.encode_utf16().count() as u32).contains(&reported) {
+    // With a long wrapped run Tinymist can report the start of the
+    // paragraph. Only bridge plain prose on the same source line.
+    let wrapped = reported < start
+        && word.chars().count() >= 8
+        && !line[..at].contains(['#', '$', '[', ']', '`', '@', '<', '>'])
+        && !line[..at].contains("//");
+    if !edge && !wrapped && !(start..start + word.encode_utf16().count() as u32).contains(&reported)
+    {
         return None;
     }
     let (inside, _) = word.char_indices().nth(glyph)?;
@@ -378,12 +385,16 @@ pub fn literal_column(raw: &str, row: u32, reported: u32, word: &str, glyph: usi
     (col != reported).then_some(col)
 }
 fn binding_name(def: &str) -> Option<&str> {
-    let name = def
-        .strip_prefix("let")?
-        .trim_start()
-        .split_once('(')?
-        .0
-        .trim();
+    let decl = def.strip_prefix("let")?.trim_start();
+    let prefix = decl.split_once('(')?.0.trim();
+    let name = if let Some(name) = prefix.strip_suffix('=') {
+        if !decl.contains("=>") {
+            return None;
+        }
+        name.trim_end()
+    } else {
+        prefix
+    };
     (!name.is_empty()
         && name
             .chars()
@@ -395,7 +406,11 @@ fn called_name<'a>(node: &LinkedNode<'_>, raw: &'a str) -> Option<&'a str> {
         return None;
     }
     let callee = node.children().next()?;
-    (callee.kind() == K::Ident).then(|| &raw[callee.range()])
+    match callee.kind() {
+        K::Ident => Some(&raw[callee.range()]),
+        K::FieldAccess => Some(&raw[callee.children().last()?.range()]),
+        _ => None,
+    }
 }
 
 // A short, bounded context from the visible page is enough to distinguish
@@ -428,7 +443,7 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 fn best_call<'a>(
-    def: &Definition<'a>,
+    def: &'a Definition<'a>,
     files: impl Iterator<Item = (&'a Path, &'a str)>,
     nearby: &[String],
     glyph: usize,
@@ -436,30 +451,225 @@ fn best_call<'a>(
     resolve_call(def, files, nearby, glyph, nearby.len())
 }
 
-pub fn resolve_call<'a>(
-    def: &Definition<'a>,
+#[derive(Debug, PartialEq, Eq)]
+pub struct Target {
+    pub path: PathBuf,
+    pub line: u32,
+    pub col: u32,
+    pub excerpt: String,
+}
+
+#[derive(Debug)]
+pub enum Jump {
+    Original,
+    Blocked,
+    Exact(Target),
+    Choose(Vec<Target>),
+}
+
+fn target(path: &Path, raw: &str, offset: usize) -> Target {
+    let before = &raw[..offset];
+    let line = before.matches('\n').count() as u32;
+    let prefix = before.rsplit('\n').next().unwrap_or_default();
+    let start = prefix.char_indices().rev().nth(20).map_or(0, |(i, _)| i);
+    let text = &raw[offset - prefix.len() + start..];
+    let excerpt = short(text.lines().next().unwrap_or_default());
+    Target {
+        path: path.to_owned(),
+        line,
+        col: prefix.encode_utf16().count() as u32,
+        excerpt,
+    }
+}
+
+// No directory traversal. Only the reported file and literal dependencies of
+// the preview root are read. Open buffers are snapshots taken at click time.
+pub fn resolve_jump(
+    base: &Path,
+    root: &Path,
+    reported: &Path,
+    line: u32,
+    col: u32,
+    hit: &super::live_pages::delta::Click,
+    mut snapshot: impl FnMut(&Path) -> Option<String>,
+) -> Jump {
+    let mut budget = 8 * 1024 * 1024usize;
+    let mut read = |path: &Path| -> Option<String> {
+        let local = path.strip_prefix(base).ok()?;
+        if !path.extension()?.eq_ignore_ascii_case("typ")
+            || !local
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
+        }
+        // Root and reported buffers are already open in this project.
+        // Still check every inferred path and every disk read for symlinks.
+        let edit = snapshot(path);
+        if (edit.is_none() || (path != root && path != reported))
+            && !preview_root::plain(base, path)
+        {
+            return None;
+        }
+        let raw = if let Some(edit) = edit {
+            edit
+        } else {
+            let file = std::fs::File::open(path).ok()?;
+            let meta = file.metadata().ok()?;
+            if !meta.is_file() || meta.len() > budget as u64 {
+                return None;
+            }
+            let mut s = String::new();
+            file.take(budget as u64 + 1).read_to_string(&mut s).ok()?;
+            s
+        };
+        budget = budget.checked_sub(raw.len())?;
+        Some(raw)
+    };
+    let Some(raw) = read(reported) else {
+        return Jump::Original;
+    };
+    let Some(def) = definition(reported, &raw, line) else {
+        if let Some(word) = hit.words.first()
+            && let Some(column) = literal_column(&raw, line, col, word, hit.offset)
+        {
+            return Jump::Exact(Target {
+                path: reported.to_owned(),
+                line,
+                col: column,
+                excerpt: String::new(),
+            });
+        }
+        return Jump::Original;
+    };
+    let mut files = BTreeMap::new();
+    let mut pending = BTreeSet::new();
+    if root != reported || raw.contains("include") || raw.contains("import") {
+        pending.insert(root.to_owned());
+    }
+    let mut seen = BTreeSet::new();
+    let mut complete = true;
+    while let Some(path) = pending.pop_first() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        if seen.len() > 128 {
+            complete = false;
+            break;
+        }
+        let text = if path == reported {
+            &raw
+        } else {
+            let Some(s) = read(&path) else {
+                complete = false;
+                continue;
+            };
+            if !s.contains('#') {
+                continue;
+            }
+            files.entry(path.clone()).or_insert(s)
+        };
+        if path == reported || text.contains("include") || text.contains("import") {
+            let parsed;
+            let tree = if path == reported {
+                &def.tree
+            } else {
+                parsed = typst_syntax::parse(text);
+                &parsed
+            };
+            let mut stack = vec![LinkedNode::new(tree)];
+            while let Some(n) = stack.pop() {
+                let expr = match n.kind() {
+                    K::ModuleInclude => n.cast::<ast::ModuleInclude>().map(|n| n.source()),
+                    K::ModuleImport => n.cast::<ast::ModuleImport>().map(|n| n.source()),
+                    _ => {
+                        stack.extend(n.children());
+                        continue;
+                    }
+                };
+                let Some(ast::Expr::Str(s)) = expr else {
+                    if n.kind() == K::ModuleInclude {
+                        complete = false;
+                    }
+                    continue;
+                };
+                let value = s.get();
+                if value.starts_with('@') {
+                    continue;
+                }
+                if let Some(p) = preview_root::target(base, path.parent().unwrap_or(base), &value)
+                    && pending.len() < 128
+                    && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("typ"))
+                {
+                    pending.insert(p);
+                } else {
+                    complete = false;
+                }
+            }
+        }
+    }
+    // Keep the source strings but only one included file's syntax tree
+    // at a time. Chapters without imports/includes are parsed just once.
+    let sources = files.iter().map(|(p, s)| (p.as_path(), s.as_str()));
+    let mut candidates = rank_calls(
+        &def,
+        sources,
+        &hit.words,
+        hit.offset,
+        hit.same_row,
+        &hit.neighbors,
+    );
+    match candidates.len() {
+        0 => Jump::Blocked,
+        1 if complete => Jump::Exact(candidates.pop().unwrap()),
+        _ => Jump::Choose(candidates),
+    }
+}
+
+#[cfg(test)]
+fn resolve_call<'a>(
+    def: &'a Definition<'a>,
     files: impl Iterator<Item = (&'a Path, &'a str)>,
     nearby: &[String],
     glyph: usize,
     same_row: usize,
 ) -> Option<(PathBuf, u32, u32)> {
+    let mut hits = rank_calls(def, files, nearby, glyph, same_row, &[None, None]);
+    if hits.len() != 1 {
+        return None;
+    }
+    let t = hits.pop()?;
+    Some((t.path, t.line, t.col))
+}
+fn rank_calls<'a>(
+    def: &'a Definition<'a>,
+    files: impl Iterator<Item = (&'a Path, &'a str)>,
+    nearby: &[String],
+    glyph: usize,
+    same_row: usize,
+    neighbors: &[Option<String>; 2],
+) -> Vec<Target> {
     let words: Vec<_> = nearby
         .iter()
         .take(24)
         .map(String::as_str)
         .filter(|s| !s.is_empty())
         .collect();
-    let clicked = *words.first()?;
+    let Some(&clicked) = words.first() else {
+        return vec![];
+    };
+    let number = clicked
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+    let clicked = number.unwrap_or(clicked);
     let mut wrappers = Vec::new();
     let mut calls = Vec::new();
-    // Reuse the tree parsed to identify the definition. Parse additional
-    // open buffers only if the click actually reached a definition.
-    let sources = std::iter::once((def.file, def.raw, Some(&def.tree)))
-        .chain(files.map(|(file, raw)| (file, raw, None)));
-    for (path, raw, existing) in sources {
+    let sources = std::iter::once((def.file, def.raw)).chain(files);
+    for (path, raw) in sources {
         let parsed;
-        let tree = if let Some(tree) = existing {
-            tree
+        let tree = if path == def.file {
+            &def.tree
         } else {
             parsed = typst_syntax::parse(raw);
             &parsed
@@ -477,10 +687,15 @@ pub fn resolve_call<'a>(
             stack.push(node);
             while let Some(n) = stack.pop() {
                 if let Some(callee) = called_name(&n, raw) {
+                    if calls.len() + wrappers.len() >= LIMIT {
+                        return vec![];
+                    }
                     if let Some(owner) = owner {
                         wrappers.push((owner, callee));
                     } else {
-                        calls.push((callee, path, raw, n.range()));
+                        let mut range = n.range();
+                        range.start = n.children().next().unwrap().range().end;
+                        calls.push((callee, path, raw, range));
                     }
                 }
                 stack.extend(n.children());
@@ -500,22 +715,26 @@ pub fn resolve_call<'a>(
         }
     }
 
-    let mut winner = None;
+    let mut winners = Vec::new();
     let mut top = None;
+    let mut remaining = 16 * 1024 * 1024usize;
     for (callee, path, raw, range) in calls {
         if !names.contains(callee) {
             continue;
         }
-        let start = range.start + callee.len();
+        let start = range.start;
         let call = &raw[start..range.end];
+        let Some(left) = remaining.checked_sub(call.len()) else {
+            return Vec::new();
+        };
+        remaining = left;
         let score = |text: &str, limit: usize| {
             words.iter().take(limit).fold(0u32, |bits, s| {
                 bits * 2 + u32::from(matches_value(text, s).next().is_some())
             })
         };
-        let Some(value) = words
-            .iter()
-            .copied()
+        let Some(value) = std::iter::once(clicked)
+            .chain(words.iter().skip(1).copied())
             .find(|s| matches_value(call, s).next().is_some())
         else {
             continue;
@@ -534,41 +753,161 @@ pub fn resolve_call<'a>(
         };
         let context = score(call, limit);
         let mut positions = matches_value(call, value);
-        // Do not spend unbounded time scoring large generated arrays.
         let mut rows = 0;
         for at in positions.by_ref().take(64) {
             let row_start = call[..at].rfind('\n').map_or(0, |n| n + 1);
-            let row = call[row_start..].split('\n').next()?;
-            let rank = (value == clicked, score(row, limit), context);
-            let inside = if value == clicked {
+            let row = call[row_start..].split('\n').next().unwrap_or_default();
+            let relative = at - row_start;
+            let mut support = 0;
+            for (part, neighbor) in [
+                (&row[..relative], &neighbors[0]),
+                (&row[relative + value.len()..], &neighbors[1]),
+            ] {
+                if let Some(s) = neighbor
+                    && matches_value(part, s).next().is_some()
+                {
+                    support += 1;
+                }
+            }
+            let prefix = call[..at].trim();
+            let numbered = number.is_some()
+                && prefix == "("
+                && call[at + value.len()..].trim_start().starts_with(',');
+            let rank = (
+                value == clicked,
+                numbered,
+                score(row, limit),
+                support,
+                context,
+            );
+            let inside = if value == clicked && number.is_none() {
                 value.char_indices().nth(glyph).map_or(0, |(at, _)| at)
             } else {
                 0
             };
             if top.is_none_or(|best| rank > best) {
                 top = Some(rank);
-                winner = Some((path, start + at + inside, raw));
-            } else if top == Some(rank) {
-                winner = None;
+                winners.clear();
+            }
+            if top == Some(rank) && winners.len() < 65 {
+                winners.push((path, start + at + inside, raw));
             }
             rows += 1;
         }
         if rows == 64 && positions.next().is_some() {
-            return None;
+            return vec![];
         }
     }
-    let (file, offset, raw) = winner?;
-    let before = &raw[..offset];
-    Some((
-        file.to_owned(),
-        before.matches('\n').count() as u32,
-        before.rsplit('\n').next()?.encode_utf16().count() as u32,
-    ))
+    if winners.len() > 64 {
+        return vec![];
+    }
+    winners.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    winners.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    winners
+        .into_iter()
+        .map(|(file, offset, raw)| target(file, raw, offset))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_root_does_not_probe_the_filesystem_or_an_unrelated_buffer() {
+        let base = Path::new("virtual-worktree");
+        let root = base.join("observations.typ");
+        let hit = super::super::live_pages::delta::Click {
+            words: vec!["83.5".into()],
+            same_row: 1,
+            ..Default::default()
+        };
+        let mut reads = 0;
+        let jump = resolve_jump(base, &root, &root, 0, 0, &hit, |p| {
+            assert_eq!(p, root);
+            reads += 1;
+            Some("#let f(x)=text(x)\n#f([83.5])".into())
+        });
+        assert_eq!(reads, 1);
+        assert!(matches!(jump,Jump::Exact(t) if t.line==1 && t.col==4));
+        let escape = base.join("../other.typ");
+        assert!(matches!(
+            resolve_jump(base, &root, &escape, 0, 0, &hit, |_| panic!(
+                "unexpected snapshot"
+            )),
+            Jump::Original
+        ));
+    }
+
+    #[test]
+    fn closed_chapters_use_unsaved_edits_and_offer_equal_matches() {
+        use super::super::live_pages::delta::Click;
+        let dir = std::env::temp_dir().join(format!("zt-jump-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = ["main.typ", "記号.typ", "章一.typ", "章二.typ"].map(|n| dir.join(n));
+        let [root, lib, a, b] = &paths;
+        std::fs::write(
+            root,
+            "#import \"記号.typ\": *\n#include \"章一.typ\"\n#include \"章二.typ\"",
+        )
+        .unwrap();
+        std::fs::write(lib, "#let measurements(x)=table(columns:2,[角度],x)").unwrap();
+        let row = "#measurements((\"🪐北|17.2\",))";
+        std::fs::write(a, row).unwrap();
+        std::fs::write(b, row).unwrap();
+        let hit = Click {
+            words: vec!["17.2".into(), "🪐北".into()],
+            same_row: 2,
+            offset: 2,
+            ..Default::default()
+        };
+        let Jump::Choose(v) = resolve_jump(&dir, root, lib, 0, 22, &hit, |_| None) else {
+            panic!("must show both chapters")
+        };
+        assert_eq!(v.len(), 2);
+        assert!(v.iter().any(|t| t.path == *a) && v.iter().any(|t| t.path == *b));
+        let Jump::Exact(t) = resolve_jump(&dir, root, lib, 0, 22, &hit, |p| {
+            (p == b).then(|| row.replace("17.2", "42.6"))
+        }) else {
+            panic!("stale disk version")
+        };
+        assert_eq!(&t.path, a);
+        assert_eq!(
+            t.col,
+            row[..row.find('.').unwrap()].encode_utf16().count() as u32
+        );
+        let partial = resolve_jump(&dir, root, lib, 0, 22, &hit, |p| {
+            (p == root).then(|| "#include \"章一.typ\"\n#include file".into())
+        });
+        assert!(matches!(partial,Jump::Choose(v) if v.len()==1));
+        for p in paths {
+            std::fs::remove_file(p).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn equation_number_and_same_row_column_are_distinct() {
+        let path = Path::new("example.typ");
+        let equation = "#let eq = (i, body) => [#body (#i)]\n#eq(7, $7 + 7$)";
+        let def = definition(path, equation, 0).unwrap();
+        assert_eq!(
+            best_call(&def, std::iter::empty(), &["(7)".into()], 1),
+            Some((path.to_owned(), 1, 4))
+        );
+        let text = "#let tab(rows)=table(..rows)\n#tab(([2], [西], [2]))";
+        let def = definition(path, text, 0).unwrap();
+        let choices = rank_calls(
+            &def,
+            std::iter::empty(),
+            &["2".into(), "西".into()],
+            0,
+            2,
+            &[Some("西".into()), None],
+        );
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].col, 17);
+    }
+
     #[test]
     fn table_click_uses_the_matching_call_and_avoids_shared_headers() {
         let raw = "#let results(x) = table(\n columns: 1, [距離], x)\n#results([0.31415])\n// #results([0.27182])\n#results([0.27182])";
@@ -624,6 +963,24 @@ mod tests {
         assert!(lookup(&["0.42".into(), "B".into()]).is_none());
     }
 
+    #[test]
+    fn reverse_jump_into_wrapped_prose_does_not_cross_code() {
+        let word = "夜空に見える星の明るさ";
+        let intro = "🔭 観測地点の記録を済ませた後、";
+        let line = format!("{intro}{word}を比べた。");
+        assert_eq!(
+            literal_column(&line, 0, 0, word, 4),
+            Some(intro.encode_utf16().count() as u32 + 4)
+        );
+        assert_eq!(
+            literal_column(&format!("#show: x\n#foo()[{line}]"), 1, 0, word, 4),
+            None
+        );
+        assert_eq!(
+            literal_column(&format!("{line}{line}"), 0, 0, word, 4),
+            None
+        );
+    }
     #[test]
     fn correct_only_an_unambiguous_literal_on_the_reported_line() {
         let prefix = "星空🌠の観測 $x^2 + y^2$ ";
