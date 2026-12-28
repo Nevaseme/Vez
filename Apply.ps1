@@ -173,17 +173,57 @@ $pos = $items.IndexOf($anchor, [StringComparison]::Ordinal)
 if ($pos -lt 0 -or $pos -ne $items.LastIndexOf($anchor, [StringComparison]::Ordinal)) { throw 'Unexpected showDocument handler' }
 Write-IfDifferent $itemsPath ($items.Replace($anchor, $hook+$lf+'    if request.external {'))
 $settings='crates/settings_ui/src'
-foreach($name in 'typst_features.rs','preview_options.rs'){
+foreach($name in 'typst_features.rs','preview_options.rs','pdf_export.rs'){
     if(Test-Path -LiteralPath "$Source/$settings/$name"){throw 'Unexpected settings module'}
     Write-IfDifferent "$settings/$name" (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
 }
-Write-IfDifferent "$settings/settings_ui.rs" (Add-At (Read-Original "$settings/settings_ui.rs") 'mod page_data;' ($lf+'pub mod typst_features;'))
+# Localize labels at display time. Menu identities, action names, settings
+# paths, workspace names and the contents of the editor stay unchanged.
+$ui='crates/ui/src'
+Write-IfDifferent "$ui/vez_i18n.rs" (Get-Content -LiteralPath "$PSScriptRoot/src/vez_i18n.rs" -Raw)
+Write-IfDifferent "$ui/ui.rs" (Add-At (Read-Original "$ui/ui.rs") 'pub mod prelude;' ($lf+'pub mod vez_i18n;'))
+$appMenu='crates/title_bar/src/application_menu.rs'
+$body=Read-Original $appMenu
+$body=$body.Replace('action_checked_with_disabled(name, action,','action_checked_with_disabled(ui::vez_i18n::label(name), action,')
+$body=$body.Replace('                            menu_name,','                            ui::vez_i18n::label(menu_name),')
+if(!$body.Contains('label(menu_name)') -or !$body.Contains('label(name), action,')){throw 'Review application menu labels'}
+Write-IfDifferent $appMenu $body
+# Only wrap hard-coded captions, never strings supplied by a project.
+foreach($file in 'crates/project_panel/src/project_panel.rs','crates/workspace/src/pane.rs'){
+    $body=Read-Original $file
+    $localized=[regex]::Replace($body,'(\.action\(\s*|ContextMenuEntry::new\(\s*|Tooltip::text\(\s*)("[A-Za-z][^"\r\n\\]*")','$1ui::vez_i18n::label($2)')
+    if($localized -ceq $body){throw "Review context menus in $file"}
+    Write-IfDifferent $file $localized
+}
+$searchFile='crates/search/src/buffer_search.rs'
+$body=Read-Original $searchFile
+$searchLabels='Close Search Bar|Collapse All Files|Expand All Files|Replace All Matches|Replace Next Match|Replace with…|Search…|Select All Matches|Select Next Match|Select Previous Match|Toggle Replace|Toggle Search Selection'
+$body=[regex]::Replace($body,'"(?:'+$searchLabels+')"','ui::vez_i18n::label($0)')
+Write-IfDifferent $searchFile $body
+$settingsBody=Add-At (Read-Original "$settings/settings_ui.rs") 'mod page_data;' ($lf+'pub mod typst_features;')
+$settingsBody=$settingsBody.Replace('SharedString::new_static(header)', 'SharedString::new_static(ui::vez_i18n::label(*header))')
+$settingsBody=$settingsBody.Replace('SharedString::new_static(title)', 'SharedString::new_static(ui::vez_i18n::label(title))')
+$settingsBody=$settingsBody.Replace('                                            entry.title,','                                            ui::vez_i18n::label(entry.title),')
+$settingsBody=$settingsBody.Replace('Label::new(title).size(LabelSize::Large)', 'Label::new(ui::vez_i18n::label(title)).size(LabelSize::Large)')
+$settingsBody=$settingsBody.Replace('Label::new(sub_page_link.title.clone())','Label::new(ui::vez_i18n::label(sub_page_link.title.clone()))')
+$settingsBody=$settingsBody.Replace('Label::new(action_link.title.clone())','Label::new(ui::vez_i18n::label(action_link.title.clone()))')
+$settingsBody=$settingsBody.Replace('Label::new("No Results")','Label::new(ui::vez_i18n::label("No Results"))')
+$settingsBody=$settingsBody.Replace('Label::new("Restricted Mode")','Label::new(ui::vez_i18n::label("Restricted Mode"))')
+$settingsBody=$settingsBody.Replace('set_placeholder_text("Search settings…",','set_placeholder_text(ui::vez_i18n::label("Search settings…"),')
+$settingsBody=$settingsBody.Replace('Label::new(item).color(Color::Muted)','Label::new(ui::vez_i18n::label(item)).color(Color::Muted)')
+$searchAlias=@'
+            if ui::vez_i18n::enabled() && let Some(alias) = ui::vez_i18n::japanese(input) {
+                fuzzy_match_candidates.push(StringMatchCandidate::new(key_index, alias));
+            }
+'@
+$settingsBody=Add-At $settingsBody '            for word in input.split_ascii_whitespace() {' ($searchAlias+$lf) -Before
+Write-IfDifferent "$settings/settings_ui.rs" $settingsBody
 $link=@'
             SettingsPageItem::SubPageLink(SubPageLink {
                 title: "Vez".into(),
                 r#type: Default::default(),
-                description: Some("Updates, installation and preview options".into()),
-                search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM"],
+                description: Some("Updates, language, PDF export and preview options".into()),
+                search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM", "Japanese UI", "日本語", "自動出力", "保存時", "Export PDF", "On Save", "Tinymist"],
                 json_path: None, in_json: false, files: USER,
                 render: crate::typst_features::render,
             }),

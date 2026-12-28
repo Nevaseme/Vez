@@ -704,6 +704,7 @@ impl Preview {
         let mode = self.mode;
         let low = self.light.is_some();
         let compact = self.live.as_ref().is_some_and(|v| v.read(cx).compact());
+        use ui::vez_i18n::label as tr;
         let label = match mode {
             Mode::Live => "Live",
             Mode::Pdf => "PDF",
@@ -714,7 +715,7 @@ impl Preview {
         row = row.child(
             PopoverMenu::new("typst-mode")
                 .trigger(
-                    Button::new("choose-mode", label)
+                    Button::new("choose-mode", tr(label))
                         .end_icon(ui::Icon::new(IconName::ChevronDown)),
                 )
                 .menu(move |w, c| {
@@ -734,7 +735,7 @@ impl Preview {
                                 continue;
                             }
                             let target = owner.clone();
-                            menu = menu.entry(title, None, move |win, cx| {
+                            menu = menu.entry(tr(title), None, move |win, cx| {
                                 target
                                     .update(cx, |p, cx| {
                                         if next == Mode::Page {
@@ -770,7 +771,7 @@ impl Preview {
                 row = row.child(
                     IconButton::new(id, icon)
                         .disabled(!enabled)
-                        .tooltip(Tooltip::text(title))
+                        .tooltip(Tooltip::text(tr(title)))
                         .on_click(cx.listener(move |p, _, _, cx| {
                             if let Some(v) = &p.live {
                                 v.update(cx, |v, cx| v.travel(next, cx));
@@ -780,7 +781,7 @@ impl Preview {
             }
             row = row.child(
                 Button::new("typst-page-number", format!("{page} / {total}"))
-                    .tooltip(Tooltip::text("Go to page (Ctrl+G)"))
+                    .tooltip(Tooltip::text(tr("Go to page (Ctrl+G)")))
                     .on_click(cx.listener(|p, _, _, cx| {
                         if let Some(v) = &p.live {
                             v.update(cx, |v, cx| v.enter_page(cx));
@@ -791,7 +792,7 @@ impl Preview {
             if !compact {
                 row = row.child(
                     IconButton::new("out", IconName::Dash)
-                        .tooltip(Tooltip::text("Zoom out"))
+                        .tooltip(Tooltip::text(tr("Zoom out")))
                         .on_click(cx.listener(|p, _, _, cx| p.zoom(-1, cx))),
                 );
             }
@@ -812,7 +813,7 @@ impl Preview {
                                     continue;
                                 }
                                 let view = view.clone();
-                                menu = menu.entry(title, None, move |_, cx| {
+                                menu = menu.entry(tr(title), None, move |_, cx| {
                                     view.update(cx, |v, cx| v.fit(kind, cx)).ok();
                                 });
                             }
@@ -823,21 +824,21 @@ impl Preview {
             if !compact {
                 row = row.child(
                     IconButton::new("in", IconName::Plus)
-                        .tooltip(Tooltip::text("Zoom in"))
+                        .tooltip(Tooltip::text(tr("Zoom in")))
                         .on_click(cx.listener(|p, _, _, cx| p.zoom(1, cx))),
                 );
             }
             if mode == Mode::Live {
                 row = row.child(
-                    Button::new("follow", "Follow")
+                    Button::new("follow", tr("Follow"))
                         .toggle_state(self.follow)
-                        .tooltip(Tooltip::text("Follow the source cursor"))
+                        .tooltip(Tooltip::text(tr("Follow the source cursor")))
                         .on_click(cx.listener(|p, _, _, cx| p.toggle(cx))),
                 );
                 if !self.follow {
                     row = row.child(
                         IconButton::new("reveal", IconName::Crosshair)
-                            .tooltip(Tooltip::text("Show cursor once"))
+                            .tooltip(Tooltip::text(tr("Show cursor once")))
                             .on_click(
                                 cx.listener(|p, _, _, cx| p.sync_cursor(CursorSync::Reveal, cx)),
                             ),
@@ -846,7 +847,7 @@ impl Preview {
             }
             row = row.child(
                 IconButton::new("find", IconName::MagnifyingGlass)
-                    .tooltip(Tooltip::text("Find (Ctrl+F)"))
+                    .tooltip(Tooltip::text(tr("Find (Ctrl+F)")))
                     .on_click(cx.listener(|p, _, _, cx| {
                         if let Some(live) = &p.live {
                             live.update(cx, |v, cx| v.find(cx));
@@ -858,15 +859,15 @@ impl Preview {
                     Button::new(
                         "export-pdf",
                         if self.exporting {
-                            "Saving…"
+                            tr("Saving…")
                         } else {
-                            "Save PDF"
+                            tr("Save PDF")
                         },
                     )
                     .tooltip(Tooltip::text(if mode == Mode::Live {
-                        "Export including unsaved edits"
+                        tr("Export including unsaved edits")
                     } else {
-                        "Export saved source files"
+                        tr("Export saved source files")
                     }))
                     .disabled(self.exporting || self.pdf_job.is_some() || self.failed)
                     .on_click(cx.listener(|p, _, win, cx| p.save_preview(win, cx))),
@@ -893,21 +894,22 @@ impl Preview {
         }
         if self.failed {
             row = row.child(
-                Button::new("retry", "Retry").on_click(cx.listener(|p, _, w, cx| p.restart(w, cx))),
+                Button::new("retry", tr("Retry"))
+                    .on_click(cx.listener(|p, _, w, cx| p.restart(w, cx))),
             );
         }
         let owner = cx.weak_entity();
         let floating = self.floating.is_some();
         if floating {
             row = row.child(
-                Button::new("dock", "Dock").on_click(cx.listener(|p, _, w, cx| p.float(w, cx))),
+                Button::new("dock", tr("Dock")).on_click(cx.listener(|p, _, w, cx| p.float(w, cx))),
             );
         }
         row.child(
             PopoverMenu::new("preview-tools")
                 .trigger_with_tooltip(
                     IconButton::new("tools", IconName::Ellipsis),
-                    Tooltip::text("Tools"),
+                    Tooltip::text(tr("Tools")),
                 )
                 .anchor(gpui::Anchor::TopRight)
                 .menu(move |w, c| {
@@ -916,13 +918,13 @@ impl Preview {
                         if compact {
                             if matches!(mode, Mode::Live | Mode::Pdf | Mode::Edit) {
                                 let t = owner.clone();
-                                menu = menu.entry("Save PDF", None, move |w, c| {
+                                menu = menu.entry(tr("Save PDF"), None, move |w, c| {
                                     t.update(c, |p, c| p.save_preview(w, c)).ok();
                                 });
                             }
                             for (name, next) in [("Back", false), ("Forward", true)] {
                                 let t = owner.clone();
-                                menu = menu.entry(name, None, move |_, c| {
+                                menu = menu.entry(tr(name), None, move |_, c| {
                                     t.update(c, |p, c| {
                                         if let Some(v) = &p.live {
                                             v.update(c, |v, c| v.travel(next, c));
@@ -937,9 +939,9 @@ impl Preview {
                         menu = menu
                             .entry(
                                 if floating {
-                                    "Dock"
+                                    tr("Dock")
                                 } else {
-                                    "Open in separate window"
+                                    tr("Open in separate window")
                                 },
                                 None,
                                 move |win, cx| {
@@ -959,11 +961,11 @@ impl Preview {
                             ("writing-writing", "Writing tools…"),
                         ] {
                             let target = owner.clone();
-                            menu = menu.entry(title, None, move |w, c| {
+                            menu = menu.entry(tr(title), None, move |w, c| {
                                 target.update(c, |p, c| p.tool(kind, w, c)).ok();
                             });
                         }
-                        menu.separator().entry("Refresh", None, move |w, c| {
+                        menu.separator().entry(tr("Refresh"), None, move |w, c| {
                             owner.update(c, |p, c| p.restart(w, c)).ok();
                         })
                     }))
@@ -1340,13 +1342,15 @@ impl Render for ReadingTab {
             .px_2()
             .gap_1()
             .child(
-                Button::new("pdf-find", "Find").on_click(
+                Button::new("pdf-find", ui::vez_i18n::label("Find")).on_click(
                     cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.find(cx))),
                 ),
             )
-            .child(Button::new("pdf-page", "Go to page").on_click(
-                cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.enter_page(cx))),
-            ))
+            .child(
+                Button::new("pdf-page", ui::vez_i18n::label("Go to page")).on_click(
+                    cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.enter_page(cx))),
+                ),
+            )
             .child(
                 Button::new("pdf-out", "−").on_click(cx.listener(|this, _, _, cx| {
                     this.view.update(cx, |v, cx| v.zoom(1. / 1.2, None, cx))
@@ -1356,10 +1360,12 @@ impl Render for ReadingTab {
                 cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.zoom(1.2, None, cx))),
             ))
             .child(
-                Button::new("pdf-reload", "Reload").on_click(cx.listener(|this, _, _, cx| {
-                    this.view = Self::reader(this.path.clone(), cx);
-                    cx.notify()
-                })),
+                Button::new("pdf-reload", ui::vez_i18n::label("Reload")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.view = Self::reader(this.path.clone(), cx);
+                        cx.notify()
+                    },
+                )),
             );
         v_flex()
             .size_full()

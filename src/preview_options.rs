@@ -3,6 +3,7 @@ use std::{fs, io, path::Path};
 
 #[derive(Clone, Copy)]
 pub enum Feature {
+    JapaneseUi,
     DarkPreview,
     EditPdf,
     Draft,
@@ -12,6 +13,7 @@ pub enum Feature {
 impl Feature {
     pub fn marker(self) -> &'static str {
         match self {
+            Self::JapaneseUi => "ui-ja.on",
             Self::DarkPreview => "dark-preview.on",
             Self::EditPdf => "edit-pdf.on",
             Self::Draft => "draft.off",
@@ -22,7 +24,7 @@ impl Feature {
     // Previous releases only recorded opt-outs. Neither an absent marker
     // nor a legacy edit-pdf.off grants permission to edit the source.
     fn default_on(self) -> bool {
-        !matches!(self, Self::DarkPreview | Self::EditPdf)
+        !matches!(self, Self::JapaneseUi | Self::DarkPreview | Self::EditPdf)
     }
 
     pub fn enabled(self, dir: Option<&Path>) -> bool {
@@ -45,6 +47,18 @@ impl Feature {
 #[cfg(test)]
 mod tests {
     use super::{Feature::*, *};
+
+    #[test]
+    fn japanese_ui_does_not_change_setup_language_or_other_preferences() {
+        let dir = std::env::temp_dir().join(format!("vez-japanese-{}", std::process::id()));
+        assert!(!JapaneseUi.enabled(None));
+        JapaneseUi.save(&dir, true).unwrap();
+        assert!(JapaneseUi.enabled(Some(&dir)));
+        assert!(!DarkPreview.enabled(Some(&dir)));
+        JapaneseUi.save(&dir, false).unwrap();
+        assert!(!JapaneseUi.enabled(Some(&dir)));
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn dark_preview_is_opt_in_and_independent_of_pdf_modes() {

@@ -76,7 +76,11 @@ impl Installation {
     }
 
     fn t(&self, en: &'static str, ja: &'static str) -> &'static str {
-        if self.japanese { ja } else { en }
+        if self.japanese || ui::vez_i18n::enabled() {
+            ja
+        } else {
+            en
+        }
     }
 
     fn restart_detail(&self) -> String {
@@ -728,7 +732,7 @@ fn controls(cx: &mut App) -> AnyElement {
     }
     let folder = i.helper.parent().unwrap_or(&i.root).to_path_buf();
     let log = i.root.join("manager.log");
-    let help = if i.japanese {
+    let help = if i.japanese || ui::vez_i18n::enabled() {
         format!("{HOME}/blob/main/README.ja.md")
     } else {
         format!("{HOME}#readme")
@@ -821,9 +825,16 @@ fn controls(cx: &mut App) -> AnyElement {
             }),
         )
         .child(
-            Button::new("typst-language", t("日本語", "English"))
-                .disabled(busy)
-                .on_click(|_, _, cx| run("language", cx)),
+            Button::new(
+                "typst-language",
+                if i.japanese {
+                    "Setup: English"
+                } else {
+                    "Setup: 日本語"
+                },
+            )
+            .disabled(busy)
+            .on_click(|_, _, cx| run("language", cx)),
         )
         .when(i.error, |p| {
             p.child(

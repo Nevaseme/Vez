@@ -80,7 +80,9 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
-    cx.set_global(Features::load());
+    let features = Features::load();
+    ui::vez_i18n::set_enabled(features.japanese_ui);
+    cx.set_global(features);
     update_edit_command(cx);
     cx.observe_global::<Features>(update_edit_command).detach();
     schedule_updates(cx);

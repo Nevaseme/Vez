@@ -8,7 +8,7 @@
                 IconButton::new("typst-preview", IconName::Eye)
                     .icon_size(IconSize::Small)
                     .style(ButtonStyle::Subtle)
-                    .tooltip(Tooltip::text("Preview Typst to the Side (Ctrl+K V)"))
+                    .tooltip(Tooltip::text(ui::vez_i18n::label("Preview Typst to the Side (Ctrl+K V)")))
                     .on_click(move |_, window, cx| {
                         if let Some(workspace) = workspace.upgrade() {
                             workspace.update(cx, |workspace, cx| {

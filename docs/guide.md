@@ -33,7 +33,15 @@ For computed include paths, open the parent document and press **F8** there. To 
 - **… → Figures, tables & equations** lists items and their references. Select a title to edit it, a count to see uses, or **Insert** to add a reference.
 - **… → Check document** lists errors, TODOs, possible reference issues and blank pages. Choose **Refresh** after editing. Generated content can be missed.
 
+### Display language
+
+Turn on **Ctrl+, → General → Vez → Japanese UI (Preview)** for Japanese menus, settings headings, search and preview controls. To switch back, clear **全般 → Vez → 日本語表示**. Command names, some descriptions and dialogs remain in English.
+
 ### PDF
+
+Select **Ctrl+, → General → Vez → PDF export → On save** to write a PDF on **Ctrl+S** and on auto-save. **Manual** is the default. **As you type** also exports unsaved changes.
+
+Choose the source folder or the project’s `target` folder under **Automatic export location**. Automatic export works without an open preview and pauses when Low RAM stops Tinymist.
 
 **Save PDF** exports the current document, including unsaved edits. In a narrow pane, look under **…**.
 
