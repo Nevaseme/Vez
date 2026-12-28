@@ -206,6 +206,12 @@ impl Page {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CursorTarget {
+    point: (usize, f32, f32),
+    mark: bool,
+}
+
 pub(super) struct Live {
     origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
     window: Option<gpui::AnyWindowHandle>,
@@ -238,7 +244,7 @@ pub(super) struct Live {
     ready: Cell<Option<smol::channel::Sender<()>>>,
     last_cursor: Option<(PathBuf, lsp::Position, u64)>,
     follow: bool,
-    pending: Option<(usize, f32, f32)>,
+    pending: Option<CursorTarget>,
     failure: Option<SharedString>,
     issue: Option<LiveIssue>,
     drag: Option<(f32, f32)>,
@@ -358,8 +364,12 @@ async fn watch(
                     {
                         store.focus = index;
                     }
+                    let resume = store.resume_jump(&raw);
                     if store.apply(&raw) {
                         Update::Unchanged
+                    } else if let Some(pos) = resume {
+                        // Only the index window changed. Keep the rendered pages.
+                        Update::Jump(Some(pos), store.page(pos.0))
                     } else {
                         let job = idle.try_lock().ok().and_then(|mut slot| slot.take());
                         let preferred = store.history.preferred();
@@ -400,7 +410,16 @@ async fn watch(
                     }
                 } else if raw.starts_with(b"jump,") {
                     let pos = pages::parse_jump(&raw, reading_page.load(Ordering::Relaxed));
-                    Update::Jump(pos, pos.and_then(|p| store.page(p.0)))
+                    match store.jump(pos, Instant::now()) {
+                        delta::Jump::Ready(sheet) => Update::Jump(pos, sheet),
+                        delta::Jump::Pending => continue,
+                        delta::Jump::Request => {
+                            drop(raw);
+                            socket.send(Message::Text("current".into())).await?;
+                            last_resync = Some(Instant::now());
+                            continue;
+                        }
+                    }
                 } else {
                     continue;
                 };
@@ -604,7 +623,7 @@ impl Live {
         {
             self.last_cursor = Some((path.clone(), pos, self.revision));
             self.hint = Some(hint);
-            self.show_cursor(point, cx);
+            self.show_cursor(point, true, cx);
             return false;
         }
         if local_only {
@@ -770,12 +789,18 @@ impl Live {
         }
     }
 
-    fn show_cursor(&mut self, pos: (usize, f32, f32), cx: &mut Context<Self>) {
-        self.pending = Some(pos);
+    fn show_cursor(&mut self, point: (usize, f32, f32), mark: bool, cx: &mut Context<Self>) {
+        if !mark {
+            self.clear_marker(cx);
+        }
+        self.pending = Some(CursorTarget { point, mark });
         self.apply_jump(cx);
     }
     fn apply_jump(&mut self, cx: &mut Context<Self>) {
-        if let Some((index, x, y)) = self.pending
+        if let Some(CursorTarget {
+            point: (index, x, y),
+            mark,
+        }) = self.pending
             && self.layout.width > 0.
             && index < self.layout.total
         {
@@ -784,7 +809,7 @@ impl Live {
             if self.pages.contains_key(&index) {
                 self.pending = None;
                 // Start at arrival even if exporting a cold page took >400ms.
-                if self.marker.show((index, x, y), Instant::now()) {
+                if mark && self.marker.show((index, x, y), Instant::now()) {
                     cx.notify();
                 }
             }
@@ -1018,7 +1043,7 @@ impl Live {
                     if reveal {
                         self.history.record(self.layout.bookmark());
                     }
-                    self.show_cursor(pos, cx);
+                    self.show_cursor(pos, true, cx);
                 }
                 return;
             }
@@ -1062,7 +1087,11 @@ impl Live {
                     if reveal {
                         self.history.record(self.layout.bookmark());
                     }
-                    self.show_cursor(point, cx);
+                    // Without glyphs a paragraph origin is useful for scrolling
+                    // but can be several lines away from the source column.
+                    let mark =
+                        sheet.is_some() || !self.hint.as_ref().is_some_and(Hint::needs_text_index);
+                    self.show_cursor(point, mark, cx);
                 }
                 return;
             }

@@ -3,12 +3,18 @@
 //! Only group translations and simple LTR text are interpreted. No archived
 //! pointers, font data, SVG or paths from the socket are passed to a renderer.
 use super::{Bitmap, FrameHistory, MAX_SVG, PageSource, Scene};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 type Id = [u8; 16];
 type Point = (usize, f32, f32);
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NODES: usize = 8192;
+// Temporary offsets only, at most 256 KiB on x64.
+const MAX_WIRE_NODES: usize = 32 * 1024;
 
 pub fn skip_result(
     rendered: u64,
@@ -67,12 +73,20 @@ pub struct Sheet {
     size: (f32, f32),
     leaves: Vec<Leaf>,
 }
+
+pub enum Jump {
+    Ready(Option<Arc<Sheet>>),
+    Request,
+    Pending,
+}
+
 #[derive(Default)]
 pub struct Store {
     epoch: Arc<()>,
     entries: HashMap<Id, Node>,
     pub history: FrameHistory,
     snapshot: Option<Arc<Sheet>>,
+    pending_jump: Option<(Point, Instant)>,
     bytes: usize,
     pub focus: usize,
     pub sparse: bool,
@@ -190,6 +204,37 @@ impl<'a> Body<'a> {
     }
 }
 impl Store {
+    pub fn jump(&mut self, pos: Option<Point>, now: Instant) -> Jump {
+        let pending = self.pending_jump.take();
+        let Some(pos) = pos else {
+            return Jump::Ready(None);
+        };
+        let sheet = self.page(pos.0);
+        if sheet.is_some() || !self.sparse || pos.0 >= self.history.pages.len() / 24 {
+            return Jump::Ready(sheet);
+        }
+        // A full snapshot covers every page. Coalesce clicks while waiting
+        // and choose the window only when the snapshot arrives.
+        if let Some((_, sent)) = pending
+            && now.duration_since(sent) < Duration::from_secs(2)
+        {
+            self.pending_jump = Some((pos, sent));
+            return Jump::Pending;
+        }
+        self.pending_jump = Some((pos, now));
+        Jump::Request
+    }
+
+    pub fn resume_jump(&mut self, raw: &[u8]) -> Option<Point> {
+        let (pos, _) = self.pending_jump?;
+        let (pages, _) = FrameHistory::layout_body(raw.strip_prefix(b"new,")?)?;
+        if pages != self.history.pages {
+            return None;
+        }
+        self.focus = pos.0;
+        Some(pos)
+    }
+
     // Scheduling and vector lookup share the same validated 24-byte page
     // records. Even cursor-only frames may retire vector ids.
     pub fn apply(&mut self, raw: &[u8]) -> bool {
@@ -216,6 +261,7 @@ impl Store {
         let repeated = self.history.record(pages, empty && !reset);
         if !repeated {
             self.snapshot = None;
+            self.pending_jump = None;
         }
         if !self.invalid && self.merge(body, pages.len()).is_none() {
             *self = Self {
@@ -234,11 +280,16 @@ impl Store {
         items: std::ops::Range<usize>,
         limit: usize,
     ) -> Option<std::collections::HashSet<Id>> {
-        let mut offsets = HashMap::with_capacity(items.len() / 48);
-        for i in items.step_by(48) {
-            if offsets.insert(b.bytes::<16>(i)?, i).is_some() {
-                return None;
-            }
+        // The record bounds were checked by Body::array. Sort offsets
+        // instead of allocating a hash entry for each off-screen vector.
+        let mut offsets: Vec<_> = items.step_by(48).collect();
+        let key = |&i: &usize| &b.0[i..i + 16];
+        offsets.sort_unstable_by_key(key);
+        if offsets
+            .windows(2)
+            .any(|pair| key(&pair[0]) == key(&pair[1]))
+        {
+            return None;
         }
         let pages = &self.history.pages;
         let last = (pages.len() / 24).checked_sub(1)?;
@@ -258,7 +309,8 @@ impl Store {
                 if !keep.insert(id) {
                     continue;
                 }
-                if let Some(&i) = offsets.get(&id) {
+                if let Ok(at) = offsets.binary_search_by(|i| key(i).cmp(&id)) {
+                    let i = offsets[at];
                     if b.0[i + 16] == 6 {
                         // An expensive neighbor must not discard a complete
                         // focused page. A missing group prevents partial use.
@@ -292,7 +344,7 @@ impl Store {
         let end = n - 132 - page_bytes;
         // Validated v0 trailer: vector table at -36, retired ids at -72.
         // Item records contain a 16-byte id and a 32-byte tagged value.
-        let items = b.array(n - 36, 48, end, MAX_NODES)?;
+        let items = b.array(n - 36, 48, end, MAX_WIRE_NODES)?;
         if !items.is_empty() && items.end + 8 != end {
             return None;
         }
@@ -302,7 +354,9 @@ impl Store {
                 self.bytes -= old.charge();
             }
         }
-        let mut keep = if n > MAX_BYTES / 2 || self.entries.len() + items.len() / 48 > MAX_NODES {
+        // Images and fonts can dominate the wire size but are never stored.
+        // Window only when the decoded index runs out of nodes or bytes.
+        let mut keep = if self.entries.len() + items.len() / 48 > MAX_NODES {
             Some(self.retain_window(&b, items.clone(), limit)?)
         } else {
             None
@@ -330,6 +384,9 @@ impl Store {
             let cost = node.charge();
             if keep.is_none() && (cost > remaining || self.bytes + cost > MAX_BYTES) {
                 let ids = self.retain_window(&b, items.clone(), limit)?;
+                // Work discarded by the first pass must not exhaust the
+                // focused page's budget. There is at most one such transition.
+                remaining = MAX_BYTES;
                 let needed = ids.contains(&id);
                 keep = Some(ids);
                 if !needed {
@@ -457,6 +514,30 @@ pub struct Hint {
     right: Vec<char>,
 }
 impl Hint {
+    fn continues(&self) -> bool {
+        self.right.first().is_some_and(|c| c.is_alphanumeric())
+    }
+
+    fn has_context(&self) -> bool {
+        self.left
+            .iter()
+            .chain(&self.right)
+            .filter(|c| c.is_alphanumeric())
+            .take(6)
+            .count()
+            == 6
+    }
+
+    pub fn needs_text_index(&self) -> bool {
+        self.has_context()
+            && self
+                .left
+                .iter()
+                .take(8)
+                .chain(self.right.iter().take(8))
+                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．'))
+    }
+
     // Some helpers take one quoted row per argument and split it at '|'.
     // Tinymist has no source span for the resulting string fragments.
     pub fn cell(&self) -> Option<CellHint> {
@@ -594,7 +675,9 @@ impl Anchor {
         // only the expected UTF-8 boundary rather than scanning every offset.
         let i = usize::try_from(self.glyph as i64 + column as i64 - self.column as i64).ok()?;
         let n = self.run.glyphs.len();
-        if i > n || hint.quoted_row {
+        // At a soft wrap the cached line knows only the left half of the
+        // boundary. Let the sheet check the first glyph on the next line.
+        if i > n || (i == n && hint.continues()) || hint.quoted_row {
             return None;
         }
         let left = i.min(hint.left.len());
@@ -836,27 +919,11 @@ impl Sheet {
         if direct.is_some() {
             return Ok(direct);
         }
-        let prose = hint
-            .left
-            .iter()
-            .chain(hint.right.iter())
-            .filter(|c| c.is_alphanumeric())
-            .take(6)
-            .count()
-            == 6;
-        if column < 16 && !prose {
+        if column < 16 && !hint.has_context() {
             return Ok(None);
         }
         let located = self.match_line(pos, hint, column, true)?;
-        if located.is_none()
-            && prose
-            && hint
-                .left
-                .iter()
-                .take(8)
-                .chain(hint.right.iter().take(8))
-                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．'))
-        {
+        if located.is_none() && hint.needs_text_index() {
             return Err(());
         }
         Ok(located)
@@ -916,6 +983,21 @@ impl Sheet {
             let Some((glyph, x)) = run.offset(hint)? else {
                 continue;
             };
+            // A source column at a soft wrap matches both the preceding
+            // line's end and the next line's start. Require the printed
+            // character and let the wrapped search verify its context.
+            if glyph == run.glyphs.len()
+                && hint.continues()
+                && it.peek().is_some_and(|next| {
+                    next.at.y > leaf.at.y + 0.02
+                        && next
+                            .text
+                            .as_ref()
+                            .is_some_and(|r| r.text.starts_with(hint.right[0]))
+                })
+            {
+                continue;
+            }
             if !wrapped
                 && leaf.at.x > pos.1 + 0.02
                 && (hint.left.get(glyph).is_none_or(|c| !c.is_whitespace()) || run.glyphs.len() < 3)
@@ -1468,6 +1550,47 @@ mod tests {
         assert!(sheet.locate((0, 10., 20.), &h, 6).is_none());
     }
     #[test]
+    fn paragraph_origins_are_only_scroll_hints_without_a_text_index() {
+        let lost = Hint::new("季節ごとの星の".chars().rev(), "明るさを調べる。".chars());
+        assert!(lost.needs_text_index());
+        let math = Hint::new("計算式 $ x".chars().rev(), " / 2 $".chars());
+        assert!(!math.needs_text_index());
+    }
+
+    #[test]
+    fn a_soft_wrap_belongs_to_the_next_printed_character() {
+        let before = "今日の観測を終えた。";
+        let after = "明日の記録を準備する。";
+        let sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 2,
+            total: 4,
+            size: (300., 400.),
+            leaves: [
+                (20., 20., before),
+                (10., 34., "明"),
+                (20., 34., "日の記録を準備する。"),
+            ]
+            .into_iter()
+            .map(|(x, y, text)| Leaf {
+                at: Entry { x, y, id: [1; 16] },
+                text: Some(Arc::new(test_line(text))),
+            })
+            .collect(),
+        };
+        let origin = (2, 20., 20.);
+        let column = before.chars().count() as u32;
+        let hint = Hint::new(before.chars().rev(), after.chars());
+        let target = (2, 10., 34.);
+        assert_eq!(sheet.locate(origin, &hint, column).unwrap().0, target);
+        let start = Hint::new("".chars(), before.chars().chain(after.chars()));
+        let (_, anchor) = sheet.locate(origin, &start, 0).unwrap();
+        assert_eq!(anchor.moved(&hint, column), None);
+        let end = Hint::new(before.chars().rev(), "\n".chars());
+        assert_eq!(anchor.moved(&end, column), Some((2, 120., 20.)));
+    }
+
+    #[test]
     fn wrapped_japanese_caret_uses_unique_context_not_the_first_span() {
         let mut sheet = Sheet {
             epoch: Arc::new(()),
@@ -1629,15 +1752,15 @@ mod tests {
         assert!(new.replace_line(&old, &broken).is_none());
     }
 
-    #[test]
-    fn wire_text_survives_an_empty_delta_and_invalid_offsets_fall_back() {
-        fn word(b: &mut [u8], i: usize, n: i32) {
-            b[i..i + 4].copy_from_slice(&n.to_le_bytes())
-        }
-        fn array(b: &mut [u8], i: usize, p: i32, n: i32) {
-            word(b, i, p - i as i32);
-            word(b, i + 4, n)
-        }
+    fn word(b: &mut [u8], i: usize, n: i32) {
+        b[i..i + 4].copy_from_slice(&n.to_le_bytes())
+    }
+    fn array(b: &mut [u8], i: usize, p: i32, n: i32) {
+        word(b, i, p - i as i32);
+        word(b, i + 4, n)
+    }
+
+    fn text_body() -> Vec<u8> {
         // A minimal group containing one translated LTR text item.
         let mut body = vec![0u8; 256];
         body[..11].copy_from_slice(b"ltr\0#000aba");
@@ -1664,6 +1787,57 @@ mod tests {
         body.extend_from_slice(&empty[40..]);
         let trailer = body.len() - 36;
         array(&mut body, trailer, 152, 2);
+        body
+    }
+
+    // Put the translated group on page three, outside the initial window.
+    fn middle_frame(body: &[u8]) -> Vec<u8> {
+        let pages = body.len() - 132 - 24;
+        let mut frame = b"new,".to_vec();
+        frame.extend_from_slice(&body[..pages]);
+        for index in 0..5 {
+            frame.extend([if index == 2 { 7 } else { 2 }; 16]);
+            frame.extend_from_slice(&body[pages + 16..pages + 24]);
+        }
+        let tail = frame.len();
+        frame.extend_from_slice(&body[pages + 24..]);
+        word(&mut frame, tail + 8, -128);
+        word(&mut frame, tail + 12, 5);
+        word(&mut frame, tail + 32, -160);
+        for field in [tail + 60, tail + 96] {
+            let offset = i32::from_le_bytes(Body(&frame).bytes(field).unwrap());
+            word(&mut frame, field, offset - 4 * 24);
+        }
+        frame
+    }
+
+    #[test]
+    fn figures_do_not_displace_middle_page_cursor_positions() {
+        let mut store = Store::default();
+        let frame = middle_frame(&text_body());
+        store.apply(&frame);
+        let bytes = store.bytes;
+
+        // Opaque payload before the referenced arrays leaves their relative
+        // offsets unchanged, as when an illustrated report embeds a bitmap.
+        let mut illustrated = b"new,".to_vec();
+        illustrated.resize(4 + MAX_BYTES + 8, 0);
+        illustrated.extend_from_slice(&frame[4..]);
+        store.apply(&illustrated);
+        let middle = store.page(2).expect("middle page lost its text index");
+        let hint = Hint::new("ab".chars().rev(), "a".chars());
+        assert_eq!(
+            middle.locate((2, 12., 20.), &hint, 2).unwrap().0,
+            (2, 32., 20.)
+        );
+        assert_eq!(store.bytes, bytes);
+    }
+
+    #[test]
+    fn wire_text_survives_an_empty_delta_and_invalid_offsets_fall_back() {
+        let body = text_body();
+        let empty = super::super::tests::cursor_frame(7);
+        let trailer = body.len() - 36;
         let frame = [b"new,".as_slice(), &body].concat();
         let mut fractional = body.clone();
         for (i, advance) in [7.0703125f32, 2.680664, 5.678711].into_iter().enumerate() {
@@ -1707,8 +1881,10 @@ mod tests {
             store.apply(&frame);
             assert!(store.page(0).is_some());
         }
-        // One expensive unrelated group must not disable a small visible page.
-        let mut large = body.clone();
+    }
+
+    fn oversized_body() -> Vec<u8> {
+        let mut large = text_body();
         let entries = large.split_off(152);
         let extra = 81;
         let refs = 2048;
@@ -1728,12 +1904,81 @@ mod tests {
         large.extend_from_slice(&entries[96..]);
         let t = large.len() - 36;
         array(&mut large, t, start as i32, 2 + extra as i32);
+        large
+    }
+
+    #[test]
+    fn more_wire_records_than_cached_nodes_still_allow_a_focused_page() {
+        let mut body = text_body();
+        let tail = body.split_off(152 + 2 * 48);
+        for i in 0..MAX_NODES {
+            let start = body.len();
+            body.resize(start + 48, 0);
+            word(&mut body, start, i as i32);
+        }
+        body.extend(tail);
+        let vectors = body.len() - 36;
+        array(&mut body, vectors, 152, (MAX_NODES + 2) as i32);
+        let mut store = Store {
+            focus: 2,
+            ..Store::default()
+        };
+        store.apply(&middle_frame(&body));
+        assert!(store.page(2).is_some());
+        assert_eq!(store.entries.len(), 2);
+
+        word(&mut body, 152 + 2 * 48, 1); // duplicate ID
+        store.apply(&middle_frame(&body));
+        assert!(store.page(2).is_none());
+        word(&mut body, vectors + 4, (MAX_WIRE_NODES + 1) as i32);
+        store.apply(&middle_frame(&body));
+        assert!(store.page(2).is_none());
+    }
+
+    #[test]
+    fn sparse_jump_waits_for_the_latest_point_on_the_same_layout() {
+        let mut store = Store::default();
+        let large = oversized_body();
         store.apply(&[b"new,".as_slice(), &large].concat());
         assert!(
             store.page(0).is_some(),
             "off-screen vectors exhausted the budget"
         );
         assert!(store.bytes <= MAX_BYTES);
+
+        let frame = middle_frame(&large);
+        store.apply(&frame);
+        assert!(store.sparse && store.page(2).is_none());
+        let now = std::time::Instant::now();
+        let first = (2, 12., 20.);
+        let latest = (2, 22., 20.);
+        assert!(matches!(store.jump(Some(first), now), Jump::Request));
+        assert!(matches!(store.jump(Some(latest), now), Jump::Pending));
+        let empty = middle_frame(&super::super::tests::cursor_frame(7)[8..]);
+        assert!(store.apply(&[b"diff-v1,".as_slice(), &empty[4..]].concat()));
+        assert_eq!(store.resume_jump(&frame), Some(latest));
+        store.apply(&frame);
+        assert!(matches!(
+            store.jump(Some(latest), now),
+            Jump::Ready(Some(_))
+        ));
+        assert!(store.bytes <= MAX_BYTES);
+
+        store.focus = 0;
+        store.apply(&frame);
+        assert!(matches!(store.jump(Some(first), now), Jump::Request));
+        assert!(matches!(
+            store.jump(Some((0, 0., 0.)), now),
+            Jump::Ready(Some(_))
+        ));
+        assert_eq!(store.resume_jump(&frame), None);
+        store.jump(Some(first), now);
+        let mut edited = frame.clone();
+        let page = edited.len() - 132 - 3 * 24;
+        edited[page] ^= 1;
+        assert_eq!(store.resume_jump(&edited), None);
+        store.apply(&[b"diff-v1,".as_slice(), &edited[4..]].concat());
+        assert_eq!(store.resume_jump(&frame), None);
     }
 
     #[test]
