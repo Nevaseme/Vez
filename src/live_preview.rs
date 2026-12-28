@@ -622,7 +622,7 @@ impl Live {
                 .and_then(|a| a.moved(&hint, pos.character))
         {
             self.last_cursor = Some((path.clone(), pos, self.revision));
-            self.hint = Some(hint);
+            self.hint = None;
             self.show_cursor(point, true, cx);
             return false;
         }
@@ -1048,9 +1048,11 @@ impl Live {
                 return;
             }
             Update::Jump(pos, sheet) => {
-                if self.cell_request.is_some() || self.last_cursor.is_none() {
+                let (None, Some((_, cursor, _)), Some(hint)) =
+                    (&self.cell_request, &self.last_cursor, &self.hint)
+                else {
                     return;
-                }
+                };
                 self.probes.reply();
                 if self.paused() {
                     return;
@@ -1068,15 +1070,14 @@ impl Live {
                     let Some(pos) = pos else {
                         return self.clear_marker(cx);
                     };
-                    let located = match (&sheet, &self.hint, &self.last_cursor) {
-                        (Some(sheet), Some(hint), Some((_, cursor, _))) => {
-                            match sheet.resolve(pos, hint, cursor.character) {
-                                Ok(hit) => hit,
-                                Err(()) => return self.clear_marker(cx),
-                            }
-                        }
-                        _ => None,
+                    let located = match sheet {
+                        Some(sheet) => match sheet.resolve(pos, hint, cursor.character) {
+                            Ok(hit) => hit,
+                            Err(()) => return self.clear_marker(cx),
+                        },
+                        None => None,
                     };
+                    let mark = located.is_some();
                     let point = if let Some((point, anchor)) = located {
                         self.anchor = Some(anchor);
                         point
@@ -1087,10 +1088,8 @@ impl Live {
                     if reveal {
                         self.history.record(self.layout.bookmark());
                     }
-                    // Without glyphs a paragraph origin is useful for scrolling
-                    // but can be several lines away from the source column.
-                    let mark =
-                        sheet.is_some() || !self.hint.as_ref().is_some_and(Hint::needs_text_index);
+                    // A compiler position is a scroll hint. Only a verified
+                    // source-to-glyph mapping is precise enough for a ring.
                     self.show_cursor(point, mark, cx);
                 }
                 return;

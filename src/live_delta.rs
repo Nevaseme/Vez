@@ -508,14 +508,42 @@ pub struct CellHint {
     after: String,
 }
 
+// Tinymist reports the position of a text node's first glyph. Keep
+// the source displacement in Unicode scalars, not bytes or UTF-16.
+struct SourceSpan {
+    text: String,
+    offset: usize,
+    math: bool,
+}
+
+impl SourceSpan {
+    fn matches(&self, source: char, glyph: char) -> bool {
+        if source == glyph {
+            return true;
+        }
+        if !self.math {
+            return false;
+        }
+        // Typst's default math italic Latin letters, including Planck h.
+        match source {
+            'h' => glyph == 'ℎ',
+            'A'..='Z' => glyph as u32 == '𝐴' as u32 + (source as u32 - 'A' as u32),
+            'a'..='z' => glyph as u32 == '𝑎' as u32 + (source as u32 - 'a' as u32),
+            '-' => glyph == '−',
+            _ => false,
+        }
+    }
+}
+
 pub struct Hint {
+    span: Option<SourceSpan>,
     quoted_row: bool,
     left: Vec<char>,
     right: Vec<char>,
 }
 impl Hint {
     fn continues(&self) -> bool {
-        self.right.first().is_some_and(|c| c.is_alphanumeric())
+        self.right.first().is_some_and(|c| !c.is_whitespace())
     }
 
     fn has_context(&self) -> bool {
@@ -528,15 +556,63 @@ impl Hint {
             == 6
     }
 
-    pub fn needs_text_index(&self) -> bool {
-        self.has_context()
-            && self
-                .left
-                .iter()
-                .take(8)
-                .chain(self.right.iter().take(8))
-                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．' | ',' | '.'))
+    // Mirror jump_from_cursor's preference for text before the caret.
+    // A truncated window must not be mistaken for the start of a node.
+    fn literal(&mut self) {
+        use typst_syntax::{LinkedNode, Side, SyntaxKind as K};
+        let mut source: String = self.left.iter().rev().collect();
+        let cursor = source.len();
+        source.extend(&self.right);
+        let tree = typst_syntax::parse(&source);
+        let root = LinkedNode::new(&tree);
+        let Some(node) = [Side::Before, Side::After]
+            .into_iter()
+            .filter_map(|side| root.leaf_at(cursor, side))
+            .find(|node| matches!(node.kind(), K::Text | K::MathText))
+        else {
+            return;
+        };
+        let range = node.range();
+        if !(range.start..=range.end).contains(&cursor) {
+            return;
+        }
+        let math = node.kind() == K::MathText;
+        if range.start != 0 || self.left.len() < Self::WINDOW {
+            // Keep the same prefix as the caret moves inside a long node.
+            let text = &source[range.clone()];
+            let end = text
+                .char_indices()
+                .nth(Self::WINDOW)
+                .map_or(text.len(), |p| p.0);
+            self.span = Some(SourceSpan {
+                text: text[..end].to_owned(),
+                offset: source[range.start..cursor].chars().count(),
+                math,
+            });
+        }
+        // Adjacent words and spaces are useful context. Stop where that
+        // literal correspondence ends, regardless of the enclosing markup.
+        let (mut start, mut end) = (range.start, range.end);
+        if !math && let Some(parent) = node.parent() {
+            start = parent.range().start;
+            for child in parent.children() {
+                let r = child.range();
+                if matches!(child.kind(), K::Text | K::Space) {
+                    if r.start == end {
+                        end = r.end;
+                    }
+                } else if r.end <= range.start {
+                    start = r.end;
+                } else if r.start >= range.end {
+                    break;
+                }
+            }
+        }
+        self.left.truncate(source[start..cursor].chars().count());
+        self.right.truncate(source[cursor..end].chars().count());
     }
+
+    const WINDOW: usize = 96;
 
     // Some helpers take one quoted row per argument and split it at '|'.
     // Tinymist has no source span for the resulting string fragments.
@@ -583,8 +659,7 @@ impl Hint {
         })
     }
     pub fn new(left: impl Iterator<Item = char>, right: impl Iterator<Item = char>) -> Self {
-        // Keep the normal prose path at 16 characters per side. Inspect
-        // further only for a possible table row, never across a newline.
+        // Never cross a source line. Only table rows can extend past WINDOW.
         let mut before = left.take_while(|c| !matches!(c, '\n' | '\r'));
         let mut after = right.take_while(|c| !matches!(c, '\n' | '\r'));
         let mut left: Vec<_> = before.by_ref().take(16).collect();
@@ -605,27 +680,25 @@ impl Hint {
                 }
             }
             quoted_row = left.contains(&'"') && right.contains(&'"');
-            if !quoted_row {
-                left.truncate(16);
-                right.truncate(16);
-            }
         }
-        // Inline math may share a baseline and touch the prose without a
-        // gap. Its delimiters have no glyphs, and the formula can use a
-        // different alphabet. Keep both lookups on the cursor's side of
-        // that boundary, including when we reuse a cached line.
-        if !quoted_row {
-            for side in [&mut left, &mut right] {
-                if let Some(end) = side.iter().position(|&c| c == '$') {
-                    side.truncate(end);
-                }
-            }
-        }
-        Self {
+        let mut hint = Self {
             left,
             right,
             quoted_row,
+            span: None,
+        };
+        if !quoted_row {
+            hint.left
+                .extend(before.take(Self::WINDOW.saturating_sub(hint.left.len())));
+            hint.right
+                .extend(after.take(Self::WINDOW.saturating_sub(hint.right.len())));
+            hint.left.truncate(Self::WINDOW);
+            hint.right.truncate(Self::WINDOW);
+            hint.literal();
+            hint.left.truncate(16);
+            hint.right.truncate(16);
         }
+        hint
     }
 }
 impl Run {
@@ -672,19 +745,53 @@ impl Run {
     }
 }
 
-// A local move is safe only inside the same line of literal text, after
-// Tinymist has located it, with the same source-to-glyph displacement.
-pub struct Anchor {
+// Cache either the verified positions of one source span or the matching
+// part of one printed line. Neither mapping extends across markup.
+pub enum Anchor {
+    Span {
+        first: u32,
+        text: String,
+        points: Vec<Point>,
+    },
+    Line(LineAnchor),
+}
+
+impl Anchor {
+    pub fn moved(&self, hint: &Hint, column: u32) -> Option<Point> {
+        match self {
+            Self::Line(line) => line.moved(hint, column),
+            Self::Span {
+                first,
+                text,
+                points,
+            } => {
+                let span = hint.span.as_ref()?;
+                let offset = column.checked_sub(*first)? as usize;
+                if span.offset != offset || span.text != *text {
+                    return None;
+                }
+                points.get(offset).copied()
+            }
+        }
+    }
+}
+
+pub struct LineAnchor {
     origin: Point,
     run: Arc<Run>,
     column: u32,
     glyph: usize,
 }
-impl Anchor {
-    pub fn moved(&self, hint: &Hint, column: u32) -> Option<Point> {
+impl LineAnchor {
+    fn moved(&self, hint: &Hint, column: u32) -> Option<Point> {
         // This run already has a verified one-to-one glyph mapping. Check
         // only the expected UTF-8 boundary rather than scanning every offset.
-        let i = usize::try_from(self.glyph as i64 + column as i64 - self.column as i64).ok()?;
+        // Do not extrapolate a cached displacement across markup.
+        let delta = column as i64 - self.column as i64;
+        if delta > hint.left.len() as i64 || -delta > hint.right.len() as i64 {
+            return None;
+        }
+        let i = usize::try_from(self.glyph as i64 + delta).ok()?;
         let n = self.run.glyphs.len();
         // At a soft wrap the cached line knows only the left half of the
         // boundary. Let the sheet check the first glyph on the next line.
@@ -915,8 +1022,103 @@ impl Sheet {
         self.resolve(pos, hint, column).ok().flatten()
     }
 
-    // An unsupported span can still use the compiler's point. A conflict
-    // between two equally plausible lines must not fall back to that point.
+    // Verify the source prefix from the reported origin, across script
+    // changes and wraps. Cache just this span's positions for local moves.
+    fn project(
+        &self,
+        pos: Point,
+        span: &SourceSpan,
+        column: u32,
+    ) -> Result<Option<(Point, Anchor)>, ()> {
+        let mut found = None;
+        for (index, leaf) in self.leaves.iter().enumerate() {
+            if (leaf.at.y - pos.2).abs() > 0.02 || leaf.at.x > pos.1 + 0.02 {
+                continue;
+            }
+            let Some(run) = &leaf.text else { continue };
+            if leaf.at.x + run.end < pos.1 - 0.02 {
+                continue;
+            }
+            let Some(start) = run.glyphs.iter().enumerate().position(|(i, g)| {
+                (leaf.at.x + g.x - pos.1).abs() <= 0.02
+                    || (i == 0 && (leaf.at.x - pos.1).abs() <= 0.02)
+            }) else {
+                continue;
+            };
+            if let Some(hit) = self.verify(index, start, span, column) {
+                if found.is_some() {
+                    return Err(());
+                }
+                found = Some(hit);
+            }
+        }
+        Ok(found)
+    }
+
+    fn verify(
+        &self,
+        index: usize,
+        start: usize,
+        span: &SourceSpan,
+        column: u32,
+    ) -> Option<(Point, Anchor)> {
+        let mut source = span.text.chars().peekable();
+        let mut points = Vec::with_capacity(span.text.chars().count() + 1);
+        let mut previous: Option<(f32, f32)> = None;
+        for leaf in self.leaves[index..].iter().take(4 * Hint::WINDOW) {
+            // Decoration and link geometry can be interleaved with text.
+            // Ignore only objects behind the current advance, then require
+            // the very next glyph to match both geometry and source.
+            let Some(run) = leaf.text.as_ref() else {
+                let (end, baseline) = previous?;
+                if leaf.at.x < end && (leaf.at.y - baseline).abs() > 0.02 {
+                    continue;
+                }
+                return None;
+            };
+            let (x, y) = (leaf.at.x, leaf.at.y);
+            let skip = if let Some((end, baseline)) = previous {
+                if (y - baseline).abs() <= 0.02 {
+                    if (x - end).abs() > 0.02 {
+                        return None;
+                    }
+                } else if y <= baseline || x >= end {
+                    return None;
+                }
+                0
+            } else {
+                start
+            };
+            previous = Some((x + run.end, y));
+            for (i, printed) in run.text.chars().enumerate().skip(skip) {
+                let expected = source.next()?;
+                if !span.matches(expected, printed) {
+                    return None;
+                }
+                points.push((self.index, x + run.glyphs.get(i)?.x, y));
+                if source.peek().is_none() {
+                    points.push((
+                        self.index,
+                        x + run.glyphs.get(i + 1).map_or(run.end, |g| g.x),
+                        y,
+                    ));
+                    let point = *points.get(span.offset)?;
+                    let first = column.checked_sub(span.offset as u32)?;
+                    return Some((
+                        point,
+                        Anchor::Span {
+                            first,
+                            text: span.text.clone(),
+                            points,
+                        },
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    // Missing or ambiguous matches can guide scrolling, never a marker.
     pub fn resolve(
         &self,
         pos: Point,
@@ -926,18 +1128,22 @@ impl Sheet {
         if self.index != pos.0 {
             return Err(());
         }
-        let direct = self.match_line(pos, hint, column, false)?;
-        if direct.is_some() {
-            return Ok(direct);
+        if let Some(span) = &hint.span
+            && let Some(hit) = self.project(pos, span, column)?
+        {
+            return Ok(Some(hit));
+        }
+        // The origin line can repeat verbatim further down a paragraph.
+        // Without a known start, require unique context across wrapped lines.
+        if (hint.span.is_some() || hint.left.len() < 16)
+            && let Some(hit) = self.match_line(pos, hint, column, false)?
+        {
+            return Ok(Some(hit));
         }
         if column < 16 && !hint.has_context() {
             return Ok(None);
         }
-        let located = self.match_line(pos, hint, column, true)?;
-        if located.is_none() && hint.needs_text_index() {
-            return Err(());
-        }
-        Ok(located)
+        self.match_line(pos, hint, column, true)
     }
 
     fn match_line(
@@ -994,19 +1200,8 @@ impl Sheet {
             let Some((glyph, x)) = run.offset(hint)? else {
                 continue;
             };
-            // A source column at a soft wrap matches both the preceding
-            // line's end and the next line's start. Require the printed
-            // character and let the wrapped search verify its context.
-            if glyph == run.glyphs.len()
-                && hint.continues()
-                && it.peek().is_some_and(|next| {
-                    next.at.y > leaf.at.y + 0.02
-                        && next
-                            .text
-                            .as_ref()
-                            .is_some_and(|r| r.text.starts_with(hint.right[0]))
-                })
-            {
+            // A line ending alone cannot prove the next printed position.
+            if glyph == run.glyphs.len() && hint.continues() {
                 continue;
             }
             if !wrapped
@@ -1029,12 +1224,12 @@ impl Sheet {
             let origin = (self.index, leaf.at.x, leaf.at.y);
             found = Some((
                 (self.index, origin.1 + x, origin.2),
-                Anchor {
+                Anchor::Line(LineAnchor {
                     origin,
                     run,
                     column,
                     glyph,
-                },
+                }),
             ));
         }
         Ok(found)
@@ -1561,11 +1756,31 @@ mod tests {
         assert!(sheet.locate((0, 10., 20.), &h, 6).is_none());
     }
     #[test]
-    fn paragraph_origins_are_only_scroll_hints_without_a_text_index() {
-        let lost = Hint::new("季節ごとの星の".chars().rev(), "明るさを調べる。".chars());
-        assert!(lost.needs_text_index());
-        let math = Hint::new("計算式 $ x".chars().rev(), " / 2 $".chars());
-        assert!(!math.needs_text_index());
+    fn unmatched_source_never_confirms_a_marker_at_the_reported_origin() {
+        let sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (200., 300.),
+            leaves: vec![Leaf {
+                at: Entry {
+                    x: 10.,
+                    y: 20.,
+                    id: [0; 16],
+                },
+                text: Some(Arc::new(test_line("異なる文字列"))),
+            }],
+        };
+        for s in [
+            "長い文章が入る。",
+            "短",
+            "x",
+            "#strong[赤]",
+            "手順1.2を示す。",
+        ] {
+            let hint = Hint::new("".chars(), s.chars());
+            assert!(sheet.locate((0, 10., 20.), &hint, 0).is_none());
+        }
     }
 
     #[test]
@@ -1595,7 +1810,9 @@ mod tests {
         let target = (2, 10., 34.);
         assert_eq!(sheet.locate(origin, &hint, column).unwrap().0, target);
         let start = Hint::new("".chars(), before.chars().chain(after.chars()));
-        let (_, anchor) = sheet.locate(origin, &start, 0).unwrap();
+        let (_, span) = sheet.locate(origin, &start, 0).unwrap();
+        assert_eq!(span.moved(&hint, column), Some(target));
+        let (_, anchor) = sheet.match_line(origin, &start, 0, false).unwrap().unwrap();
         assert_eq!(anchor.moved(&hint, column), None);
         let end = Hint::new(before.chars().rev(), "\n".chars());
         assert_eq!(anchor.moved(&end, column), Some((2, 120., 20.)));
@@ -2058,6 +2275,139 @@ mod tests {
         let word = hit.words.first().expect("long run");
         assert!(word.chars().count() <= 64);
         assert_eq!(word.chars().nth(hit.offset), text.chars().nth(70));
+    }
+
+    #[test]
+    fn repeated_plain_lines_use_the_source_offset_or_decline_ambiguous_matches() {
+        let line = "カメラの露出を少しずつ変えて写真に残す。";
+        let width = line.chars().count();
+        let mut sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (300., 400.),
+            leaves: Vec::new(),
+        };
+        let origin = (0, 10., 20.);
+        for row in 0..8 {
+            let y = 20. + row as f32 * 14.;
+            sheet.leaves.push(Leaf {
+                at: Entry {
+                    x: 10.,
+                    y,
+                    id: [0; 16],
+                },
+                text: Some(Arc::new(test_line(line))),
+            });
+            let src = line.repeat(row + 1);
+            let col = row * width + 5;
+            let (l, r) = src.split_at(src.char_indices().nth(col).unwrap().0);
+            let hint = Hint::new(l.chars().rev(), r.chars());
+            let point = sheet.locate(origin, &hint, col as u32).map(|h| h.0);
+            if col < Hint::WINDOW {
+                assert_eq!(point, Some((0, 60., y)), "row {row}");
+            } else {
+                assert!(point.is_none() || point == Some((0, 60., y)), "row {row}");
+            }
+        }
+    }
+
+    #[test]
+    fn decoration_and_wrap_preserve_source_positions() {
+        let mut sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 0,
+            total: 1,
+            size: (200., 300.),
+            leaves: vec![],
+        };
+        for (x, y, text) in [
+            (40., 10., Some("空")),
+            (40., 11., None),
+            (50., 10., Some("の色")),
+            (20., 3., None),
+            (10., 24., Some("です")),
+        ] {
+            sheet.leaves.push(Leaf {
+                at: Entry { x, y, id: [0; 16] },
+                text: text.map(|s| Arc::new(test_line(s))),
+            });
+        }
+        let s = "#underline[空の色です]";
+        let start = "#underline[".len();
+        let hint = |i| {
+            let (l, r) = s.split_at(s.char_indices().nth(start + i).unwrap().0);
+            Hint::new(l.chars().rev(), r.chars())
+        };
+        let at = |i| sheet.locate((0, 40., 10.), &hint(i), (start + i) as u32);
+        let (_, anchor) = at(0).unwrap();
+        for (i, (x, y)) in [(40., 10.), (50., 10.), (60., 10.), (10., 24.), (20., 24.)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(at(i).unwrap().0, (0, x, y));
+            assert_eq!(anchor.moved(&hint(i), (start + i) as u32), Some((0, x, y)));
+        }
+        sheet.leaves[2].at.x += 20.;
+        assert!(
+            sheet
+                .locate((0, 40., 10.), &hint(1), (start + 1) as u32)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn markup_does_not_move_the_cursor_to_the_span_origin() {
+        let prefix = "観測中に見つけた星を記録。";
+        let suffix = "について調べる。";
+        for (open, word, close) in [
+            ("#strong[", "冬の星空", "]"),
+            ("#text(fill: red)[", "光", "]"),
+            ("#box[#emph[", "遠い星", "]]"),
+            ("#emph[", "🌙が昇る", "]"),
+            ("#link(\"https://example.com\")[", "地図", "]"),
+            ("*", "説明文", "*"),
+            ("#underline[", "観測中に見つけた星を記録。", "]"),
+        ] {
+            let src = format!("{prefix}{open}{word}{close}{suffix}");
+            let mut sheet = Sheet {
+                epoch: Arc::new(()),
+                index: 0,
+                total: 1,
+                size: (500., 300.),
+                leaves: vec![],
+            };
+            let mut x = 10.;
+            let mut from = 0;
+            let mut cases = Vec::new();
+            for (s, gap) in [(prefix, open), (word, close), (suffix, "")] {
+                let run = test_line(s);
+                cases.push((from, x, s));
+                from += s.len() + gap.len();
+                let end = x + run.end;
+                sheet.leaves.push(Leaf {
+                    at: Entry {
+                        x,
+                        y: 20.,
+                        id: [0; 16],
+                    },
+                    text: Some(Arc::new(run)),
+                });
+                x = end;
+            }
+            for (from, x, s) in cases {
+                for (i, (at, _)) in s.char_indices().enumerate() {
+                    let (l, r) = src.split_at(from + at);
+                    let h = Hint::new(l.chars().rev(), r.chars());
+                    let hit = sheet.locate((0, x, 20.), &h, l.chars().count() as u32);
+                    assert_eq!(
+                        hit.map(|h| h.0),
+                        Some((0, x + i as f32 * 10., 20.)),
+                        "{l}|{r}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
