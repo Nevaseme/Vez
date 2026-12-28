@@ -1294,7 +1294,9 @@ impl ReadingTab {
         cx.new(|cx| Live::new(None, path, 0, None, false, None, None, cx))
     }
     fn open(ws: &mut Workspace, path: PathBuf, win: &mut Window, cx: &mut Context<Workspace>) {
-        let existing = ws.items_of_type::<Self>().find(|v| v.read(cx).path == path);
+        let existing = ws
+            .items_of_type::<Self>(cx)
+            .find(|v| v.read(cx).path == path);
         if let Some(existing) = existing {
             ws.activate_item(&existing, true, true, win, cx);
             return;
