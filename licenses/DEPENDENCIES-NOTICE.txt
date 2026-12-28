@@ -6,7 +6,7 @@ This release adds the Windows Typst preview module and toolbar, PDF viewing,
 a separate development-channel identity, app name, and artwork. The Manager
 sets up a dedicated user profile. Release date and exact revisions are in the
 associated GitHub release, BUILD.json and package.json.
-Source and build scripts: https://github.com/Nevaseme/zed-typst/releases
+Source and build scripts: https://github.com/Nevaseme/Vez/releases
 Use the tag in package.json to access the corresponding source for this copy.
 Download editor-sources.zip and dependency-sources.zip from the same release.
 See LICENSE-GPL, LICENSE-APACHE, RUST-PACKAGES.tsv, dependency-notices.zip.

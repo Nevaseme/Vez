@@ -12,7 +12,7 @@ env:
   RUSTC_WRAPPER: sccache
 jobs:
   cold:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Nevaseme/zed-typst'
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1514932096' && github.repository_owner == 'Nevaseme'
     runs-on: windows-2025
     timeout-minutes: 180
     outputs:

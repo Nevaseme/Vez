@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = "Nevaseme/zed-typst"
+REPO = os.environ.get("GITHUB_REPOSITORY", "Nevaseme/Vez")
 TARGET = "x86_64-pc-windows-msvc"
 TAG = r"v(\d+\.\d+\.\d+)-r[1-9][0-9]{0,16}"
 PACKAGE = "Zed-Typst-Windows-x64.zip"

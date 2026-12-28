@@ -89,7 +89,7 @@ Choose **☰ → Check for Updates**. With the full menu bar, choose **Help → 
 
 Automatic updates check at launch and about every six hours while the editor is open. Switching releases with **Choose version…** pauses automatic updates.
 
-Existing installations migrate on update. If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**. If you switch to a version without update controls, choose **Return to newer version** in Setup to use the copy saved on your PC.
+Zed Typst and Vez 0.2.0 or earlier use release 0.2.1 to switch to the new update source. With automatic updates enabled, the next check finds the latest release. To check immediately, restart with 0.2.1 and choose **Check for Updates** again. If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**. If you switch to a version without update controls, choose **Return to newer version** in Setup to use the copy saved on your PC.
 
 ## Restore Zed
 

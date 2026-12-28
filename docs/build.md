@@ -18,7 +18,7 @@ python tests/test_core.py
 
 ## Build a release
 
-Download `BUILD.json` from the [release](https://github.com/Nevaseme/zed-typst/releases) and place it in the repository root. Use the release tag for packaging. If the editor was reused, run the editor build at `builderCommit` and copy `out/core` into the release checkout.
+Download `BUILD.json` from the [release](https://github.com/Nevaseme/Vez/releases) and place it in the repository root. Use the release tag for packaging. If the editor was reused, run the editor build at `builderCommit` and copy `out/core` into the release checkout.
 
 ```powershell
 $b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json

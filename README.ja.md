@@ -4,9 +4,9 @@
 
 Vez は [Zed](https://zed.dev) をベースにした Windows 向けエディタです。[Typst](https://typst.app) の原稿と組版結果を並べて編集できます。プレビューの文字をクリックすると、原稿の該当箇所に戻れます。
 
-**[Windows x64 版をダウンロード](https://github.com/Nevaseme/zed-typst/releases/latest)** ・ [使い方](docs/guide.ja.md)
+**[Windows x64 版をダウンロード](https://github.com/Nevaseme/Vez/releases/latest)** ・ [使い方](docs/guide.ja.md)
 
-Zed Typst をお使いの方は、**Check for Updates** から設定を引き継いで Vez に更新できます。
+Zed Typst と Vez 0.2.0 以前からは、設定を引き継いで自動で更新できます。手動更新の場合は [0.2.1](https://github.com/Nevaseme/zed-typst/releases/latest) で再起動した後、もう一度 **Check for Updates** を選んでください。
 
 ![左側に Typst 原稿、右側に数式と表のプレビューを表示した画面](docs/preview.png)
 

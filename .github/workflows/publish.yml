@@ -17,7 +17,7 @@ concurrency:
 jobs:
   authorize:
     if: >-
-      github.repository == 'Nevaseme/zed-typst' && github.ref == 'refs/heads/main' &&
+      github.repository_id == '1514932096' && github.repository_owner == 'Nevaseme' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     permissions:
@@ -38,7 +38,7 @@ jobs:
           [[ "$BUILD_ID" =~ ^[0-9]+$ ]]
           base="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID"
           gh api "$base" > run.json
-          jq -e '.head_repository.id == 1510311169 and .head_branch == "main" and .path == ".github/workflows/build.yml" and .conclusion == "success" and (.event == "workflow_dispatch" or .event == "schedule" or .event == "push")' run.json
+          jq -e '.head_repository.id == 1514932096 and .head_branch == "main" and .path == ".github/workflows/build.yml" and .conclusion == "success" and (.event == "workflow_dispatch" or .event == "schedule" or .event == "push")' run.json
           if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$(jq -r .head_sha run.json)" != "$GITHUB_SHA" ]]; then
             echo "A newer main commit superseded this build."; exit 0
           fi
@@ -168,17 +168,17 @@ jobs:
           assets+=("${delta[0]}")
           sha256sum --check --strict SHA256SUMS.txt
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          **[Download Vez-Setup.exe](https://github.com/Nevaseme/zed-typst/releases/latest/download/Vez-Setup.exe)**
+          **[Download Vez-Setup.exe](https://github.com/${{ github.repository }}/releases/latest/download/Vez-Setup.exe)**
 
-          Choose **Install as a separate editor** to keep your current Zed, or **Replace existing Zed** to use its shortcuts. Restore Zed from **Settings → Vez**. Press F8 to preview a document. [Setup and restore instructions](https://github.com/Nevaseme/zed-typst#readme)
+          Choose **Install as a separate editor** to keep your current Zed, or **Replace existing Zed** to use its shortcuts. Restore Zed from **Settings → Vez**. Press F8 to preview a document. [Setup and restore instructions](https://github.com/${{ github.repository }}#readme)
 
           Windows x64 · GPL-3.0-or-later and bundled third-party licenses. Corresponding sources are in the two source archives and this tag.
 
-          **[Vez-Setup.exe をダウンロード](https://github.com/Nevaseme/zed-typst/releases/latest/download/Vez-Setup.exe)**
+          **[Vez-Setup.exe をダウンロード](https://github.com/${{ github.repository }}/releases/latest/download/Vez-Setup.exe)**
 
           「日本語」を押し、今の Zed を残す場合は「別のエディタとして追加する」、今と同じショートカットで使う場合は「今の Zed を置き換える」を選びます。元の Zed は **設定 → Vez** から復元できます。原稿で F8 を押すとプレビューが開きます。
 
-          [使い方](https://github.com/Nevaseme/zed-typst/blob/main/README.ja.md) · Windows x64
+          [使い方](https://github.com/${{ github.repository }}/blob/main/README.ja.md) · Windows x64
 
           対応ソースは editor-sources.zip、dependency-sources.zip とこのタグのソースに収録しています。GPL-3.0-or-later および同梱の第三者ライセンスが適用されます。
           NOTES

@@ -4,9 +4,9 @@
 
 Vez is an independent Windows editor based on [Zed](https://zed.dev) with live [Typst](https://typst.app) preview. Click the typeset text to jump back to the source.
 
-**[Download for Windows x64](https://github.com/Nevaseme/zed-typst/releases/latest)** · [User guide](docs/guide.md)
+**[Download for Windows x64](https://github.com/Nevaseme/Vez/releases/latest)** · [User guide](docs/guide.md)
 
-Already using Zed Typst? Choose **Check for Updates** to upgrade to Vez and keep your settings.
+Zed Typst and Vez 0.2.0 or earlier can update in place. If you update manually, choose **Check for Updates** again after restarting with [0.2.1](https://github.com/Nevaseme/zed-typst/releases/latest).
 
 ![Typst source on the left and the typeset equation and table on the right](docs/preview.png)
 

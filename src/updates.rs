@@ -27,8 +27,8 @@ pub(super) fn handoff() -> bool {
     HANDOFF.load(Ordering::Acquire)
 }
 
-const HOME: &str = "https://github.com/Nevaseme/zed-typst";
-const SETUP: &str = "https://github.com/Nevaseme/zed-typst/releases/latest/download/Vez-Setup.exe";
+const HOME: &str = "https://github.com/Nevaseme/Vez";
+const SETUP: &str = "https://github.com/Nevaseme/Vez/releases/latest/download/Vez-Setup.exe";
 
 struct Installation {
     root: PathBuf,

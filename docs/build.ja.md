@@ -18,7 +18,7 @@ python tests/test_core.py
 
 ## 配布版のビルド
 
-[リリース](https://github.com/Nevaseme/zed-typst/releases)から `BUILD.json` を取得し、リポジトリのルートに置きます。パッケージ化にはリリースタグの版を使います。エディタを再利用した版では、`builderCommit` の版でエディタをビルドし、`out/core` をリリースタグの作業フォルダーにコピーします。
+[リリース](https://github.com/Nevaseme/Vez/releases)から `BUILD.json` を取得し、リポジトリのルートに置きます。パッケージ化にはリリースタグの版を使います。エディタを再利用した版では、`builderCommit` の版でエディタをビルドし、`out/core` をリリースタグの作業フォルダーにコピーします。
 
 ```powershell
 $b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json
