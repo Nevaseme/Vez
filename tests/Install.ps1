@@ -9,6 +9,7 @@ $env:ZTM_TEST_ROOT="$test\profile"
 $env:ZTM_TEST_UNINSTALL=$null
 $env:ZTM_TEST_REGISTRY=[guid]::NewGuid().ToString('N')
 $appKey="HKCU:\Software\ZedTypst.Tests-$env:ZTM_TEST_REGISTRY"
+$classes="Software\ZedTypst.Tests-$env:ZTM_TEST_REGISTRY.Explorer"
 $env:ZTM_TEST_JSON="$test\release.json"
 $env:ZTM_TEST_ZIP="$files\Zed-Typst-Windows-x64.zip"
 $env:ZTM_TEST_UPDATE=$null
@@ -44,6 +45,32 @@ function Assert-Registration([string]$Folder){
     }
 }
 $env:ZTM_TEST_MANAGER="$files\Zed-Typst-Manager.exe"
+function Assert-ExplorerMenu([bool]$Enabled,[string]$Label='Open with Zed Typst'){
+    $hkcu=[Microsoft.Win32.Registry]::CurrentUser
+    $verb=$hkcu.OpenSubKey("$classes\*\shell\Nevaseme.ZedTypst")
+    $app=$hkcu.OpenSubKey("$classes\Applications\Zed-Typst-Manager.exe")
+    $types=$null
+    try{
+        if(!$Enabled){
+            if($verb -or $app){throw 'Unexpected File Explorer entry'}
+            return
+        }
+        $dir=(Read-State).installDir
+        if(!$dir){$dir=$env:ZTM_TEST_ROOT}
+        $command='"'+$dir+'\Zed-Typst-Manager.exe" --launch "%1"'
+        if(!$verb -or !$app -or $verb.GetValue('') -cne $Label -or $app.GetValue('FriendlyAppName') -cne 'Zed Typst'){
+            throw 'Wrong File Explorer labels'
+        }
+        foreach($key in $verb.OpenSubKey('command'),$app.OpenSubKey('shell\open\command')){
+            try{if(!$key -or $key.GetValue('') -ne $command){throw 'Incorrect File Explorer command'}}
+            finally{if($key){$key.Dispose()}}
+        }
+        $types=$app.OpenSubKey('SupportedTypes')
+        if(!$types -or (Compare-Object @('.typ','.md','.markdown') $types.GetValueNames())){throw 'Unexpected Open with types'}
+    }finally{
+        foreach($key in $verb,$app,$types){if($key){$key.Dispose()}}
+    }
+}
 function Assert-SingleManager {
     $state=Read-State
     $root=if($state.installDir){$state.installDir}else{$env:ZTM_TEST_ROOT}
@@ -180,9 +207,29 @@ $env:ZTM_TEST_LIST="$test\list.json"
 $list=Start-Process -FilePath $exe -ArgumentList '--versions','1' -RedirectStandardOutput "$test\versions.json" -WindowStyle Hidden -PassThru -Wait
 if($list.ExitCode -or (Get-Content -Raw "$test\versions.json"|ConvertFrom-Json).items[0].tag -ne $tag){throw 'Editor version list failed'}
 Write-Output 'PASS version history and targeted migration'
+Assert-ExplorerMenu $false
+Invoke-Client explorer-on
+Assert-ExplorerMenu $true
 Invoke-Client language
 if([IO.File]::ReadAllText("$env:ZTM_TEST_ROOT\language") -ne 'ja'){throw 'Language did not switch'}
+Assert-ExplorerMenu $true 'Zed Typst で開く'
 Invoke-Client language
+Assert-ExplorerMenu $true
+Invoke-Client explorer-off
+Assert-ExplorerMenu $false
+$otherApp="$classes\Applications\Zed-Typst-Manager.exe"
+$otherKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($otherApp)
+try{
+    $otherKey.SetValue('FriendlyAppName','Other')
+    Invoke-Client explorer-on 1
+    Invoke-Client explorer-off
+    if($otherKey.GetValue('FriendlyAppName') -cne 'Other'){throw 'Modified a foreign registration'}
+}finally{
+    $otherKey.Dispose()
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($otherApp)
+}
+Assert-ExplorerMenu $false
+Invoke-Client explorer-on
 Invoke-Client after-exit 0 $list.Id 'restart'
 if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne "$env:ZTM_TEST_ROOT\versions\$($before.current.directory)\app\Zed.exe"){throw 'Restart selected the wrong executable'}
 $first=$before.current.directory
@@ -312,7 +359,9 @@ $official=(New-Item -ItemType Directory "$env:ZTM_TEST_ROOT.official\Programs\Ze
 Copy-Item -LiteralPath $exe -Destination $official
 $originalHash=(Get-FileHash -LiteralPath $official).Hash
 if(Test-Path -LiteralPath $official){
+    Assert-ExplorerMenu $true
     Invoke-Client official
+    Assert-ExplorerMenu $false
     if((Read-State).tabs){throw 'Official mode failed'}
     Invoke-Client tabs
     if(!(Read-State).tabs){throw 'Return to tabs failed'}
@@ -337,7 +386,11 @@ $initialSettings="// user settings with comments`r`n{ `"font_family`": `"日本�
 [IO.File]::WriteAllText("$plugins\sample\extension.toml",'id="sample"')
 [IO.File]::WriteAllText("$plugins\typst\extension.toml",'custom original')
 [IO.File]::WriteAllText("$stock\..\extensions\index.json",'{"extensions":{"sample":{"dev":false},"orphan":{"dev":true}},"themes":{"Blue":{"extension":"sample"}}}')
+Invoke-Client explorer-on
 Invoke-Client integrate
+Assert-ExplorerMenu $false
+Invoke-Client explorer-on 1
+Assert-ExplorerMenu $false
 $marker="$env:ZTM_TEST_ROOT\integration.json"
 # Simulate an in-place install from before 2.6.1, then opt in to importing
 # the original Zed preferences. Never rewrite its existing working data.
@@ -560,7 +613,16 @@ if((Read-State).usePrevious){throw 'Setup selected the older release again'}
 Write-Output 'PASS first-install restore and download of a previously uninstalled version'
 # Simulate loss by renaming only disposable test directories. The original
 # program and the recovery files must be outside both renamed directories.
+Invoke-Client explorer-on
+Assert-ExplorerMenu $true
+$document="$test\日本語 & spaces.typ"
+Set-Content -LiteralPath $document -Value 'Test'
+Invoke-Client launch 0 $document
+$launch=Get-Content -LiteralPath "$env:ZTM_TEST_ROOT\launch.txt"
+if($launch[0] -ne "$destination\versions\$((Read-State).current.directory)\app\Zed.exe" -or
+   $launch[1] -ne ('--user-data-dir "'+$env:ZTM_TEST_ROOT+'\data" "'+$document+'"')){throw 'Explorer launch lost the file or profile'}
 Invoke-Client integrate
+Assert-ExplorerMenu $false
 $parent=[IO.Path]::GetFullPath($test).TrimEnd('\')+'\'
 foreach($entry in @($destination,$env:ZTM_TEST_ROOT)){
     $full=(Resolve-Path -LiteralPath $entry).Path
@@ -664,7 +726,12 @@ $other.Save()
 $paper="$env:ZTM_TEST_ROOT\versions\$($state.current.directory)\app\paper.typ"
 Set-Content -LiteralPath $paper -Value 'document'
 if((Get-FileHash -LiteralPath $sample).Hash -ne $sampleHash){throw 'Changed edited sample during version switching'}
+Invoke-Client explorer-on
+Assert-ExplorerMenu $true
 Invoke-Client uninstall
+Assert-ExplorerMenu $false
+[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($classes,$false)
+Write-Output 'PASS optional Explorer menu, launcher, updates, integration and removal'
 if((Test-Path $appKey) -or (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk") -or
    (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk") -or
    !(Test-Path "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk") -or

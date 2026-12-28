@@ -17,7 +17,7 @@ foreach($assembly in 'System.Windows.Forms','System.Drawing','System.Web.Extensi
 if($Test){$opts+='/define:TEST'}
 foreach($kind in 'Manager','Setup'){
     $exe=if($Test){"$stage\$kind.test.exe"}else{"$out\Zed-Typst-$kind.exe"}
-    $extra=@("/win32manifest:$root\manager\Manager.manifest","$root\manager\SetupForm.cs")
+    $extra=@("/win32manifest:$root\manager\Manager.manifest","$root\manager\SetupForm.cs","$root\manager\Explorer.cs")
     if($kind -eq 'Setup'){$extra+='/define:SETUP'}
     & $compiler @opts "/out:$exe" "$root\manager\Feed.cs" "$root\manager\Manager.cs" "$root\manager\Maintenance.cs" "$root\manager\Integration.cs" "$root\manager\Profiles.cs" "$root\manager\I18n.cs" @extra
     if($LASTEXITCODE){throw "$kind build failed"}

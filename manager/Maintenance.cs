@@ -205,6 +205,7 @@ internal static partial class Manager {
                 plan.Add(Path.Combine(InstallDir,name),BitConverter.ToString(sha.ComputeHash(source)).Replace("-","").ToLowerInvariant());
         }
         if(Integrated&&!RestoreOfficial())return 0;
+        RemoveExplorerMenu();
         Save(LastInstall,InstallDir);
         plan.DeleteFiles();
         RemoveShortcut(true,false);

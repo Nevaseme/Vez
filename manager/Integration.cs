@@ -119,6 +119,9 @@ internal static partial class Manager {
         var ps=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         var start=new ProcessStartInfo(ps,"-NoLogo -NoProfile -NonInteractive -Command \""+command+"\""){
             UseShellExecute=false,CreateNoWindow=true};
+        // Windows PowerShell must load its own signed Security module even
+        // when Setup inherits PowerShell 7's incompatible module search path.
+        start.EnvironmentVariables["PSModulePath"]=Path.Combine(Path.GetDirectoryName(ps),"Modules");
         start.EnvironmentVariables["ZTM_OFFICIAL_PATH"]=InstallPath;
         using(var p=Process.Start(start)){
             if(!p.WaitForExit(45000)||p.ExitCode!=0)

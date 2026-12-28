@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Zed Typst")]
 #endif
 [assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.9.12.0")]
+[assembly: AssemblyVersion("2.9.13.0")]
 // csc.exe does not emit this attribute automatically. Let Windows negotiate TLS.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -65,7 +65,7 @@ internal static partial class Manager {
     // InstallDir is pinned at initial install, never inferred from a download.
     internal static string InstallDir {get;private set;}
     internal static readonly string Data=Path.Combine(Root,"data");
-    static readonly string[] Commands="install update repair auto rollback official tabs pause resume integrate import-profile finish install-here shortcut language".Split(' ');
+    static readonly string[] Commands="install update repair auto rollback official tabs pause resume integrate import-profile finish install-here shortcut language explorer-on explorer-off".Split(' ');
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
     internal static string Official {
         get {
@@ -642,7 +642,9 @@ internal static partial class Manager {
                 s.installDir=InstallDir;
             }
             if(cmd=="shortcut"){Shortcut();Progress(I18n.T("デスクトップに作成しました。","Desktop shortcut created."),100);return 0;}
-            if(cmd=="language"){I18n.Switch();return 0;}
+            if(cmd=="language"){I18n.Switch();RefreshExplorerLabel();return 0;}
+            if(cmd=="explorer-on"){AddExplorerMenu(s);return 0;}
+            if(cmd=="explorer-off"){RemoveExplorerMenu(true);return 0;}
             if(Pending&&cmd!="repair"&&cmd!="official"&&cmd!="pause"&&cmd!="resume"){
                 try{
                     if(!Finish(s,cmd=="finish")){Progress(RestartMessage,100);return 0;}
@@ -663,7 +665,9 @@ internal static partial class Manager {
                 case "integrate":
                     if(s.current==null||Integrated)throw new InvalidOperationException("Invalid installation state");
                     if(!ConfirmIntegration()){Progress(I18n.T("キャンセルしました。","Cancelled."),100);break;}
-                    ValidateSlot(s.Active());InstallInPlace(s);Progress(I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."),100);break;
+                    ValidateSlot(s.Active());InstallInPlace(s);
+                    RemoveExplorerMenu();
+                    Progress(I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."),100);break;
                 case "pause":case "resume":
                     s.auto=cmd=="resume";Save("state.json",s);
                     Progress(s.auto?I18n.T("自動更新を再開しました。","Automatic updates resumed."):I18n.T("自動更新を一時停止しました。","Automatic updates paused."));break;
@@ -673,6 +677,7 @@ internal static partial class Manager {
                         s.officialPath=InstallPath;
                         if(!RestoreOfficial()){Progress(I18n.T("キャンセルしました。","Cancelled."),100);return 0;}
                     }
+                    RemoveExplorerMenu();
                     s.tabs=false;Save("state.json",s);Progress(I18n.T("公式 Zed に切り替えました。","Switched to official Zed."));break;
                 case "tabs":
                     if(s.current==null)throw new Exception(I18n.T("Zed Typst が未インストールです。","Zed Typst is not installed."));

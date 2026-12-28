@@ -65,6 +65,8 @@ You can delete Setup after installation. Launch **Zed Typst** from Start. Press 
 - Replacement backs up Zed and copies settings, key bindings, themes, tasks, snippets and extensions from the default profile. Linked development extensions are skipped. Typst support is bundled.
 - If you replaced Zed before 2.6.1, choose **Import Zed settings…** to copy your preferences.
 
+For separate installations, Setup can add **Open with Zed Typst** to the File Explorer context menu. To change this later, go to **Windows Settings → Apps → Installed apps → Zed Typst → Modify**. On Windows 11, look under **Show more options** in the context menu.
+
 Choose **☰ → Check for Updates**. With the full menu bar, choose **Help → Check for Updates** or **Zed → Check for Updates**. Select **Restart to update** or keep working until the next launch.
 
 Automatic updates check at launch and about every six hours while the editor is open. Switching releases with **Choose version…** pauses automatic updates.

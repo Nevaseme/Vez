@@ -11,6 +11,7 @@ internal sealed class SetupForm:Form {
     readonly Label heading=new Label(),caption=new Label(),status=new Label();
     readonly TextBox folder=new TextBox();
     readonly RadioButton here=new RadioButton(),separate=new RadioButton{Checked=true};
+    readonly CheckBox explorer=new CheckBox();
     readonly Button choose=new Button();
     string editor;
     readonly ProgressBar progress=new ProgressBar();
@@ -20,10 +21,12 @@ internal sealed class SetupForm:Form {
     readonly Timer timer=new Timer{Interval=400};
     bool ready,repair;
     Process job;
+    readonly float scale;
 
     static string T(string ja,string en){return I18n.T(ja,en);}
+    int Pixels(int value){return (int)Math.Round(value*scale);}
     void Place(Control item,int x,int y,int w,int h){
-        item.Bounds=new Rectangle(x,y,w,h);
+        item.Bounds=new Rectangle(Pixels(x),Pixels(y),Pixels(w),Pixels(h));
         Controls.Add(item);
     }
     void Style(Button button,bool primary){
@@ -34,14 +37,18 @@ internal sealed class SetupForm:Form {
         button.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(190,201,204);
     }
     internal SetupForm(){
+        SuspendLayout();
         Text="Zed Typst Setup "+Manager.AppVersion;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+        // The manifest is system-DPI aware. Scale the client area and the
+        // controls together, including controls hidden on the initial page.
+        AutoScaleMode=AutoScaleMode.None;
+        using(var screen=Graphics.FromHwnd(IntPtr.Zero))scale=screen.DpiX/96f;
         Font=new Font("Yu Gothic UI",10);
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.White;ForeColor=Color.FromArgb(27,39,43);
-        ClientSize=new Size(536,305);
+        ClientSize=new Size(Pixels(536),Pixels(337));
         heading.Font=new Font(Font.FontFamily,13,FontStyle.Bold);
         Place(heading,22,16,475,32);
         Place(caption,23,58,471,23);
@@ -58,17 +65,23 @@ internal sealed class SetupForm:Form {
             if(path!=null){editor=path;here.Checked=true;ShowChoice();}
         });
         here.CheckedChanged+=(o,e)=>{if(!ready)ShowChoice();};
+        Place(explorer,24,185,488,27);
+        explorer.Click+=(o,e)=>Safe(()=>{
+            if(!ready)return;
+            try{Manager.Maintain(explorer.Checked?"explorer-on":"explorer-off");}
+            finally{RefreshPage();}
+        });
         status.ForeColor=Color.FromArgb(77,91,96);
         status.AutoEllipsis=true;status.UseMnemonic=false;
-        Place(status,23,190,490,47);
+        Place(status,23,222,490,47);
         progress.Visible=false;
-        Place(progress,24,239,488,5);
+        Place(progress,24,271,488,5);
         foreach(var link in new[]{language,manage}){
             link.LinkColor=accent;link.ActiveLinkColor=ForeColor;
             link.LinkBehavior=LinkBehavior.HoverUnderline;
         }
-        Place(language,22,261,97,25);
-        Place(manage,119,261,212,25);
+        Place(language,22,293,97,25);
+        Place(manage,119,293,212,25);
         Place(fix,24,134,107,34);
         Place(remove,141,134,164,34);
         Place(current,315,134,197,34);
@@ -83,10 +96,10 @@ internal sealed class SetupForm:Form {
             if(Manager.State().current==null)Close();
         });
         Style(action,true);
-        Place(action,337,253,175,36);
+        Place(action,337,285,175,36);
         AcceptButton=action;
         browse.Click+=(o,e)=>Safe(Browse);
-        language.LinkClicked+=(o,e)=>Safe(()=>{I18n.Switch();RefreshPage();});
+        language.LinkClicked+=(o,e)=>Safe(()=>{Manager.Maintain("language");RefreshPage();});
         manage.LinkClicked+=(o,e)=>Safe(()=>{
             if(!Manager.Integrated){
                 Manager.Maintain("tabs");
@@ -109,6 +122,7 @@ internal sealed class SetupForm:Form {
         FormClosing+=(o,e)=>{if(job!=null&&!job.HasExited&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
         FormClosed+=(o,e)=>{timer.Dispose();if(job!=null)job.Dispose();};
         RefreshPage();
+        ResumeLayout(true);
 #if TEST
         Shown+=(o,e)=>BeginInvoke(new Action(TestForm));
 #endif
@@ -128,9 +142,13 @@ internal sealed class SetupForm:Form {
         browse.Text=T("参照…","Browse…");
         folder.ReadOnly=ready;
         browse.Visible=!ready;
-        folder.Width=ready?browse.Right-folder.Left:browse.Left-folder.Left-10;
+        folder.Width=ready?browse.Right-folder.Left:browse.Left-folder.Left-Pixels(10);
         separate.Visible=here.Visible=choose.Visible=!ready;
         separate.Text=T("別のエディタとして追加する","Install as a separate editor");
+        explorer.Text=T("右クリックメニューに「Zed Typst で開く」を追加","Add “Open with Zed Typst” to the right-click menu");
+        explorer.Visible=!ready||(!repair&&!Manager.Integrated&&state.tabs);
+        explorer.Enabled=job==null;
+        if(ready)explorer.Checked=!repair&&!Manager.Integrated&&state.tabs&&Manager.ExplorerMenuEnabled();
         choose.Text=T("Zed.exe を選択…","Select Zed.exe…");
         here.Text=T("今の Zed を置き換える","Replace existing Zed");
         language.Text=I18n.English?"日本語":"English";
@@ -153,6 +171,7 @@ internal sealed class SetupForm:Form {
         if(!ready)ShowChoice();
     }
     void ShowChoice(){
+        explorer.Enabled=!here.Checked&&job==null;
         status.Text=!here.Checked?T("今の Zed と設定はそのまま残ります。","Your current Zed and its settings stay in place."):
             editor==null?T("置き換える公式 Zed の Zed.exe を選択してください。","Select the installed Zed.exe to replace."):
             T("設定と拡張機能を引き継ぎます。","Your settings and extensions will be copied.")+Environment.NewLine+editor;
@@ -180,6 +199,7 @@ internal sealed class SetupForm:Form {
             ShowChoice();
         }
         job=Manager.StartInstall(folder.Text.Trim(),here.Checked,repair||forceRepair,editor,returnToCurrent);
+        explorer.Enabled=false;
         fix.Enabled=remove.Enabled=current.Enabled=false;
         separate.Enabled=choose.Enabled=manage.Enabled=folder.Enabled=browse.Enabled=here.Enabled=action.Enabled=language.Enabled=false;
         status.Text=T("確認中…","Checking…");
@@ -204,7 +224,12 @@ internal sealed class SetupForm:Form {
         fix.Enabled=remove.Enabled=current.Enabled=true;
         separate.Enabled=choose.Enabled=manage.Enabled=folder.Enabled=browse.Enabled=here.Enabled=action.Enabled=language.Enabled=true;
         progress.Visible=false;
+        bool addMenu=code==0&&!ready&&separate.Checked&&explorer.Checked;
         RefreshPage();
+        if(addMenu&&ready&&!repair&&!Manager.Integrated){
+            Safe(()=>Manager.Maintain("explorer-on"));
+            RefreshPage();
+        }
         if(code==20)status.Text=T("別の更新処理が進行中です。","Another update is running.");
         else if(note!=null&&(note.error||!ready||Manager.Pending))status.Text=note.text;
         else if(code!=0)status.Text=T("インストールできませんでした。","Installation failed.");
@@ -218,6 +243,11 @@ internal sealed class SetupForm:Form {
             if(!String.IsNullOrEmpty(installed)){
                 if(!I18n.English||action.Text!="Install"||folder.ReadOnly||!browse.Visible||manage.Visible)
                     throw new Exception("Incorrect initial Setup state");
+                if(!explorer.Visible||!explorer.Enabled||explorer.Checked)throw new Exception("Explorer must be opt-in");
+                here.Checked=true;
+                if(explorer.Enabled)throw new Exception("Explorer enabled for replacement");
+                separate.Checked=true;
+                if(!explorer.Enabled)throw new Exception("Explorer disabled for separate installation");
                 Size before=ClientSize;
                 WindowState=FormWindowState.Minimized;
                 File.Copy(installed,Path.Combine(Manager.Root,"state.json"));
@@ -228,14 +258,14 @@ internal sealed class SetupForm:Form {
                     throw new Exception("Incorrect installed Setup state");
                 File.WriteAllText(Path.Combine(Manager.Root,"layout.txt"),"Setup restore "+ClientSize);
             }
-            if(Manager.Integrated&&(!manage.Visible||manage.Text!=T("公式 Zed に戻す","Restore official Zed")||
+            if(Manager.Integrated&&(explorer.Visible||!manage.Visible||manage.Text!=T("公式 Zed に戻す","Restore official Zed")||
                 (repair&&action.Text!=T("再インストール","Reinstall"))))throw new Exception("Recovery choices missing");
             if(ready&&!repair&&(!fix.Visible||!remove.Visible||current.Visible!=Manager.State().usePrevious))
                 throw new Exception("Maintenance actions missing");
             if(Environment.GetEnvironmentVariable("ZTM_TEST_LEGACY")=="1"&&
                 (!repair||manage.Visible||action.Text!=T("更新","Update")))throw new Exception("Missing legacy update action");
             foreach(Control control in Controls)
-                if(control.Visible&&!ClientRectangle.Contains(control.Bounds))throw new Exception("Clipped "+control.Text);
+                if(control.Visible&&!ClientRectangle.Contains(control.Bounds))throw new Exception("Clipped "+control.Text+" "+control.Bounds+" in "+ClientSize);
             using(var img=new Bitmap(Width,Height)){
                 DrawToBitmap(img,new Rectangle(0,0,Width,Height));
                 img.Save(Path.Combine(Manager.Root,"setup.png"));
