@@ -3,7 +3,7 @@
 use super::*;
 use gpui::{Global, PromptLevel};
 use std::{path::Path, sync::atomic::AtomicBool};
-use ui::{Checkbox, ToggleState};
+use ui::{Checkbox, TintColor, ToggleState, Tooltip};
 use workspace::MultiWorkspace;
 
 actions!(
@@ -80,6 +80,29 @@ impl Installation {
 
     fn t(&self, en: &'static str, ja: &'static str) -> &'static str {
         if self.japanese { ja } else { en }
+    }
+
+    fn restart_button(&self, id: &'static str) -> Button {
+        Button::new(id, self.t("Restart to Update", "再起動して更新"))
+            .style(ButtonStyle::Tinted(TintColor::Accent))
+            .start_icon(
+                Icon::new(IconName::RotateCw)
+                    .size(IconSize::Small)
+                    .color(Color::Accent),
+            )
+            .tooltip(|_, cx| {
+                let i = cx.global::<Installation>();
+                let target = version(i.active());
+                let text = if target.is_empty() {
+                    i.t("Restart Zed Typst", "Zed Typst を再起動").to_owned()
+                } else if i.japanese {
+                    format!("Zed Typst {target} で再起動")
+                } else {
+                    format!("Restart with Zed Typst {target}")
+                };
+                Tooltip::simple(text, cx)
+            })
+            .on_click(|_, w, cx| after_exit("restart", w, cx))
     }
 
     fn refresh(&mut self) {
@@ -463,9 +486,9 @@ fn title(cx: &mut App) -> AnyElement {
         .into_any_element();
     }
     if i.ready() && !i.working {
-        return Button::new("typst-restart", i.t("Restart to update", "再起動して更新"))
+        return i
+            .restart_button("typst-restart")
             .label_size(LabelSize::Small)
-            .on_click(|_, w, cx| after_exit("restart", w, cx))
             .into_any_element();
     }
     if i.feedback.is_some() {
@@ -493,10 +516,12 @@ fn controls(cx: &mut App) -> AnyElement {
     } else {
         i.notice.clone()
     };
-    let check_label = if ready {
-        t("Restart to update", "再起動して更新")
+    let update_button = if ready {
+        i.restart_button("typst-update")
     } else {
-        t("Check for Updates", "更新を確認")
+        Button::new("typst-update", t("Check for Updates", "更新を確認"))
+            .style(ButtonStyle::Filled)
+            .on_click(|_, w, cx| check(w, cx))
     };
     let enabled = i.state["auto"] == true;
     let active = i.state["tabs"] == true;
@@ -520,12 +545,7 @@ fn controls(cx: &mut App) -> AnyElement {
                 .justify_between()
                 .gap_2()
                 .child(Label::new(format!("Zed Typst {}", i.version)))
-                .child(
-                    Button::new("typst-update", check_label)
-                        .style(ButtonStyle::Filled)
-                        .disabled(busy || !active)
-                        .on_click(|_, w, cx| check(w, cx)),
-                ),
+                .child(update_button.disabled(busy || !active)),
         )
         .when(!status.is_empty(), |p| {
             p.child(Label::new(status).size(LabelSize::Small).color(if i.error {
