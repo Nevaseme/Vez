@@ -17,7 +17,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Zed Typst")]
 #endif
 [assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.9.8.0")]
+[assembly: AssemblyVersion("2.9.9.0")]
 // csc.exe does not emit this attribute automatically. Let Windows negotiate TLS.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 

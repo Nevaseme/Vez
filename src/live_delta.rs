@@ -535,7 +535,7 @@ impl Hint {
                 .iter()
                 .take(8)
                 .chain(self.right.iter().take(8))
-                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．'))
+                .all(|c| c.is_alphanumeric() || matches!(c, '、' | '。' | '，' | '．' | ',' | '.'))
     }
 
     // Some helpers take one quoted row per argument and split it at '|'.
@@ -608,6 +608,17 @@ impl Hint {
             if !quoted_row {
                 left.truncate(16);
                 right.truncate(16);
+            }
+        }
+        // Inline math may share a baseline and touch the prose without a
+        // gap. Its delimiters have no glyphs, and the formula can use a
+        // different alphabet. Keep both lookups on the cursor's side of
+        // that boundary, including when we reuse a cached line.
+        if !quoted_row {
+            for side in [&mut left, &mut right] {
+                if let Some(end) = side.iter().position(|&c| c == '$') {
+                    side.truncate(end);
+                }
             }
         }
         Self {
@@ -2047,6 +2058,58 @@ mod tests {
         let word = hit.words.first().expect("long run");
         assert!(word.chars().count() <= 64);
         assert_eq!(word.chars().nth(hit.offset), text.chars().nth(70));
+    }
+
+    #[test]
+    fn inline_math_cannot_displace_adjacent_prose() {
+        // Tinymist reports one span origin. A formula can touch the last
+        // glyph of a sentence and share its baseline, even across fonts.
+        let before = "観測図1.2の星の明るさを記録する。";
+        let after = "次に望遠鏡を調整した。";
+        let formula = "$k=2$";
+        let source = format!("{before}{formula}{after}");
+        let start = 15.;
+        let n = before.chars().count();
+        let mut sheet = Sheet {
+            epoch: Arc::new(()),
+            index: 2,
+            total: 3,
+            size: (500., 300.),
+            leaves: Vec::new(),
+        };
+        for (x, y, text) in [
+            (start, 30., before),
+            (start + n as f32 * 10., 30., "𝑘"),
+            (start, 44., "2"),
+            (start + 10., 44., after),
+        ] {
+            sheet.leaves.push(Leaf {
+                at: Entry { x, y, id: [1; 16] },
+                text: Some(Arc::new(test_line(text))),
+            });
+        }
+        for (first, len, origin) in [
+            (0, n, (2, start, 30.)),
+            (
+                n + formula.len(),
+                after.chars().count(),
+                (2, start + 10., 44.),
+            ),
+        ] {
+            let mut cached: Option<Anchor> = None;
+            for i in 0..len {
+                let col = first + i;
+                let byte = source.char_indices().nth(col).unwrap().0;
+                let hint = Hint::new(source[..byte].chars().rev(), source[byte..].chars());
+                let expected = (2, origin.1 + i as f32 * 10., origin.2);
+                let hit = sheet.locate(origin, &hint, col as u32);
+                assert_eq!(hit.as_ref().map(|v| v.0), Some(expected), "column {col}");
+                if let Some(anchor) = &cached {
+                    assert_eq!(anchor.moved(&hint, col as u32), Some(expected));
+                }
+                cached = hit.map(|v| v.1);
+            }
+        }
     }
 
     #[test]

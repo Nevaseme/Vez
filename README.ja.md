@@ -16,6 +16,6 @@
 
 Markdown でも **F8** で LaTeX 記法の数式をプレビューできます。
 
-更新の確認と[公式 Zed への復元](docs/guide.ja.md#公式-zed-に戻す)は、エディタの設定（**Ctrl+,**）で **Zed Typst** を開いて行えます。
+更新は **☰ → Check for Updates** または **Help → Check for Updates** で確認できます。[公式 Zed に戻す](docs/guide.ja.md#公式-zed-に戻す)には、設定（**Ctrl+,**）で **Zed Typst** を開きます。
 
 [ビルド手順](docs/build.ja.md) ・ [GPL-3.0-or-later](LICENSE)

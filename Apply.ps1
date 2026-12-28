@@ -194,6 +194,16 @@ $about='crates/zed/src/zed.rs'
 $body=Add-At (Read-Original $about) '            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();' ($lf+'            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);')
 Write-IfDifferent $about ($body.Replace('title: Some("About Zed".into()),','title: Some("About Zed Typst".into()),'))
 $menus='crates/zed/src/zed/app_menus.rs'
-Write-IfDifferent $menus ((Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Zed Typst",'))
+$body=(Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Zed Typst",')
+# The compact menu shows only the first (Zed) menu. Keep its entry and
+# expose the same action under Help when the Windows menu bar is expanded.
+$help=@'
+            name: "Help".into(),
+            disabled: false,
+            items: vec![
+'@
+$check='                MenuItem::action("Check for Updates", auto_update::Check),'
+if (($body.Split([string[]]@($check),[StringSplitOptions]::None)).Length -ne 2) { throw 'Review upstream update menu items' }
+Write-IfDifferent $menus (Add-At $body ($help.Replace([string][char]13,'')) ($lf+$check))
 Write-Host "Applied Typst and Markdown previews to $Source"
 & "$PSScriptRoot\builder\DrawIcon.ps1" -IconPath "$Source\crates\zed\resources\windows\app-icon-dev.ico" -PngPath "$Source\crates\zed\resources\app-icon-dev.png"

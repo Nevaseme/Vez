@@ -454,7 +454,13 @@ fn after_exit(op: &'static str, window: &mut Window, cx: &mut App) {
 fn title(cx: &mut App) -> AnyElement {
     let i = cx.global::<Installation>();
     if i.checking && i.feedback.is_some() {
-        return ui::UpdateButton::checking().into_any_element();
+        return ui::UpdateButton::new(
+            IconName::LoadCircle,
+            i.t("Checking for Updates…", "更新を確認中…"),
+        )
+        .icon_animate(true)
+        .disabled(true)
+        .into_any_element();
     }
     if i.ready() && !i.working {
         return Button::new("typst-restart", i.t("Restart to update", "再起動して更新"))
@@ -490,7 +496,7 @@ fn controls(cx: &mut App) -> AnyElement {
     let check_label = if ready {
         t("Restart to update", "再起動して更新")
     } else {
-        t("Check for updates", "更新を確認")
+        t("Check for Updates", "更新を確認")
     };
     let enabled = i.state["auto"] == true;
     let active = i.state["tabs"] == true;
