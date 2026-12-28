@@ -43,10 +43,12 @@ struct Glyph {
 #[derive(Clone)]
 struct Run {
     text: String,
+    // One entry per source scalar. A ligature shares its measured origin.
     glyphs: Vec<Glyph>,
     end: f32,
     style: Option<[u8; 12]>,
     aligned: bool,
+    joined: bool,
 }
 enum Node {
     Group(Vec<Entry>),
@@ -137,11 +139,14 @@ impl<'a> Body<'a> {
         }
         let text = self.string(content, limit)?;
         let glyphs = self.array(content + 8, 20, limit, 4096)?;
-        if text.is_empty() || glyphs.len() / 20 != text.chars().count() {
+        let count = text.chars().count();
+        let physical = glyphs.len() / 20;
+        let joined = count != physical;
+        if physical == 0 || !(physical..=4096).contains(&count) || (joined && !text.is_ascii()) {
             return None;
         }
         let mut end = 0f32;
-        let mut result = Vec::with_capacity(glyphs.len() / 20);
+        let mut result = Vec::with_capacity(physical);
         let mut decimal = true;
         let mut binary = true;
         let last = glyphs.end;
@@ -187,10 +192,14 @@ impl<'a> Body<'a> {
             key[8..].copy_from_slice(&self.0[shape + 24..shape + 28]);
             Some(key)
         })();
+        if joined {
+            result = Run::ligature_positions(text.as_bytes(), &result)?;
+        }
         Some(Run {
             text: text.into(),
             glyphs: result,
-            aligned: decimal || (binary && end <= 4096.),
+            aligned: !joined && (decimal || (binary && end <= 4096.)),
+            joined,
             end,
             style,
         })
@@ -702,6 +711,39 @@ impl Hint {
     }
 }
 impl Run {
+    // The wire provides advances and glyph ids but no reliable caret stops
+    // within a ligature. Accept complete standard Latin f-ligatures only.
+    // Partial substitutions or conflicting ids leave the run unindexed.
+    fn ligature_positions(mut text: &[u8], glyphs: &[Glyph]) -> Option<Vec<Glyph>> {
+        let mut positions = Vec::with_capacity(text.len());
+        // One small table on the stack for ASCII and five additional clusters.
+        const ASCII: usize = 128;
+        let mut ids = [0; ASCII + 5];
+        for glyph in glyphs {
+            let (key, n) = match text {
+                [] | [b'f', b'f', b'f', ..] => return None,
+                [b'f', b'f', b'i', ..] => (ASCII, 3),
+                [b'f', b'f', b'l', ..] => (ASCII + 1, 3),
+                [b'f', b'f', ..] => (ASCII + 2, 2),
+                [b'f', b'i', ..] => (ASCII + 3, 2),
+                [b'f', b'l', ..] => (ASCII + 4, 2),
+                [c, ..] if c.is_ascii() => (*c as usize, 1),
+                _ => return None,
+            };
+            if ids[key] == 0 {
+                if glyph.id == 0 || ids.contains(&glyph.id) {
+                    return None;
+                }
+                ids[key] = glyph.id;
+            } else if ids[key] != glyph.id {
+                return None;
+            }
+            positions.extend(std::iter::repeat_n(glyph.clone(), n));
+            text = &text[n..];
+        }
+        text.is_empty().then_some(positions)
+    }
+
     fn offset(&self, hint: &Hint) -> Result<Option<(usize, f32)>, ()> {
         let count = self.glyphs.len();
         if count < 3 || self.text.chars().count() != count {
@@ -862,7 +904,11 @@ impl Sheet {
         {
             return None;
         }
-        let index = run.glyphs.iter().rposition(|g| g.x <= dx).unwrap_or(0);
+        let mut index = run.glyphs.iter().rposition(|g| g.x <= dx).unwrap_or(0);
+        // A reverse click belongs to the start of the shared glyph.
+        while run.joined && index > 0 && run.glyphs[index - 1].x == run.glyphs[index].x {
+            index -= 1;
+        }
         run.text
             .chars()
             .nth(index)
@@ -1252,6 +1298,10 @@ fn group_pos(group: &str) -> Option<(i32, i32)> {
     Some(position(x.parse().ok()?, y.parse().ok()?))
 }
 fn read_glyphs<'a>(group: &'a str, run: &Run, ids: &mut Dictionary<'a>) -> Option<()> {
+    // Shared cursor positions must never become duplicate SVG outlines.
+    if run.joined {
+        return None;
+    }
     let (_, mut uses) = group.split_once(")\">")?;
     for (letter, g) in run.text.chars().zip(&run.glyphs) {
         if letter == ' ' {
@@ -1273,6 +1323,9 @@ fn read_glyphs<'a>(group: &'a str, run: &Run, ids: &mut Dictionary<'a>) -> Optio
 }
 fn write_group(group: &str, run: &Run, ids: &Dictionary<'_>) -> Option<String> {
     use std::fmt::Write as _;
+    if run.joined {
+        return None;
+    }
     let (prefix, _) = group.split_once(")\">")?;
     let mut s = format!("{prefix})\">");
     for (letter, g) in run.text.chars().zip(&run.glyphs) {
@@ -1610,6 +1663,10 @@ mod tests {
         let mut dictionary = HashMap::new();
         read_glyphs(group, &run, &mut dictionary).unwrap();
         assert_eq!(write_group(group, &run, &dictionary).unwrap(), group);
+        let joined = joined_run("afia").unwrap();
+        let mut joined_ids = Dictionary::from([(1, "gA"), (2, "gB")]);
+        assert!(read_glyphs(group, &joined, &mut joined_ids).is_none());
+        assert!(write_group(group, &joined, &joined_ids).is_none());
         assert!(write_group(group, &test_line("abc"), &dictionary).is_none());
         assert!(
             read_glyphs(
@@ -2016,6 +2073,71 @@ mod tests {
         let trailer = body.len() - 36;
         array(&mut body, trailer, 152, 2);
         body
+    }
+
+    // Three physical glyphs, with a potentially joined middle glyph.
+    fn joined_run(text: &str) -> Option<Run> {
+        let mut body = text.as_bytes().to_vec();
+        let base = body.len();
+        body.extend(text_body());
+        array(&mut body, base + 112, 0, base as i32);
+        word(&mut body, base + 40, 13.5f32.to_bits() as i32);
+        Body(&body).text(base + 172, base + 152)
+    }
+
+    #[test]
+    fn joined_letters_share_one_real_position_without_shifting_other_words() {
+        for cluster in ["ff", "fi", "fl", "ffi", "ffl"] {
+            let text = format!("a{cluster}a");
+            let run = joined_run(&text).unwrap();
+            assert_eq!(run.end, 33.5);
+            assert!(!run.aligned);
+            let sheet = Sheet {
+                epoch: Arc::new(()),
+                index: 0,
+                total: 1,
+                size: (100., 100.),
+                leaves: vec![Leaf {
+                    at: Entry {
+                        x: 10.,
+                        y: 20.,
+                        id: [1; 16],
+                    },
+                    text: Some(Arc::new(run)),
+                }],
+            };
+            let hint = |i| Hint::new(text[..i].chars().rev(), text[i..].chars());
+            let origin = (0, 10., 20.);
+            let (_, anchor) = sheet.locate(origin, &hint(0), 0).unwrap();
+            let xs = std::iter::once(10.)
+                .chain(std::iter::repeat_n(20., cluster.len()))
+                .chain([33.5, 43.5]);
+            for (i, x) in xs.enumerate() {
+                let expected = (0, x, 20.);
+                let hit = sheet.locate(origin, &hint(i), i as u32).unwrap();
+                assert_eq!(hit.0, expected);
+                assert_eq!(anchor.moved(&hint(i), i as u32), Some(expected));
+            }
+            assert_eq!(sheet.nearby(27., 17.).offset, 1);
+            assert_eq!(sheet.nearby(35., 17.).offset, text.len() - 1);
+        }
+    }
+
+    #[test]
+    fn ambiguous_or_inconsistent_clusters_do_not_create_coordinates() {
+        assert!(joined_run("aba").unwrap().aligned);
+        assert!(joined_run("fif").unwrap().aligned);
+        for text in [
+            "abcd",
+            "afib",
+            "fifi",
+            "afifa",
+            "afffa",
+            "a\u{301}ba",
+            "a\u{200d}ba",
+        ] {
+            assert!(joined_run(text).is_none(), "{text:?}");
+        }
     }
 
     // Put the translated group on page three, outside the initial window.
@@ -2497,6 +2619,7 @@ mod tests {
             text: text.into(),
             style: None,
             aligned: true,
+            joined: false,
             end: text.chars().count() as f32 * 10.,
             glyphs: text
                 .chars()
