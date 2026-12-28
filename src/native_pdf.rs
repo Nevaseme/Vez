@@ -1089,7 +1089,9 @@ impl Live {
                         },
                     )
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        let (owner, window) = v.origin.clone();
+                        let Some((owner, window)) = v.origin.clone() else {
+                            return;
+                        };
                         let file = file.clone();
                         cx.defer(move |cx| {
                             window

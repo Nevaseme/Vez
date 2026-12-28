@@ -57,6 +57,24 @@ Draft と Low RAM は **Ctrl+, → General → Vez** で非表示にできます
 
 Markdown ファイルでも **F8** でプレビューが開きます。数式は LaTeX 記法で、文中では `$x^2$` のように書きます。独立した数式は前後の行に `$$` を置きます。
 
+## 執筆ツール
+
+保存先のある原稿を開き、**Ctrl+Shift+P** で **vez: writing tools** を検索します。Typst プレビューでは **… → Writing tools…** からも開けます。新規作成は **vez: new document**、手元の PDF を別タブで読むには **vez: open pdf** を使います。
+
+| やりたいこと | 操作 |
+| --- | --- |
+| 文献を引用する | **Citations and bibliography** でプロジェクトの BibTeX を検索します。章を分けている場合は先に **F8** で全体をプレビューします。**Open cited PDF** で関連する PDF を開けます。 |
+| 表や画像を入れる | **Insert or edit table** で表を作成します。この機能で作成した表は、コードを直接変更するまでは再編集できます。コピーした画像の挿入は **Ctrl+Alt+V** です。 |
+| 数式や記述を直す | LaTeX の式を選択して **Convert LaTeX math selection** を使います。分数や平方根などに対応します。**Fix at cursor** は関数名や括弧などの修正候補を表示します。 |
+| コメントや修正案を渡す | 本文を選択して **Review comments and suggestions** を開きます。原稿と隣の `*.vez-review.json` を一緒に渡します。修正案は適用後に原稿を保存し、確認済みにします。 |
+| 以前の文章に戻す | **Save or recover draft** で差分を確認してから復元します。自動記録を有効にすると、このセッション中は未保存の変更を60秒ごとに確認し、この PC に平文で保存します。 |
+| 発表・提出する | 保存してから **Present saved document** で全画面表示、**Export pages or source archive** で PNG、SVG、選択したファイルの ZIP を作成します。 |
+| Markdown のノートをたどる | **Markdown notes** で見出しや強調を確認しながら編集します。**Links and backlinks** でリンク元や参照切れを調べます。 |
+
+**DOI / arXiv** を押すと入力した識別子を doi.org に送信します。**Zotero** は同じ PC で起動中の Zotero のローカル API を使います。綴りの確認には Windows の対応言語の辞書が必要です。
+
+`.tex` と `.qmd` は保存して **F8** を押します。別途インストールした LaTeX または Quarto を使います。Quarto は原稿内のコードを実行することがあるため、信頼できるプロジェクトでのみ許可してください。
+
 ## インストールと更新
 
 インストール後は Setup を削除できます。スタートメニューから **Vez** を開き、**Ctrl+, → Vez** で更新やインストールの設定を変更します。**日本語** でこの項目と Setup の言語を切り替えられます。

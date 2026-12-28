@@ -310,6 +310,12 @@ impl Preview {
             } else {
                 "References"
             }));
+        if check {
+            top = top.child(
+                Button::new("check-library", "Uncited works")
+                    .on_click(cx.listener(|p, _, win, cx| p.tool("writing-uncited", win, cx))),
+            );
+        }
         top = top
             .child(
                 Button::new("inspect-again", "Refresh")

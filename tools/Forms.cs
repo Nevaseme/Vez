@@ -100,7 +100,12 @@ namespace TypstTools {
             AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,BackgroundColor=Color.White,
             AllowUserToOrderColumns=true,BorderStyle=BorderStyle.FixedSingle,RowHeadersWidth=54};
         readonly CheckBox header=new CheckBox{Text="先頭行を見出しにする",Checked=true,AutoSize=true,Margin=new Padding(10,10,0,0)};
-        public TableForm(string dir):base("表を挿入"){
+        readonly GridEdit model;
+        readonly TextBox title=new TextBox{Width=176},label=new TextBox{Width=105};
+        readonly ComboBox stroke=new ComboBox{Width=62,DropDownStyle=ComboBoxStyle.DropDownList};
+        readonly ComboBox align=new ComboBox{Width=82,DropDownStyle=ComboBoxStyle.DropDownList};
+        public TableForm(string dir,GridEdit data=null):base(data==null?"表を挿入":"Edit table"){
+            model=data;
             directory=dir;
             Add(TopBar,"CSV / TSV を開く",Import);
             Add(TopBar,"貼り付け",Paste);
@@ -135,6 +140,28 @@ namespace TypstTools {
             grid.CellFormatting+=(s,e)=>{if(e.RowIndex==0&&header.Checked)e.CellStyle.BackColor=Color.FromArgb(221,243,238);};
             header.CheckedChanged+=(s,e)=>grid.Invalidate();
             Populate(new List<string[]>{new string[3],new string[3],new string[3]});
+            if(data!=null){
+                title.Text=data.caption;label.Text=data.label;header.Checked=data.header;
+                stroke.Items.AddRange(new[]{"0","0.5","1","1.5","2"});stroke.SelectedItem=data.rule;
+                align.Items.AddRange(new[]{"auto","left","center","right"});align.SelectedItem=data.align;
+                TopBar.SetFlowBreak(header,true);
+                TopBar.Controls.AddRange(new Control[]{Caption("Caption"),title,Caption("Label"),label,Caption("Stroke (pt)"),stroke,align});
+                Add(TopBar,"Header color",()=>{using(var d=new ColorDialog())if(d.ShowDialog()==DialogResult.OK){
+                    data.fill=(d.Color.ToArgb()&0xffffff).ToString("X6");grid.Invalidate();}});
+                Add(TopBar,"Merge selection",()=>{
+                    var cells=grid.SelectedCells.Cast<DataGridViewCell>().ToList();
+                    Program.Check(cells.Count>1,"Select a rectangle first.");
+                    var rect=new[]{cells.Min(c=>c.RowIndex),cells.Min(c=>c.OwningColumn.DisplayIndex),cells.Max(c=>c.RowIndex),cells.Max(c=>c.OwningColumn.DisplayIndex)};
+                    Program.Check(cells.Count==(rect[2]-rect[0]+1)*(rect[3]-rect[1]+1),"Select a rectangle.");
+                    data.merges.Add(rect);
+                    try{Code();}catch{data.merges.Remove(rect);throw;}
+                    Status.Text="Merged ranges: "+data.merges.Count;
+                });
+                Add(TopBar,"Clear merges",()=>{data.merges.Clear();Status.Text="No merged cells";});
+                if(data.rows!=null)Populate(data.rows);
+                grid.AllowUserToOrderColumns=false;
+                grid.CellFormatting+=(s,e)=>{if(e.RowIndex==0&&data.fill.Length>0)e.CellStyle.BackColor=ColorTranslator.FromHtml("#"+data.fill);};
+            }
             Status.Text="セルを選んで Ctrl+V で貼り付け。列見出しをドラッグして移動。";
         }
         void NewColumn(){
@@ -189,7 +216,11 @@ namespace TypstTools {
             Program.Check(rows.Count>0,"データを入力してください。");
             return rows;
         }
-        string Code(){return Tables.Table(Values(),header.Checked);}
+        string Code(){
+            if(model==null)return Tables.Table(Values(),header.Checked);
+            model.rows=Values();model.header=header.Checked;model.caption=title.Text;model.label=label.Text.Trim();
+            model.rule=stroke.Text;model.align=align.Text;return model.Source();
+        }
     }
 
     internal sealed class ImageForm:ToolForm {

@@ -966,7 +966,7 @@ impl Preview {
                             let view = cx.new(|cx| {
                                 let mut view = Live::new(
                                     Some(session.clone()), path, port, Some(ready),
-                                    this.follow, origin, None, cx,
+                                    this.follow, Some(origin), None, cx,
                                 );
                                 if let Some(old) = &this.live {
                                     old.update(cx, |old, _| view.take_display(old));

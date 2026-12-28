@@ -1,12 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        static void WritingCases(string root,string file,string pdf){
+            var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
+            var edit=Writing.Json.Deserialize<Dictionary<string,object>>(w.Insert("測定"));
+            Assert((int)edit["start"]==10&&(int)edit["end"]==13&&(string)edit["text"]=="測定","UTF-8 replacement range");
+            var emoji=new Writing{text="A🧪B"};
+            var changed=Writing.Json.Deserialize<Dictionary<string,object>>(emoji.Edit(0,4,"A🧬B"));
+            Assert((int)changed["start"]==1&&(int)changed["end"]==5&&(string)changed["text"]=="🧬","emoji edit");
+            Assert(emoji.Edit(0,4,emoji.text)==null,"unchanged edit");
+            Assert(Corrections.Suggest("#strnog[abc]",4,new string[0]).Contains("#strong[abc]"),"function correction");
+            Assert(Corrections.Suggest("#strong[abc",0,new string[0]).Contains("#strong[abc]"),"delimiter");
+            Assert(Corrections.Suggest("@fig-tset",2,new[]{"fig-test"}).Contains("@fig-test"),"label correction");
+            Assert(Corrections.Suggest("$x + y",2,new string[0]).Contains("$x + y$"),"whole equation");
+            Assert(Corrections.Suggest("$πD$",2,new string[0]).Contains("$π D$"),"Greek multiplication");
+            bool rejected=false;try{Formula.Convert(@"\ce{X}");}catch(InvalidDataException){rejected=true;}
+            Assert(rejected,"unknown macros");
+            var grid=new GridEdit{rows=Tables.Parse("A,B,C\n\"1,2\",,3",','),caption="数値",label="tab-a",fill="EAF0FF",align="center"};
+            grid.merges.Add(new[]{1,0,1,1});
+            string generated=grid.Source(),body="前文\n"+generated+"\n後文";
+            int a,b;
+            var restored=GridEdit.At(body,body.IndexOf("#figure"),out a,out b);
+            Assert(restored.Source()==generated&&body.Substring(a,b-a)==generated,"grid round trip");
+            restored.rows[1][0]="42";
+            string revised=body.Remove(a,b-a).Insert(a,restored.Source());
+            Assert(revised.StartsWith("前文\n")&&revised.EndsWith("\n後文")&&revised.Contains("\"42\""),"table replacement");
+            rejected=false;try{GridEdit.At(body.Replace("1,2","1,3"),body.IndexOf("#figure"),out a,out b);}catch(InvalidDataException){rejected=true;}
+            Assert(rejected,"manual table edits");
+            var sample=Path.Combine(root,"generated.typ");
+            Writing.Create(sample,revised+"\n\n"+String.Join("\n\n",new[]{@"\frac{a}{b}",@"\sqrt{x^2+y^2}",@"\int_0^1 x^2 \, dx"}.Select(t=>"$ "+Formula.Convert(t)+" $")));
+            Assert(File.Exists(Manuscript.Compile(sample,root,false,true)),"table and math compilation");
+            foreach(var kind in new[]{"実験レポート","卒業論文","Lab report","Report","Thesis","Slides"}){
+                string draft=Path.Combine(root,kind+".typ");Writing.Create(draft,Documents.Template(kind));
+                Assert(File.Exists(Manuscript.Compile(draft,root,false,true)),"template "+kind);
+            }
+            foreach(var kind in new[]{"png","svg"}){
+                string dir=Path.Combine(root,kind);
+                Documents.Pages(file,root,dir,kind);
+                Assert(Directory.GetFiles(dir,"*."+kind).Length==2,"export "+kind);
+            }
+            using(var book=new NativePdf.Book(pdf)){
+                Assert(book.Count==2&&book.Text(0).Contains("Main"),"PDF reading");
+                using(var bmp=book.Page(1,500,650))Assert(bmp.Width>100&&bmp.Height>100,"presentation render");
+            }
+            var bib=Path.Combine(root,"refs.bib");
+            var first=Library.Parse("@article{ito, title = {Test {A}}, doi={10.1234/xyz}, year=2025, file={private.pdf} }").Single();
+            Assert(Library.Append(bib,first)=="ito"&&!File.ReadAllText(bib).Contains("private.pdf"),"import");
+            var second=Library.Parse("@article{alias, title={Other}, doi={https://doi.org/10.1234/XYZ}}").Single();
+            Assert(Library.Append(bib,second)=="ito","DOI match");
+            Assert(Library.Append(bib,Library.Parse("@article{ito, title={Other}}").Single())=="ito-2","key conflict");
+            Assert(Library.Parse(Writing.Read(bib)).Count()==2,"no duplicates");
+            string archive=Path.Combine(root,"sources.zip");
+            Documents.Archive(archive,root,new[]{sample,bib});
+            using(var zip=new System.IO.Compression.ZipArchive(File.OpenRead(archive)))
+                Assert(zip.Entries.Count==2&&zip.GetEntry("refs.bib")!=null,"archive");
+            rejected=false;
+            try{Documents.Archive(Path.Combine(root,"bad.zip"),root,new[]{Path.Combine(root,"..","outside.typ")});}catch(InvalidDataException){rejected=true;}
+            Assert(rejected,"archive path");
+            var comment=new Remark{quote="beta",at=0};
+            Assert(comment.Locate("a beta")==2&&comment.Locate("a beta beta")<0&&comment.Locate("deleted")<0,"review target drift");
+            var repeated="first value, next value";
+            var anchored=new Remark{quote="value",at=6,document=Program.Hash(repeated),context=Remark.ContextAt(repeated,6,5)};
+            Assert(anchored.Locate(repeated)==6&&anchored.Locate("next value")<0,"review does not switch occurrences");
+            History.Save(file,"one");History.Save(file,"one");
+            Assert(Directory.GetFiles(History.DirectoryFor(file)).Length==1,"deduplicate draft");
+            Assert(History.Diff("x\nold","x\nnew").Contains("+ new"),"draft compare");
+            w.text="[[second]] [[absent]]";w.file=Path.Combine(root,"first.md");
+            Writing.Create(w.file,w.text);Writing.Create(Path.Combine(root,"second.md"),"[[first]]");
+            var links=Notes.Links(w);
+            Assert(links.Count==3&&links.Keys.Any(k=>k.StartsWith("Backlink")),"links and backlinks");
+            using(var notes=new Notes(w))using(var review=new Review(w))using(var library=new Library(w))
+            using(var table=new TableForm(root,grid))using(var viewer=new Reader(pdf,false)){
+                Assert(notes.Controls.Count>0&&review.Controls.Count>0&&library.Controls.Count>0&&table.Controls.Count>0&&viewer.Controls.Count>0,"writing forms");
+            }
+            Console.WriteLine("PASS citations, tables, edits, math, templates, PDF, PNG, SVG, ZIP, review, drafts and notes");
+        }
+
         internal static void Run(string dir){
             var root=Directory.CreateDirectory(Path.Combine(dir,"論文 テスト")).FullName;
             var chapter=Path.Combine(root,"章 1.typ");
@@ -47,6 +123,7 @@ namespace TypstTools {
             var pdf=Manuscript.Compile(file,root,false,false);
             Assert(File.Exists(pdf)&&File.ReadAllBytes(pdf).Take(4).SequenceEqual(new byte[]{37,80,68,70}),"PDF");
             Assert(Manuscript.Compile(file,root,false,false)==pdf,"Cache miss");
+            WritingCases(root,file,pdf);
             var exported=Path.Combine(root,"export.pdf");
             Program.ExportPdf(pdf,exported);
             Program.ExportPdf(pdf,exported);

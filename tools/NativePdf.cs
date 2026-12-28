@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 namespace TypstTools {
     // PDFium runs in this short-lived helper. No scripting, external file
     // callbacks, forms, shell launches or PDF actions are enabled.
-    internal static class NativePdf {
+    internal static partial class NativePdf {
         const string Dll="pdfium.dll";
         [DllImport(Dll)] static extern void FPDF_InitLibrary();
         [DllImport(Dll)] static extern void FPDF_DestroyLibrary();

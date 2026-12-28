@@ -57,6 +57,24 @@ Select text and review the proposed change. **Apply and save** writes the change
 
 Press **F8** in a Markdown file. Use LaTeX notation between single dollar signs for inline math, such as `$x^2$`. For display math, put `$$` on separate lines above and below the equation.
 
+## Writing tools
+
+Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or **… → Writing tools…** in the Typst preview. To start from a template, run **vez: new document**. To read a local PDF in a separate tab, run **vez: open pdf**.
+
+| Task | Steps |
+| --- | --- |
+| Cite a paper | Search project BibTeX files in **Citations and bibliography**. For a chapter, preview the full document with **F8** first. Use **Open cited PDF** to read a linked paper. |
+| Add a table or image | **Insert or edit table** can reopen tables created by this tool until you edit their code by hand. Press **Ctrl+Alt+V** to paste an image as a figure. |
+| Correct a formula or typo | Select LaTeX math and choose **Convert LaTeX math selection** for common expressions such as fractions and roots. Use **Fix at cursor** for suggestions on function names, delimiters and labels. |
+| Share feedback | Select text and open **Review comments and suggestions**. Share the adjacent `*.vez-review.json` file with the source. Save applied changes before resolving a comment. |
+| Recover a draft | Use **Save or recover draft** to compare and restore text. Optional session snapshots check for unsaved changes every 60 seconds and store plain text on this PC. |
+| Present or submit | Save first, then choose **Present saved document** for full screen or **Export pages or source archive** for PNG, SVG or a ZIP of selected files. |
+| Navigate Markdown notes | Use **Markdown notes** to edit with styled headings and emphasis. **Links and backlinks** shows incoming links and missing targets. |
+
+**DOI / arXiv** sends the identifier you enter to doi.org. **Zotero** requires the local API in Zotero running on this PC. Spelling suggestions require a supported Windows dictionary.
+
+For `.tex` and `.qmd`, save and press **F8**. Install LaTeX or Quarto separately. Only allow trusted projects to render, as Quarto can run code from the document.
+
 ## Installation and updates
 
 You can delete Setup after installation. Launch **Vez** from Start. Press **Ctrl+,** and open **Vez** to manage updates and installation. **日本語** switches the language for these controls and Setup.

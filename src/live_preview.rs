@@ -213,7 +213,7 @@ struct CursorTarget {
 }
 
 pub(super) struct Live {
-    origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
+    origin: Option<(WeakEntity<Preview>, gpui::AnyWindowHandle)>,
     window: Option<gpui::AnyWindowHandle>,
     viewport: Bounds<Pixels>,
     dark: bool,
@@ -449,7 +449,7 @@ impl Live {
         port: u16,
         ready: Option<smol::channel::Sender<()>>,
         follow: bool,
-        origin: (WeakEntity<Preview>, gpui::AnyWindowHandle),
+        origin: Option<(WeakEntity<Preview>, gpui::AnyWindowHandle)>,
         edit: Option<smol::channel::Sender<String>>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1603,7 +1603,9 @@ impl Live {
         {
             // Zed opens window/showDocument in the active pane. Finish the mouse
             // dispatch and restore the source pane before asking for the jump.
-            let (preview, owner) = self.origin.clone();
+            let Some((preview, owner)) = self.origin.clone() else {
+                return;
+            };
             let view = cx.weak_entity();
             cx.defer(move |cx| {
                 owner
@@ -1771,9 +1773,10 @@ impl Render for Live {
         if self.last_bar != Some(bar) {
             self.reading_page.store(page - 1, Ordering::Relaxed);
             self.last_bar = Some(bar);
-            let owner = self.origin.0.clone();
+            let owner = self.origin.as_ref().map(|x| x.0.clone());
             let id = cx.entity_id();
             cx.defer(move |cx| {
+                let Some(owner) = owner else { return };
                 owner
                     .update(cx, |p, cx| {
                         if p.live.as_ref().is_some_and(|v| v.entity_id() == id) {
@@ -1789,9 +1792,11 @@ impl Render for Live {
             self.visible = true;
             self.refresh(cx);
             if self.follow && self.ready.get_mut().is_none() {
-                let owner = self.origin.0.clone();
+                let owner = self.origin.as_ref().map(|x| x.0.clone());
                 cx.defer(move |cx| {
-                    owner.update(cx, |p, cx| p.schedule_sync(cx)).ok();
+                    if let Some(owner) = owner {
+                        owner.update(cx, |p, cx| p.schedule_sync(cx)).ok();
+                    }
                 });
             }
         }
@@ -1868,7 +1873,9 @@ impl Render for Live {
                 .color(Color::Error)
                 .tooltip(ui::Tooltip::text(issue.detail.clone()))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    let (owner, window) = v.origin.clone();
+                    let Some((owner, window)) = v.origin.clone() else {
+                        return;
+                    };
                     let issue = at.clone();
                     cx.defer(move |cx| {
                         window

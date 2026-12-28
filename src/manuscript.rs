@@ -250,19 +250,22 @@ impl Index {
                 }
                 K::LineComment | K::BlockComment | K::Text => {
                     let part = &src.text[n.range()];
-                    for (i, _) in part.match_indices("TODO") {
+                    for (i, word) in part
+                        .match_indices("TODO")
+                        .chain(part.match_indices("FIXME"))
+                    {
                         if self.issues.len() >= LIMIT {
                             self.incomplete = true;
                             break;
                         }
                         if part[..i].ends_with(char::is_alphanumeric)
-                            || part[i + 4..].starts_with(char::is_alphanumeric)
+                            || part[i + word.len()..].starts_with(char::is_alphanumeric)
                         {
                             continue;
                         }
                         self.issues.push((
                             src.at(n.offset() + i),
-                            short(part[i..].lines().next().unwrap_or("TODO")),
+                            short(part[i..].lines().next().unwrap_or(word)),
                         ));
                     }
                 }
@@ -284,12 +287,37 @@ impl Index {
                             .push(src.at(n.offset()));
                     }
                 }
-                K::FuncCall
-                    if n.children()
-                        .next()
-                        .is_some_and(|i| i.leaf_text() == "bibliography") =>
-                {
-                    self.bibliography = true
+                K::FuncCall => {
+                    let Some(name) = n.children().next() else {
+                        continue;
+                    };
+                    let problem = match name.leaf_text().as_str() {
+                        "bibliography" => {
+                            self.bibliography = true;
+                            None
+                        }
+                        "todo" => Some("Review TODO"),
+                        "highlight" => Some("Review highlighted passage"),
+                        "figure"
+                            if n.children()
+                                .find(|c| c.kind() == K::Args)
+                                .is_some_and(|args| {
+                                    !args.children().any(|a| {
+                                        a.kind() == K::Spread
+                                            || (a.kind() == K::Named
+                                                && a.children()
+                                                    .next()
+                                                    .is_some_and(|k| k.leaf_text() == "caption"))
+                                    })
+                                }) =>
+                        {
+                            Some("Check figure or table without a caption")
+                        }
+                        _ => None,
+                    };
+                    if let Some(msg) = problem {
+                        self.issues.push((src.at(n.offset()), msg.to_string()));
+                    }
                 }
                 _ => {}
             }
@@ -1044,6 +1072,20 @@ mod tests {
         assert_eq!(hover_key("text ".chars().rev(), "formula".chars()), None);
     }
     #[test]
+    fn submission_checks_skip_examples() {
+        let base = std::env::temp_dir().join(format!("vez-check-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("sample.typ");
+        std::fs::write(&file,"// FIXME names\n#let todo(x) = x\n#todo[one]\n#highlight[two]\n#figure(rect())\n#figure(rect(),caption:[ok])\n`#figure(rect())`\n// #highlight[no]\n#figure(..opts)").unwrap();
+        let idx = Index::build(&base, file.clone(), Default::default()).unwrap();
+        assert_eq!(
+            idx.issues.iter().map(|(p, _)| p.row).collect::<Vec<_>>(),
+            [0, 2, 3, 4]
+        );
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(base).unwrap();
+    }
+    #[test]
     fn figures_equations_tables_uses_and_unsaved_chapters() {
         let base = std::env::temp_dir().join(format!("zt-index-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
@@ -1071,7 +1113,7 @@ mod tests {
         assert_eq!(idx.entries[0].title, "実験結果");
         assert_eq!(idx.uses["plot"].len(), 2);
         assert_eq!(idx.uses["plot"][0].row, 1);
-        assert_eq!(idx.issues.len(), 4, "{:?}", idx.issues);
+        assert_eq!(idx.issues.len(), 5, "{:?}", idx.issues);
         assert!(idx.issues.iter().any(|(_, s)| s.contains("<table>")));
         assert!(idx.issues.iter().any(|(_, s)| s.contains("@unknown")));
         std::fs::write(

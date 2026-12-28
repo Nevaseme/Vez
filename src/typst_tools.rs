@@ -42,10 +42,7 @@ async fn run_tool(
     force: bool,
 ) -> Result<String> {
     let exe = application_dir()?.join("TypstTools.exe");
-    ensure!(
-        exe.is_file(),
-        "TypstTools.exe is missing. Reinstall Vez."
-    );
+    ensure!(exe.is_file(), "TypstTools.exe is missing. Reinstall Vez.");
     let output = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)
         .arg(kind)
@@ -176,6 +173,264 @@ fn update_edit_command(cx: &mut App) {
     }
 }
 
+actions!(
+    vez,
+    [
+        WritingTools,
+        Cite,
+        OpenReferencePdf,
+        OpenPdf,
+        NewDocument,
+        FixSelection,
+        ConvertLatexMath,
+        EditTable,
+        PasteFigure,
+        Review,
+        SpellCheck,
+        ExportDocument,
+        Present,
+        PreviewSavedDocument,
+        MarkdownNotes,
+        LinksAndBacklinks,
+        Recovery,
+    ]
+);
+
+macro_rules! writing_actions {
+    ($ws:ident) => {{
+        macro_rules! bind {
+            ($name:ty, $tool:literal) => {
+                $ws.register_action(|ws, _: &$name, win, cx| {
+                    let ed = ws
+                        .item_for_action(win, cx)
+                        .and_then(|i| i.act_as::<Editor>(cx));
+                    writing_command(ws, ed, $tool, win, cx);
+                });
+            };
+        }
+        bind!(WritingTools, "writing");
+        bind!(Cite, "cite");
+        bind!(OpenReferencePdf, "reference");
+        bind!(OpenPdf, "reader");
+        bind!(NewDocument, "new");
+        bind!(FixSelection, "fix");
+        bind!(ConvertLatexMath, "math");
+        bind!(EditTable, "grid");
+        bind!(PasteFigure, "paste");
+        bind!(Review, "review");
+        bind!(SpellCheck, "spell");
+        bind!(ExportDocument, "export");
+        bind!(Present, "present");
+        bind!(PreviewSavedDocument, "external");
+        bind!(MarkdownNotes, "notes");
+        bind!(LinksAndBacklinks, "links");
+        bind!(Recovery, "recovery");
+    }};
+}
+
+// Snapshot only on explicit requests. Helpers receive text through a pipe,
+// never on the command line. Accept a single bounded edit against its version.
+async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
+    use smol::io::{AsyncReadExt, AsyncWriteExt};
+    use std::process::Stdio;
+    let exe = application_dir()?.join("TypstTools.exe");
+    let mut child = util::command::new_command(&exe)
+        .current_dir(exe.parent().context("Missing app directory")?)
+        .arg("writing")
+        .arg(mode)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut input = child.stdin.take().context("Missing input pipe")?;
+    input.write_all(&serde_json::to_vec(&payload)?).await?;
+    drop(input);
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .context("Missing output pipe")?
+        .take(64 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .await?;
+    ensure!(child.status().await?.success(), "Writing tool failed");
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    let reply: Value = serde_json::from_slice(&bytes)?;
+    if let Some(msg) = reply["error"].as_str() {
+        anyhow::bail!("{msg}")
+    }
+    Ok(reply)
+}
+
+fn writing_command(
+    ws: &mut Workspace,
+    ed: Option<Entity<Editor>>,
+    mode: &'static str,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let detached = matches!(mode, "new" | "reader");
+    let mut payload = Value::Null;
+    let mut guard = None;
+    if !detached {
+        let Some(ed) = ed else {
+            ws.show_error(anyhow::anyhow!("Open a document first."), cx);
+            return;
+        };
+        let Some(buffer) = ed.read(cx).buffer().read(cx).as_singleton() else {
+            return;
+        };
+        let b = buffer.read(cx);
+        let Some(path) = b.file().and_then(|f| f.as_local()).map(|f| f.abs_path(cx)) else {
+            ws.show_error(
+                anyhow::anyhow!("Save the file before using writing tools."),
+                cx,
+            );
+            return;
+        };
+        let root = match workspace_root(ws.project(), &path, cx) {
+            Ok(v) => v,
+            Err(e) => {
+                ws.show_error(e, cx);
+                return;
+            }
+        };
+        if buffer.read(cx).len() > 8 * 1024 * 1024 || ed.read(cx).selections.count() != 1 {
+            ws.show_error(
+                anyhow::anyhow!("Use one selection in a file up to 8 MiB."),
+                cx,
+            );
+            return;
+        }
+        let b = buffer.read(cx);
+        let version = b.version();
+        let dirty = b.is_dirty();
+        let text = b.text();
+        let range = ed.update(cx, |editor, cx| {
+            let snap = editor.display_snapshot(cx);
+            editor
+                .selections
+                .newest::<editor::MultiBufferOffset>(&snap)
+                .range()
+        });
+        let (start, end) = (range.start.0, range.end.0);
+        if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            return;
+        }
+        let main = ws
+            .items_of_type::<Preview>(cx)
+            .next()
+            .and_then(|p| {
+                let p = p.read(cx);
+                if p.root == buffer
+                    || p.research
+                        .catalog
+                        .as_ref()
+                        .is_some_and(|c| c.index.contains(&path))
+                {
+                    path_of(&p.root, cx)
+                } else {
+                    None
+                }
+            })
+            .filter(|p| p.starts_with(&root));
+        let dirty_files: Vec<_> = ws
+            .project()
+            .read(cx)
+            .opened_buffers(cx)
+            .into_iter()
+            .filter_map(|v| {
+                v.read(cx)
+                    .is_dirty()
+                    .then(|| v.read(cx).file()?.as_local().map(|f| f.abs_path(cx)))
+                    .flatten()
+            })
+            .filter(|p| p.starts_with(&root))
+            .collect();
+        payload = json!({"file":path,"root":root,"text":text,"start":text[..start].encode_utf16().count(),
+            "end":text[..end].encode_utf16().count(),"dirty":dirty,"dirtyFiles":dirty_files,"main":main});
+        guard = Some((ed.downgrade(), buffer, version, path));
+    }
+    cx.spawn_in(win, async move |ws, cx| {
+        let res = writing_request(mode, payload).await;
+        let result: Result<()> = async {
+            let reply = res?;
+            if reply.is_null() {
+                return anyhow::Ok(());
+            }
+            if let Some(enabled) = reply["autosave"].as_bool() {
+                if let Some((_, buffer, _, path)) = guard {
+                    ws.update(cx, |_, cx| draft_timer(enabled, buffer, path, cx))?;
+                }
+            } else if let Some(target) = reply["pdf"].as_str() {
+                let file = PathBuf::from(target);
+                ensure!(
+                    file.is_absolute()
+                        && file
+                            .extension()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("pdf")),
+                    "Invalid PDF"
+                );
+                ws.update_in(cx, |ws, win, cx| ReadingTab::open(ws, file, win, cx))?;
+            } else if let Some(target) = reply["open"].as_str() {
+                let path = PathBuf::from(target);
+                ensure!(
+                    path.is_absolute()
+                        && path.extension().is_some_and(|e| matches!(
+                            e.to_str(),
+                            Some("typ" | "md" | "tex" | "qmd" | "markdown")
+                        )),
+                    "Invalid document"
+                );
+                ws.update_in(cx, |ws, win, cx| {
+                    ws.open_abs_path(path, Default::default(), win, cx)
+                })?
+                .await?;
+            } else if let (Some((ed, buffer, version, path)), Some(edit)) =
+                (guard, reply["text"].as_str())
+            {
+                let start = usize::try_from(reply["start"].as_u64().context("Invalid edit")?)?;
+                let end = usize::try_from(reply["end"].as_u64().context("Invalid edit")?)?;
+                ws.update_in(cx, |_, _, cx| {
+                    let ed = ed.upgrade().context("Document closed")?;
+                    let b = buffer.read(cx);
+                    ensure!(
+                        ed.read(cx).buffer().read(cx).as_singleton().as_ref() == Some(&buffer)
+                            && b.file()
+                                .and_then(|f| f.as_local())
+                                .map(|f| f.abs_path(cx))
+                                .as_ref()
+                                == Some(&path)
+                            && b.version() == version
+                            && !b.has_conflict()
+                            && !b.read_only()
+                            && !ed.read(cx).read_only(cx),
+                        "The document changed. Reopen the tool and review the current text."
+                    );
+                    let text = b.text();
+                    ensure!(
+                        start <= end && text.is_char_boundary(start) && text.is_char_boundary(end),
+                        "Invalid edit range"
+                    );
+                    buffer.update(cx, |b, cx| {
+                        b.edit([(start..end, edit.to_owned())], None, cx)
+                    });
+                    anyhow::Ok(())
+                })??;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(err) = result {
+            ws.update(cx, |ws, cx| ws.show_error(err, cx)).ok();
+        }
+    })
+    .detach();
+}
+
 fn tools_init(cx: &mut App) {
     cx.observe_new(|ws: &mut Workspace, window, _cx| {
         if window.is_none() {
@@ -202,6 +457,7 @@ fn tools_init(cx: &mut App) {
                 });
             };
         }
+        writing_actions!(ws);
         tool!(InsertTable, "table");
         tool!(OptimizeImage, "image");
         tool!(DocumentOutline, "outline");
@@ -430,7 +686,13 @@ impl Preview {
         if let (Some(ws), Some(editor)) = (self.workspace.upgrade(), editor) {
             win.focus(&editor.focus_handle(cx), cx);
             cx.defer_in(win, move |_, win, cx| {
-                ws.update(cx, |ws, cx| run_editor_tool(ws, editor, kind, win, cx))
+                ws.update(cx, |ws, cx| {
+                    if let Some(mode) = kind.strip_prefix("writing-") {
+                        writing_command(ws, Some(editor), mode, win, cx);
+                    } else {
+                        run_editor_tool(ws, editor, kind, win, cx);
+                    }
+                })
             });
         }
     }
@@ -691,7 +953,10 @@ impl Preview {
                             ("refs", "Figures, tables & equations"),
                             ("check", "Check document"),
                             ("table", "Insert table"),
+                            ("writing-grid", "Edit table…"),
                             ("image", "Insert image"),
+                            ("writing-cite", "Citations…"),
+                            ("writing-writing", "Writing tools…"),
                         ] {
                             let target = owner.clone();
                             menu = menu.entry(title, None, move |w, c| {
@@ -965,7 +1230,7 @@ impl Preview {
                                 0,
                                 None,
                                 false,
-                                origin,
+                                Some(origin),
                                 (mode == Mode::Edit).then_some(tx),
                                 cx,
                             )
@@ -1016,4 +1281,149 @@ impl Preview {
         }));
         cx.notify();
     }
+}
+
+// Reading a paper doesn't replace the preview session or start a compiler.
+struct ReadingTab {
+    path: PathBuf,
+    view: Entity<Live>,
+    focus: FocusHandle,
+}
+impl ReadingTab {
+    fn reader(path: PathBuf, cx: &mut App) -> Entity<Live> {
+        cx.new(|cx| Live::new(None, path, 0, None, false, None, None, cx))
+    }
+    fn open(ws: &mut Workspace, path: PathBuf, win: &mut Window, cx: &mut Context<Workspace>) {
+        let existing = ws.items_of_type::<Self>().find(|v| v.read(cx).path == path);
+        if let Some(existing) = existing {
+            ws.activate_item(&existing, true, true, win, cx);
+            return;
+        }
+        let origin = ws.active_pane().clone();
+        let pane = ws.adjacent_pane_of(&origin, win, cx);
+        let view = Self::reader(path.clone(), cx);
+        let item = cx.new(|cx| Self {
+            path,
+            view,
+            focus: cx.focus_handle(),
+        });
+        pane.update(cx, |pane, cx| {
+            pane.add_item(Box::new(item), true, true, None, win, cx)
+        });
+    }
+}
+impl EventEmitter<()> for ReadingTab {}
+impl Focusable for ReadingTab {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+impl Item for ReadingTab {
+    type Event = ();
+    fn tab_content_text(&self, _: usize, _: &App) -> SharedString {
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+            .into()
+    }
+    fn deactivated(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.view.update(cx, |v, _| v.hide());
+    }
+}
+impl Render for ReadingTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = h_flex()
+            .px_2()
+            .gap_1()
+            .child(
+                Button::new("pdf-find", "Find").on_click(
+                    cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.find(cx))),
+                ),
+            )
+            .child(Button::new("pdf-page", "Go to page").on_click(
+                cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.enter_page(cx))),
+            ))
+            .child(
+                Button::new("pdf-out", "−").on_click(cx.listener(|this, _, _, cx| {
+                    this.view.update(cx, |v, cx| v.zoom(1. / 1.2, None, cx))
+                })),
+            )
+            .child(Button::new("pdf-in", "+").on_click(
+                cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.zoom(1.2, None, cx))),
+            ))
+            .child(
+                Button::new("pdf-reload", "Reload").on_click(cx.listener(|this, _, _, cx| {
+                    this.view = Self::reader(this.path.clone(), cx);
+                    cx.notify()
+                })),
+            );
+        v_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if key.modifiers.control && matches!(key.key.as_str(), "f" | "g") {
+                    this.view.update(cx, |v, cx| {
+                        if key.key == "f" {
+                            v.find(cx)
+                        } else {
+                            v.enter_page(cx)
+                        }
+                    });
+                    cx.stop_propagation();
+                }
+            }))
+            .child(bar)
+            .child(self.view.clone())
+    }
+}
+
+// Explicitly enabled for a single open document. No per-keystroke observer.
+#[derive(Default)]
+struct DraftTimers(std::collections::BTreeMap<PathBuf, Task<()>>);
+impl gpui::Global for DraftTimers {}
+fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Context<Workspace>) {
+    if cx.try_global::<DraftTimers>().is_none() {
+        cx.set_global(DraftTimers::default());
+    }
+    cx.global_mut::<DraftTimers>().0.remove(&path);
+    if !enabled {
+        return;
+    }
+    let buffer = buffer.downgrade();
+    let file = path.clone();
+    let task = cx.spawn(async move |ws, cx| {
+        let mut last = None;
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(60))
+                .await;
+            let Ok(Some((version, text))) = ws.update(cx, |ws, cx| {
+                let b = buffer.upgrade()?;
+                let value = b.read(cx);
+                let version = value.version();
+                if value.file()?.as_local()?.abs_path(cx) != file || value.len() > 8 * 1024 * 1024 {
+                    return None;
+                }
+                let next =
+                    (value.is_dirty() && last.as_ref() != Some(&version)).then(|| value.text());
+                workspace_root(ws.project(), &file, cx).ok()?;
+                Some((version, next))
+            }) else {
+                break;
+            };
+            if let Some(text) = text {
+                match writing_request("snapshot", json!({"file":file,"text":text})).await {
+                    Ok(_) => last = Some(version),
+                    Err(e) => {
+                        ws.update(cx, |ws, cx| ws.show_error(e, cx)).ok();
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    cx.global_mut::<DraftTimers>().0.insert(path, task);
 }

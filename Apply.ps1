@@ -52,7 +52,8 @@ $keys = 'assets/keymaps/default-windows.json'
 $stock = (Read-Original $keys).TrimEnd()
 if (!$stock.EndsWith(']') -or !$stock.Substring(0,$stock.Length-1).TrimEnd().EndsWith(',')) { throw 'Unexpected Windows keymap' }
 $previewKeys = @'
-  {"context":"Editor && extension == typ","bindings":{"ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
+  {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
+  {"context":"Editor && extension == typ","bindings":{"ctrl-alt-v":"vez::PasteFigure","ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
   {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"ctrl-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
 ]
 '@
