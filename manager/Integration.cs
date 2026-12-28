@@ -95,8 +95,8 @@ internal static partial class Manager {
 #else
         return MessageBox.Show(InstallPath+"\n\n"+I18n.T(
             "Zed を終了してください。公式版をバックアップし、設定と拡張機能をコピーして Zed Typst に置き換えます。公式版に戻すときに、変更を引き継ぐか選べます。続けますか？",
-            "Close Zed first. Manager will back up Zed, copy your settings and extensions, and replace the editor. When restoring Zed you can choose whether to keep your changes. Continue?"),
-            "Zed Typst Manager",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+            "Close Zed first. Back up Zed, copy its settings and extensions and replace it with Zed Typst? You can keep your changes when restoring Zed."),
+            "Zed Typst",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
 #endif
     }
     static void CheckPaths(){

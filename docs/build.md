@@ -29,7 +29,7 @@ python builder/core.py check-package
 ./tests/Install.ps1
 ```
 
-The package is in `out/release`. To build just Setup and Manager, run `./builder/Build-Manager.ps1`.
+The package is in `out/release`. To build Setup and the update helper, run `./builder/Build-Manager.ps1`. Keep the helper's filename `Zed-Typst-Manager.exe` for compatibility with existing installations.
 
 ## Distribution
 
@@ -37,4 +37,4 @@ The package is in `out/release`. To build just Setup and Manager, run `./builder
 
 [Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.
 
-The editor changes, Manager and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Manager](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.
+The editor changes, Setup, update helper and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Setup and the update helper](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.

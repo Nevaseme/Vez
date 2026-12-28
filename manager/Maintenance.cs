@@ -85,7 +85,6 @@ internal static partial class Manager {
             File.Delete(record);
         }catch(Exception e){WriteLog("Tinymist path: "+e.Message);}
     }
-#if !SETUP
     static void UnregisterApp(){
         if(AppKey==null)return;
         using(var key=Registry.CurrentUser.OpenSubKey(AppKey)){
@@ -189,8 +188,8 @@ internal static partial class Manager {
 #if TEST
         if(Environment.GetEnvironmentVariable("ZTM_TEST_UNINSTALL")!="confirm")return 0;
 #else
-        string question=Integrated?I18n.T("公式 Zed に戻し、Zed Typst と Manager を削除しますか？","Restore official Zed and uninstall Zed Typst and Manager?"):
-            I18n.T("Zed Typst と Manager を削除しますか？","Uninstall Zed Typst and Manager?");
+            string question=Integrated?I18n.T("公式 Zed に戻し、Zed Typst を削除しますか？","Restore official Zed and uninstall Zed Typst?"):
+            I18n.T("Zed Typst を削除しますか？","Uninstall Zed Typst?");
         if(MessageBox.Show(question+"\n\n"+I18n.T("原稿、設定、拡張機能は残ります。","Your documents, settings and extensions will be kept."),
             "Zed Typst",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return 0;
 #endif
@@ -213,10 +212,9 @@ internal static partial class Manager {
         RemoveShortcut(false,true);
         RemoveController(Controller,s.current.manager);
         UnregisterApp();
-        foreach(var file in new[]{"state.json","state.json.bak","shortcuts-v1","progress.json","checked","pending"})
+        foreach(var file in new[]{"state.json","state.json.bak","shortcuts-v1","shortcuts-v2","progress.json","checked","pending"})
             File.Delete(Path.Combine(Root,file));
         if(plan.Kept)WriteLog("Uninstall: kept modified or unverified files.");
         return 0;
     }
-#endif
 }

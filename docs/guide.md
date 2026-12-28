@@ -59,22 +59,20 @@ Press **F8** in a Markdown file. Use LaTeX notation between single dollar signs 
 
 ## Installation and updates
 
-Launch **Zed Typst Manager** from Start. Choose **More → 日本語** to change the language.
+You can delete Setup after installation. Launch **Zed Typst** from Start. Press **Ctrl+,** and open **Zed Typst** to manage updates and installation. **日本語** switches the language for these controls and Setup.
 
-- A separate installation has its own settings and extensions. To replace Zed later, close it and choose **More → Maintenance → Replace existing Zed…**. Select `Zed.exe` if needed.
+- A separate installation has its own settings and extensions. To replace Zed later, choose **Replace existing Zed…** and select the official `Zed.exe`.
 - Replacement backs up Zed and copies settings, key bindings, themes, tasks, snippets and extensions from the default profile. Linked development extensions are skipped. Typst support is bundled.
-- If you replaced Zed before 2.6.1, close it and choose **More → Maintenance → Import settings from Zed…** to copy your preferences.
+- If you replaced Zed before 2.6.1, choose **Import Zed settings…** to copy your preferences.
 
-You can delete Setup after installation. Keep Manager installed. Automatic updates check at launch and every six hours while the editor or Manager is open. If the connection fails, Manager retries after 15 minutes, then after an hour, then every six hours. Restart the editor to use an update.
+Automatic updates check at launch and about every six hours while the editor is open. Use **Check for updates** to check manually. Select **Restart to update** or keep working until the next launch. Switching releases with **Choose version…** pauses automatic updates.
 
-For a manual update, use **Check for updates**. If an old downloaded Manager still shows the previous version, open Manager from Start. **More → Versions** lists available releases. Switching versions pauses automatic updates.
-
-If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**.
+Existing installations migrate on update. If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**. If you switch to a version without update controls, choose **Return to newer version** in Setup to use the copy saved on your PC.
 
 ## Restore Zed
 
-If you installed separately, open Zed directly. To change the default shortcut, choose **More → Launch shortcuts → Open official Zed by default**.
+If you installed separately, open Zed directly. If you used **Open official Zed by default…**, choose **Switch to Zed Typst** in Setup to reset your shortcut.
 
-If you replaced Zed, close it and choose **More → Restore official Zed** in Manager before updating or reinstalling Zed separately. When asked about imported settings, **Yes** copies your changes back to Zed, **No** keeps the original settings and **Cancel** stops the restore.
+If you replaced Zed, choose **Settings → Zed Typst → Restore official Zed…** before updating or reinstalling Zed separately. When asked about imported settings, **Yes** copies your changes back to Zed, **No** keeps the original settings and **Cancel** stops the restore.
 
-If Manager is missing, run the [latest Setup](../README.md) again. For repair or removal, close the editor and open **Windows Settings → Apps → Installed apps → Zed Typst**. Uninstall restores a replaced Zed first and keeps your documents and settings.
+If the editor cannot start, run the [latest Setup](../README.md) or open **Windows Settings → Apps → Installed apps → Zed Typst → Modify** to repair or restore it. Uninstall restores a replaced Zed first and keeps your documents and settings.

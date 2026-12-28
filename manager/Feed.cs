@@ -128,9 +128,9 @@ internal static class Feed {
         return Json<Release[]>(Fetch("?per_page=25&page="+page));
     }
     public static string Label(Release release){
-        var m=Regex.Match(release.name??"",@"\bManager\s+(\d+\.\d+\.\d+)");
+        var m=Regex.Match(release.name??"",@"\b(?:Manager|Zed Typst)\s+(\d+\.\d+\.\d+)");
         var v=Tag.Match(release.tag_name);
-        return (m.Success?"Manager "+m.Groups[1].Value+"  ·  ":"")+"Zed "+v.Groups[1].Value+"  ·  r"+v.Groups[2].Value;
+        return (m.Success?"Zed Typst "+m.Groups[1].Value+"  ·  ":"")+"Zed "+v.Groups[1].Value+"  ·  r"+v.Groups[2].Value;
     }
     static Asset ValidatedAsset(Release release,string name){
         var file=release.assets.SingleOrDefault(a=>a.name==name);

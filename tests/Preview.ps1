@@ -28,6 +28,7 @@ $deps
 #[path = "../../src/live_pages.rs"] mod live_pages;
 #[path = "../../src/preview_root.rs"] mod preview_root;
 #[path = "../../src/preview_options.rs"] mod preview_options;
+#[path = "../../src/update_schedule.rs"] mod update_schedule;
 #[path = "../../src/manuscript.rs"] mod manuscript;
 #[path = "../../src/math_raster.rs"] mod raster;
 #[path = "../../src/math_delimiters.rs"] mod delimiters;

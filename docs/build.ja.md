@@ -29,7 +29,7 @@ python builder/core.py check-package
 ./tests/Install.ps1
 ```
 
-出力先は `out/release` です。Setup と Manager だけをビルドする場合は `./builder/Build-Manager.ps1` を実行します。
+出力先は `out/release` です。Setup と更新プログラムだけをビルドする場合は `./builder/Build-Manager.ps1` を実行します。旧版から更新できるように、更新プログラムのファイル名は `Zed-Typst-Manager.exe` のままにしてください。
 
 ## 配布
 
@@ -37,4 +37,4 @@ python builder/core.py check-package
 
 [Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。
 
-エディタの変更、Manager、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Manager](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。
+エディタの変更、Setup、更新プログラム、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Setup と更新プログラム](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。

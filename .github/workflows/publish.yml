@@ -168,20 +168,20 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           **[Download Zed-Typst-Setup.exe](https://github.com/Nevaseme/zed-typst/releases/latest/download/Zed-Typst-Setup.exe)**
 
-          Choose **Install as a separate editor** to keep your current Zed, or **Replace existing Zed** to use its shortcuts. Manager can restore the original. Press F8 to preview a document. [Setup and restore instructions](https://github.com/Nevaseme/zed-typst#readme)
+          Choose **Install as a separate editor** to keep your current Zed, or **Replace existing Zed** to use its shortcuts. Restore Zed from **Settings → Zed Typst**. Press F8 to preview a document. [Setup and restore instructions](https://github.com/Nevaseme/zed-typst#readme)
 
           Windows x64 · GPL-3.0-or-later and bundled third-party licenses. Corresponding sources are in the two source archives and this tag.
 
           **[Zed-Typst-Setup.exe をダウンロード](https://github.com/Nevaseme/zed-typst/releases/latest/download/Zed-Typst-Setup.exe)**
 
-          「日本語」を押し、今の Zed を残す場合は「別のエディタとして追加する」、今と同じショートカットで使う場合は「今の Zed を置き換える」を選びます。元の Zed は Manager から復元できます。原稿で F8 を押すとプレビューが開きます。
+          「日本語」を押し、今の Zed を残す場合は「別のエディタとして追加する」、今と同じショートカットで使う場合は「今の Zed を置き換える」を選びます。元の Zed は **設定 → Zed Typst** から復元できます。原稿で F8 を押すとプレビューが開きます。
 
           [使い方](https://github.com/Nevaseme/zed-typst/blob/main/README.ja.md) · Windows x64
 
           対応ソースは editor-sources.zip、dependency-sources.zip とこのタグのソースに収録しています。GPL-3.0-or-later および同梱の第三者ライセンスが適用されます。
           NOTES
           echo "[Build scripts / ビルド手順](https://github.com/$GH_REPO/tree/$(jq -r .builderCommit BUILD.json)/builder)" >> "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Zed Typst Manager $manager · Zed $version" --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Zed Typst $manager · Zed $version" --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
           id=$(gh api "repos/$GH_REPO/releases?per_page=100" | jq -er --arg tag "$TAG" '.[] | select(.tag_name==$tag and .draft==true) | .id')
           [[ "$id" =~ ^[0-9]+$ ]]
           gh api "repos/$GH_REPO/releases/$id" > "$RUNNER_TEMP/remote.json"

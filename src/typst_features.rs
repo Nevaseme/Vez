@@ -16,6 +16,9 @@ pub struct Features {
 }
 impl gpui::Global for Features {}
 
+pub struct Installation(pub fn(&mut App) -> AnyElement);
+impl gpui::Global for Installation {}
+
 fn directory() -> Option<std::path::PathBuf> {
     Some(
         std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -69,6 +72,7 @@ pub(crate) fn render(
             "Select text or a numbered equation in the PDF to edit the Typst source.",
         ),
     ];
+    let installation = cx.try_global::<Installation>().map(|i| i.0);
     v_flex()
         .id("typst-preferences")
         .size_full()
@@ -78,6 +82,7 @@ pub(crate) fn render(
         .gap_4()
         .overflow_y_scroll()
         .track_scroll(scroll)
+        .children(installation.map(|render| render(cx)))
         .child(Label::new("Typst preview"))
         .children(
             options

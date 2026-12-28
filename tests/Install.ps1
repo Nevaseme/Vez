@@ -69,7 +69,7 @@ function Assert-SingleManager {
 }
 function Invoke-Client([string]$Mode,[int]$Expected=0,[string]$Destination="",[string]$Editor=""){
     $sw=[Diagnostics.Stopwatch]::StartNew()
-    $program=if($Mode -in 'install','install-here','setup-repair'){$setup}else{$exe}
+    $program=if($Mode -in 'install','install-here','setup-repair','setup-current'){$setup}else{$exe}
     $arguments="--$Mode"
     if($Destination){$arguments+=' "'+$Destination+'"'}
     if($Editor){$arguments+=' "'+$Editor+'"'}
@@ -149,18 +149,42 @@ $before.PSObject.Properties.Remove("installDir")
 $before |ConvertTo-Json -Depth 8|Set-Content -LiteralPath "$env:ZTM_TEST_ROOT\state.json" -Encoding utf8NoBOM
 if(!$before.tabs -or !$before.auto -or $before.current.tag -ne $tag){throw 'Wrong installed version'}
 $shell=New-Object -ComObject WScript.Shell
-foreach($path in 'Desktop\Zed Typst.lnk','Programs\Zed Typst.lnk','Programs\Zed Typst Manager.lnk'){
+$legacyLink="$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk"
+if(Test-Path -LiteralPath $legacyLink){throw 'Unexpected Manager entry'}
+foreach($path in 'Desktop\Zed Typst.lnk','Programs\Zed Typst.lnk'){
     $shortcut="$env:ZTM_TEST_ROOT\$path"
     if(!(Test-Path -LiteralPath $shortcut)){throw "Missing $path"}
     $lnk=$shell.CreateShortcut($shortcut)
-    $editor=$path -notlike '*Manager.lnk'
-    $expected=if($editor){'--launch'}else{'--manager'}
-    $icon=if($editor){'editor.ico'}else{'manager.ico'}
+    $expected='--launch'
+    $icon='editor.ico'
     if($lnk.TargetPath -ne "$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe" -or $lnk.Arguments -ne $expected -or
        $lnk.IconLocation -notlike "*$icon,*" -or !(Test-Path "$env:ZTM_TEST_ROOT\$icon")){throw "Broken $path"}
 }
 Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk" -NewName 'Removed.lnk'
-Write-Output 'PASS direct desktop launch and separate Start menu entries'
+Write-Output 'PASS only editor shortcuts'
+$oldLink=$shell.CreateShortcut($legacyLink)
+$oldLink.TargetPath="$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe"
+$oldLink.Arguments='--manager'
+$oldLink.Save()
+Invoke-Client auto
+if(Test-Path -LiteralPath $legacyLink){throw 'Owned legacy shortcut survived migration'}
+$oldLink=$shell.CreateShortcut($legacyLink)
+$oldLink.TargetPath=$setup
+$oldLink.Arguments='--manager'
+$oldLink.Save()
+Invoke-Client auto
+if(!(Test-Path -LiteralPath $legacyLink)){throw 'Unrelated shortcut removed'}
+Rename-Item -LiteralPath $legacyLink -NewName 'Unrelated.lnk'
+$env:ZTM_TEST_LIST="$test\list.json"
+[IO.File]::WriteAllText($env:ZTM_TEST_LIST,('['+[IO.File]::ReadAllText($env:ZTM_TEST_JSON)+']'))
+$list=Start-Process -FilePath $exe -ArgumentList '--versions','1' -RedirectStandardOutput "$test\versions.json" -WindowStyle Hidden -PassThru -Wait
+if($list.ExitCode -or (Get-Content -Raw "$test\versions.json"|ConvertFrom-Json).items[0].tag -ne $tag){throw 'Editor version list failed'}
+Write-Output 'PASS version history and targeted migration'
+Invoke-Client language
+if([IO.File]::ReadAllText("$env:ZTM_TEST_ROOT\language") -ne 'ja'){throw 'Language did not switch'}
+Invoke-Client language
+Invoke-Client after-exit 0 $list.Id 'restart'
+if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne "$env:ZTM_TEST_ROOT\versions\$($before.current.directory)\app\Zed.exe"){throw 'Restart selected the wrong executable'}
 $first=$before.current.directory
 $tool="$env:ZTM_TEST_ROOT\versions\$first\app\TypstTools.exe"
 if((Get-FileHash -LiteralPath $tool).Hash -ne (Get-FileHash -LiteralPath "$base\out\TypstTools.exe").Hash){
@@ -407,8 +431,7 @@ Invoke-Client tabs
 if((Get-FileHash $profile).Hash -ne $settings){throw 'Changed settings during mode switch'}
 Write-Output 'PASS specific releases, deferred activation, external-change protection, exact restoration'
 
-# Upgrading an older installation creates missing links only once. Opening
-# Manager directly or via its Start menu entry must show the management UI.
+# Legacy entry points and Windows Modify share Setup recovery.
 $env:ZTM_CAPTURE='1'
 $editorLink="$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk"
 $linkHash=(Get-FileHash -LiteralPath $editorLink).Hash
@@ -426,11 +449,10 @@ foreach($mode in 'default','manager','modify'){
     $params=@{FilePath=$exe;WindowStyle='Hidden';PassThru=$true}
     if($mode -ne 'default'){$params.ArgumentList="--$mode"}
     $ui=Start-Process @params
-    if(!$ui.WaitForExit(20000)){$ui.Kill();throw "Manager test timed out: $mode"}
-    if($ui.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\ui.png")){throw "Manager did not open: $mode"}
-    if(Test-Path "$env:ZTM_TEST_ROOT\layout-error.txt"){throw (Get-Content "$env:ZTM_TEST_ROOT\layout-error.txt" -Raw)}
-    if((Test-Path "$env:ZTM_TEST_ROOT\repair-prompt.txt") -ne ($mode -eq 'modify')){throw "Wrong repair prompt: $mode"}
-    Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\ui.png" -NewName "$mode.png"
+    if(!$ui.WaitForExit(20000)){$ui.Kill();throw "Setup test timed out: $mode"}
+    if($ui.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\setup.png")){throw "Setup did not open: $mode"}
+    if(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\layout-error.txt"){throw (Get-Content "$env:ZTM_TEST_ROOT\layout-error.txt" -Raw)}
+    Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\setup.png" -NewName "$mode.png"
     foreach($name in 'edit-pdf','low-ram'){
         if([IO.File]::ReadAllText((Join-Path $features.FullName "$name.off")) -cne 'preserve'){
             throw "Manager changed the editor's $name preference"
@@ -448,9 +470,9 @@ foreach($mode in 'default','manager','modify'){
 if([IO.File]::ReadAllText($keys) -cne $custom){throw 'Custom keybindings overwritten on migration'}
 Write-Output 'PASS upgrade from Typst-only shortcuts and preservation of custom keybindings'
 if($linkHash -ne (Get-FileHash -LiteralPath $editorLink).Hash){throw 'Changed existing shortcut'}
-Write-Output 'PASS both Manager entries and one-time migration'
+Write-Output 'PASS shared Setup recovery and one-time migration'
 
-# Check the opt-in fresh install, with only a Manager link and an existing editor.
+# Custom replacement also needs a stable way to launch after restoration.
 $installed="$env:ZTM_TEST_ROOT\state.json"
 $env:ZTM_TEST_ROOT="$test\first-install"
 $fixture=(New-Item -ItemType Directory "$test\既存のエディタ Zed").FullName+'\Zed.exe'
@@ -471,12 +493,12 @@ if(!(Test-Path $record) -or (Test-Path "$env:ZTM_TEST_ROOT\Zed.original.exe")){t
 if($selected.installDir -ne $destination -or !(Test-Path "$destination\versions\$($selected.current.directory)\app\Zed.exe") -or
     !(Test-Path "$destination\runtime\0.15.14\tinymist.exe") -or (Test-Path "$env:ZTM_TEST_ROOT\versions") -or
     !(Test-Path "$env:ZTM_TEST_ROOT\data\config\settings.json")){throw 'Custom install path not honored'}
-function Assert-ManagerLink {
+function Assert-EditorLink {
     $folder="$env:ZTM_TEST_ROOT\Programs"
-    $name='Zed Typst Manager.lnk'
+    $name='Zed Typst.lnk'
     if(!(Test-Path -LiteralPath "$folder\$name" -PathType Leaf)){
         Get-Content "$env:ZTM_TEST_ROOT\manager.log" -Tail 8 -ErrorAction SilentlyContinue
-        throw 'Missing custom Manager shortcut'
+        throw 'Missing custom editor shortcut'
     }
     # Inspect the saved file through the Windows Shell, including Unicode paths.
     $desktop=New-Object -ComObject Shell.Application
@@ -486,22 +508,22 @@ function Assert-ManagerLink {
         $item=$namespace.ParseName($name)
         $managed=$item.GetLink
         $expected="$destination\Zed-Typst-Manager.exe"
-        if($managed.Path -ne $expected -or $managed.Arguments -cne '--manager' -or
+        if($managed.Path -ne $expected -or $managed.Arguments -cne '--launch' -or
            $managed.WorkingDirectory -ne $destination -or !(Test-Path -LiteralPath $managed.Path -PathType Leaf)){
-            throw "Wrong custom Manager shortcut. Expected '$expected' --manager in '$destination'. Got '$($managed.Path)' '$($managed.Arguments)' in '$($managed.WorkingDirectory)'."
+            throw "Wrong custom editor shortcut. Expected '$expected' --launch in '$destination'. Got '$($managed.Path)' '$($managed.Arguments)' in '$($managed.WorkingDirectory)'."
         }
     }finally{
         foreach($obj in $managed,$item,$namespace,$desktop){
             if($null -ne $obj){[void][Runtime.InteropServices.Marshal]::ReleaseComObject($obj)}
         }
     }
-    Write-Output 'PASS Unicode Manager target, --manager and working directory'
+    Write-Output 'PASS Unicode editor target, --launch and working directory'
 }
-Assert-ManagerLink
+Assert-EditorLink
 Invoke-Client install 1
 if((Read-State).installDir -ne $destination){throw 'Reopening Setup relocated the installation'}
 if(!(Test-Path "$env:ZTM_TEST_ROOT\integration.json") -or (Test-Path "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk") -or
-    !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk")){throw 'Unexpected first-install shortcuts'}
+    (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk")){throw 'Unexpected first-install shortcuts'}
 Assert-SingleManager
 # Setup retrieves only the exact Manager, including when the ZIP is unavailable.
 $savedZip=$env:ZTM_TEST_ZIP
@@ -515,7 +537,7 @@ Invoke-Client setup-repair
 Assert-SingleManager
 $env:ZTM_TEST_ZIP=$savedZip
 if(!(Test-Path "$destination\Zed-Typst-Manager.exe") -or (Read-State).current.directory -ne $selected.current.directory){throw 'Manager-only recovery failed'}
-Assert-ManagerLink
+Assert-EditorLink
 # Restoring the original editor must work offline with no Manager.
 Rename-Item -LiteralPath "$destination\Zed-Typst-Manager.exe" -NewName 'Launcher.hidden'
 $process=Start-Process -FilePath $setup -ArgumentList '--test-restore' -WindowStyle Hidden -Wait -PassThru
@@ -523,7 +545,7 @@ if($process.ExitCode){throw 'Setup failed to restore without Manager'}
 if((Get-FileHash $fixture).Hash -ne $originalHash){throw 'First-install restoration mismatch'}
 Invoke-Client setup-repair
 Assert-SingleManager
-Assert-ManagerLink
+Assert-EditorLink
 $env:ZTM_TEST_ZIP="$files\Zed-Typst-Windows-x64.zip"
 $env:ZTM_TEST_UPDATE=$null
 Set-Feed $tag
@@ -531,8 +553,10 @@ Invoke-Client "select-$tag"
 Assert-SingleManager
 $picked=Read-State
 if($picked.installDir -ne $destination -or !$picked.usePrevious -or $picked.previous.tag -ne $tag -or $picked.current.tag -ne $newTag -or $picked.auto){throw 'Newly downloaded old release replaced the controller'}
-Invoke-Client rollback
-if((Read-State).usePrevious){throw 'Could not return to latest controller'}
+Invoke-Client setup-current
+if((Read-State).usePrevious -or (Read-State).auto){throw 'Setup could not return to the newer release with updates paused'}
+Invoke-Client setup-current 1
+if((Read-State).usePrevious){throw 'Setup selected the older release again'}
 Write-Output 'PASS first-install restore and download of a previously uninstalled version'
 # Simulate loss by renaming only disposable test directories. The original
 # program and the recovery files must be outside both renamed directories.
@@ -560,8 +584,9 @@ Invoke-Client setup-repair
 Assert-SingleManager
 if((Read-State).installDir -ne $destination -or !(Test-Path "$destination\Zed-Typst-Manager.exe") -or
     !(Test-Path "$env:ZTM_TEST_ROOT\integration.json")){throw 'Recovery lost program folder or integration'}
-Invoke-Client official
+Invoke-Client after-exit 0 $list.Id 'official'
 if((Get-FileHash $fixture).Hash -ne $originalHash -or (Test-Path $record)){throw 'Post-reinstall restore mismatch'}
+if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne $fixture){throw 'Restore did not launch the original editor'}
 Write-Output 'PASS reinstall after complete loss of program and profile, exact official restore'
 
 # Use only the synthetic official editor, the TEST Manager and the private
@@ -571,7 +596,7 @@ Assert-Registration $destination
 $env:ZTM_CAPTURE='1'
 Invoke-Client manager
 if(!(Test-Path "$env:ZTM_TEST_ROOT\layout.ok") -or (Test-Path "$env:ZTM_TEST_ROOT\layout-error.txt")){
-    throw 'Missing integrated Manager actions'
+    throw 'Missing integrated recovery actions'
 }
 $env:ZTM_CAPTURE=$null
 Invoke-Client uninstall
@@ -653,7 +678,8 @@ Invoke-Client install
 Assert-SingleManager
 Assert-Registration $env:ZTM_TEST_ROOT
 if((Get-Content -LiteralPath $sample) -ne 'my sample' -or (Get-FileHash $profile).Hash -ne $settings -or
-   !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk")){throw 'Reinstall did not preserve settings and sample'}
+    (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk") -or
+    !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk")){throw 'Reinstall did not preserve settings and sample'}
 
 # Exercise self-removal with an actual mapped image under the disposable root.
 $controller="$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe"

@@ -83,7 +83,7 @@ git -C $Source apply $mathPatch
 if ($LASTEXITCODE) { throw 'Could not apply Markdown preview patch' }
 foreach ($module in @('zed','markdown')) {
     $names = if ($module -eq 'zed') {
-        'pdf_edit.rs','pdf_source.rs','live_preview.rs','live_pages.rs','live_delta.rs','live_glyphs.rs','native_pdf.rs','preview_session.rs','preview_root.rs','preview_actions.rs','manuscript.rs','reference_view.rs'
+        'pdf_edit.rs','pdf_source.rs','live_preview.rs','live_pages.rs','live_delta.rs','live_glyphs.rs','native_pdf.rs','preview_session.rs','preview_root.rs','preview_actions.rs','manuscript.rs','reference_view.rs','updates.rs','update_schedule.rs'
     } else {
         'markdown_math.rs','math_raster.rs','math_delimiters.rs'
     }
@@ -165,12 +165,35 @@ $link=@'
             SettingsPageItem::SubPageLink(SubPageLink {
                 title: "Zed Typst".into(),
                 r#type: Default::default(),
-                description: Some("Preview appearance and PDF modes".into()),
-                search_aliases: &["Typst", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM"],
+                description: Some("Updates, installation and preview options".into()),
+                search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM"],
                 json_path: None, in_json: false, files: USER,
                 render: crate::typst_features::render,
             }),
 '@
-Write-IfDifferent "$settings/page_data.rs" (Add-At (Read-Original "$settings/page_data.rs") '            SettingsPageItem::SectionHeader("General Settings"),' ($lf+$link))
+# Route the existing update action and title bar through the installed updater.
+$pages = Add-At (Read-Original "$settings/page_data.rs") '            SettingsPageItem::SectionHeader("General Settings"),' ($lf+$link)
+$pages = Add-At $pages '    fn auto_update_section()' ('    #[cfg(not(target_os = "windows"))]'+$lf) -Before
+$pages = $pages.Replace('            auto_update_section(),','')
+Write-IfDifferent "$settings/page_data.rs" $pages
+$auto='crates/auto_update/src/auto_update.rs'
+$adapter=@'
+pub struct ManagedUpdates {
+    pub check: fn(&mut Window, &mut App),
+    pub title: fn(&mut App) -> gpui::AnyElement,
+}
+impl Global for ManagedUpdates {}
+
+'@
+$body=Add-At (Read-Original $auto) 'pub fn check(_: &Check, window: &mut Window, cx: &mut App) {' ($adapter+$lf) -Before
+$body=Add-At $body 'pub fn check(_: &Check, window: &mut Window, cx: &mut App) {' ($lf+'    if let Some(check) = cx.try_global::<ManagedUpdates>().map(|u| u.check) { return check(window, cx); }')
+Write-IfDifferent $auto $body
+$title='crates/title_bar/src/update_version.rs'
+Write-IfDifferent $title (Add-At (Read-Original $title) '        if self.is_dismissed() {' ('        if let Some(render) = cx.try_global::<auto_update::ManagedUpdates>().map(|u| u.title) { return render(cx); }'+$lf) -Before)
+$about='crates/zed/src/zed.rs'
+$body=Add-At (Read-Original $about) '            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();' ($lf+'            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);')
+Write-IfDifferent $about ($body.Replace('title: Some("About Zed".into()),','title: Some("About Zed Typst".into()),'))
+$menus='crates/zed/src/zed/app_menus.rs'
+Write-IfDifferent $menus ((Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Zed Typst",'))
 Write-Host "Applied Typst and Markdown previews to $Source"
 & "$PSScriptRoot\builder\DrawIcon.ps1" -IconPath "$Source\crates\zed\resources\windows\app-icon-dev.ico" -PngPath "$Source\crates\zed\resources\app-icon-dev.png"

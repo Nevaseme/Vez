@@ -32,6 +32,10 @@ mod live_preview;
 mod manuscript;
 #[path = "preview_root.rs"]
 mod preview_root;
+#[path = "update_schedule.rs"]
+mod update_schedule;
+#[path = "updates.rs"]
+pub(crate) mod updates;
 use live_pages::CursorSync;
 use live_preview::Live;
 
@@ -241,7 +245,7 @@ fn application_dir() -> std::io::Result<PathBuf> {
 }
 
 // One timer per editor process, never one per window or preview. Only a
-// Manager installation can opt in. The Manager rechecks consent and the lock.
+// managed installation can opt in. The updater rechecks consent and the lock.
 fn schedule_updates(cx: &mut App) {
     let integrated = integrated_slot();
     if integrated.is_none()
@@ -270,6 +274,7 @@ fn schedule_updates(cx: &mut App) {
         return;
     }
     let manager = program_dir(&root).join("Zed-Typst-Manager.exe");
+    updates::init(&root, &manager, slot, integrated.is_some(), cx);
     if integrated.is_some() {
         let path = manager.clone();
         let base = root.clone();
@@ -277,7 +282,7 @@ fn schedule_updates(cx: &mut App) {
             let base = base.clone();
             let path = path.clone();
             async move {
-                if base.join("pending").is_file() {
+                if base.join("pending").is_file() && !updates::handoff() {
                     util::command::new_command(path)
                         .current_dir(base)
                         .arg("--finish")
@@ -289,54 +294,22 @@ fn schedule_updates(cx: &mut App) {
         .detach();
     }
     cx.spawn(async move |cx| {
-        // The separate launcher starts a background worker. Give it time
-        // to write its result before scheduling the next check.
-        if integrated.is_none() {
-            cx.background_executor()
-                .timer(Duration::from_secs(60))
-                .await;
-        }
-        let mut check_now = integrated.is_some();
+        let mut first = true;
         loop {
-            if !check_now {
-                let base = root.clone();
-                let delay = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let Ok(marker) = std::fs::metadata(base.join("retry")) else {
-                            return Duration::from_secs(6 * 3600 + 15);
-                        };
-                        let minutes = match marker.len() {
-                            1 => 15,
-                            2 => 60,
-                            _ => 360,
-                        };
-                        let elapsed = marker
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.elapsed().ok())
-                            .unwrap_or_default();
-                        // A paused installation may retain an expired marker.
-                        // Never keep spawning workers when auto-update is off.
-                        Duration::from_secs(minutes * 60 + 15)
-                            .checked_sub(elapsed)
-                            .unwrap_or(Duration::from_secs(6 * 3600 + 15))
-                            .max(Duration::from_secs(60))
-                    })
-                    .await;
+            let base = root.clone();
+            let delay = cx
+                .background_executor()
+                .spawn(async move { update_schedule::delay(&base, first) })
+                .await;
+            first = false;
+            if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            check_now = false;
             if !manager.is_file() {
                 break;
             }
-            if let Err(error) = util::command::new_command(&manager)
-                .current_dir(&root)
-                .arg("--auto")
-                .status()
-                .await
-            {
-                log::warn!("Zed Typst update check failed: {error}");
+            if let Some(task) = cx.update(updates::automatic) {
+                task.await;
             }
         }
     })

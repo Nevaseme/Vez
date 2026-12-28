@@ -16,6 +16,6 @@ A Windows build of [Zed](https://zed.dev) with a live [Typst](https://typst.app)
 
 Press **F8** in a Markdown file to preview it with LaTeX math.
 
-Zed Typst Manager handles updates and can [restore the original Zed](docs/guide.md#restore-zed).
+Open **Settings → Zed Typst** (Ctrl+,) to check for updates or [restore the original Zed](docs/guide.md#restore-zed).
 
 [Build from source](docs/build.md) · [GPL-3.0-or-later](LICENSE)

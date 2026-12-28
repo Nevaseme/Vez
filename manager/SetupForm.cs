@@ -16,6 +16,7 @@ internal sealed class SetupForm:Form {
     readonly ProgressBar progress=new ProgressBar();
     readonly Button browse=new Button(),action=new Button();
     readonly LinkLabel language=new LinkLabel(),manage=new LinkLabel();
+    readonly Button fix=new Button(),remove=new Button(),current=new Button();
     readonly Timer timer=new Timer{Interval=400};
     bool ready,repair;
     Process job;
@@ -67,20 +68,43 @@ internal sealed class SetupForm:Form {
             link.LinkBehavior=LinkBehavior.HoverUnderline;
         }
         Place(language,22,261,97,25);
-        Place(manage,135,261,190,25);
+        Place(manage,119,261,212,25);
+        Place(fix,24,134,107,34);
+        Place(remove,141,134,164,34);
+        Place(current,315,134,197,34);
+        Style(fix,false);Style(remove,false);Style(current,false);
+        current.Click+=(o,e)=>Safe(()=>Start(false,true));
+        fix.Click+=(o,e)=>Safe(()=>{
+            if(MessageBox.Show(this,T("最新版で修復しますか？ 原稿と設定は残ります。","Repair with the latest release? Documents and settings will be kept."),
+               Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.OK)Start(true);
+        });
+        remove.Click+=(o,e)=>Safe(()=>{
+            Manager.Maintain("uninstall");
+            if(Manager.State().current==null)Close();
+        });
         Style(action,true);
         Place(action,337,253,175,36);
         AcceptButton=action;
         browse.Click+=(o,e)=>Safe(Browse);
         language.LinkClicked+=(o,e)=>Safe(()=>{I18n.Switch();RefreshPage();});
         manage.LinkClicked+=(o,e)=>Safe(()=>{
-            if(!repair){Manager.OpenManager();Close();return;}
+            if(!Manager.Integrated){
+                Manager.Maintain("tabs");
+                RefreshPage();
+                return;
+            }
             if(Manager.RestoreFromSetup()!=0)throw new IOException(T("更新の終了を待ってください。","Wait for the update to finish."));
             if(Manager.Integrated)return;
             RefreshPage();
             status.Text=T("公式 Zed を復元しました。","Official Zed restored.");
         });
-        action.Click+=(o,e)=>Safe(Start);
+        action.Click+=(o,e)=>Safe(()=>Start(false));
+        AllowDrop=true;
+        DragEnter+=(o,e)=>{if(ready&&!repair&&job==null&&e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
+        DragDrop+=(o,e)=>Safe(()=>{
+            var files=(string[])e.Data.GetData(DataFormats.FileDrop);
+            if(ready&&!repair&&job==null&&files.Length==1){Manager.Launch(files[0]);Close();}
+        });
         timer.Tick+=(o,e)=>Safe(Poll);
         FormClosing+=(o,e)=>{if(job!=null&&!job.HasExited&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
         FormClosed+=(o,e)=>{timer.Dispose();if(job!=null)job.Dispose();};
@@ -110,16 +134,21 @@ internal sealed class SetupForm:Form {
         choose.Text=T("Zed.exe を選択…","Select Zed.exe…");
         here.Text=T("今の Zed を置き換える","Replace existing Zed");
         language.Text=I18n.English?"日本語":"English";
-        manage.Text=repair?T("公式 Zed に戻す","Restore official Zed"):T("Manager を開く","Open Manager");
-        manage.Visible=ready&&(!repair||Manager.Integrated);
+        manage.Text=Manager.Integrated?T("公式 Zed に戻す","Restore official Zed"):T("Zed Typst に戻す","Switch to Zed Typst");
+        manage.Visible=Manager.Integrated||(ready&&!repair&&!state.tabs);
+        fix.Text=T("修復","Repair");
+        remove.Text=T("アンインストール","Uninstall");
+        fix.Visible=remove.Visible=ready&&!repair;
+        current.Visible=ready&&!repair&&state.usePrevious;
+        current.Text=T("新しい版に戻す","Return to newer version");
         action.Text=!ready?T("インストール","Install"):state.tabs?T("Zed Typst を起動","Open Zed Typst"):T("公式 Zed を起動","Open official Zed");
         if(repair)action.Text=T("再インストール","Reinstall");
-        status.Text=repair?T("Manager を復元できます。","Reinstall to restore Manager."):ready?T("次回からはスタートメニューから起動できます。","You can open the editor and Manager from Start."):
+        status.Text=repair?T("インストールを修復できます。","Reinstall to repair Zed Typst."):ready?T("スタートメニューからも起動できます。","You can also open the editor from Start."):
             T("アプリ本体の保存先です。設定はユーザーごとに保存されます。","Settings stay in your Windows user profile.");
         if(legacy){
             heading.Text=T("Zed Typst の更新","Update Zed Typst");
             action.Text=T("更新","Update");
-            status.Text=T("この Setup から旧版を更新できます。","Use this Setup to update the old Manager.");
+            status.Text=T("この Setup から旧版を更新できます。","Use Setup to update the older installation.");
         }
         if(!ready)ShowChoice();
     }
@@ -141,16 +170,17 @@ internal sealed class SetupForm:Form {
             folder.ScrollToCaret();
         }
     }
-    void Start(){
+    void Start(bool forceRepair,bool returnToCurrent=false){
         if(job!=null)return;
-        if(ready&&!repair){Manager.Launch(null);Close();return;}
+        if(ready&&!repair&&!forceRepair&&!returnToCurrent){Manager.Launch(null);Close();return;}
         if(!ready&&Manager.State().current!=null){RefreshPage();return;}
-        if(!repair&&here.Checked&&editor==null){
+        if(!ready&&here.Checked&&editor==null){
             editor=Manager.PickEditor(this);
             if(editor==null)return;
             ShowChoice();
         }
-        job=Manager.StartInstall(folder.Text.Trim(),here.Checked,repair,editor);
+        job=Manager.StartInstall(folder.Text.Trim(),here.Checked,repair||forceRepair,editor,returnToCurrent);
+        fix.Enabled=remove.Enabled=current.Enabled=false;
         separate.Enabled=choose.Enabled=manage.Enabled=folder.Enabled=browse.Enabled=here.Enabled=action.Enabled=language.Enabled=false;
         status.Text=T("確認中…","Checking…");
         progress.Style=ProgressBarStyle.Marquee;
@@ -171,11 +201,12 @@ internal sealed class SetupForm:Form {
         timer.Stop();
         int code=job.ExitCode;
         job.Dispose();job=null;
+        fix.Enabled=remove.Enabled=current.Enabled=true;
         separate.Enabled=choose.Enabled=manage.Enabled=folder.Enabled=browse.Enabled=here.Enabled=action.Enabled=language.Enabled=true;
         progress.Visible=false;
         RefreshPage();
         if(code==20)status.Text=T("別の更新処理が進行中です。","Another update is running.");
-        else if(note!=null&&(note.error||!ready))status.Text=note.text;
+        else if(note!=null&&(note.error||!ready||Manager.Pending))status.Text=note.text;
         else if(code!=0)status.Text=T("インストールできませんでした。","Installation failed.");
         if(note!=null&&note.error)MessageBox.Show(this,note.text,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);
     }
@@ -197,8 +228,10 @@ internal sealed class SetupForm:Form {
                     throw new Exception("Incorrect installed Setup state");
                 File.WriteAllText(Path.Combine(Manager.Root,"layout.txt"),"Setup restore "+ClientSize);
             }
-            if(repair&&Manager.Integrated&&(!manage.Visible||manage.Text!=T("公式 Zed に戻す","Restore official Zed")||
-                action.Text!=T("再インストール","Reinstall")))throw new Exception("Recovery choices missing");
+            if(Manager.Integrated&&(!manage.Visible||manage.Text!=T("公式 Zed に戻す","Restore official Zed")||
+                (repair&&action.Text!=T("再インストール","Reinstall"))))throw new Exception("Recovery choices missing");
+            if(ready&&!repair&&(!fix.Visible||!remove.Visible||current.Visible!=Manager.State().usePrevious))
+                throw new Exception("Maintenance actions missing");
             if(Environment.GetEnvironmentVariable("ZTM_TEST_LEGACY")=="1"&&
                 (!repair||manage.Visible||action.Text!=T("更新","Update")))throw new Exception("Missing legacy update action");
             foreach(Control control in Controls)

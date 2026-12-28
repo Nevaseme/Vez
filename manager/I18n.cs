@@ -5,7 +5,6 @@ using System.IO;
 internal static class I18n {
     static readonly string Language=Path.Combine(Manager.Root,"language");
     internal static bool English=Read();
-    internal static bool Restart;
     static bool Read(){
         if(File.Exists(Language)){
             string language=File.ReadAllText(Language).Trim();
@@ -17,6 +16,5 @@ internal static class I18n {
     internal static void Switch(){
         File.WriteAllText(Language,English?"ja":"en");
         English=!English;
-        Restart=true;
     }
 }

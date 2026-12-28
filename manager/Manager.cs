@@ -14,10 +14,10 @@ using System.Windows.Forms;
 #if SETUP
 [assembly: AssemblyTitle("Zed Typst Setup")]
 #else
-[assembly: AssemblyTitle("Zed Typst Manager")]
+[assembly: AssemblyTitle("Zed Typst")]
 #endif
 [assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.9.7.0")]
+[assembly: AssemblyVersion("2.9.8.0")]
 // csc.exe does not emit this attribute automatically. Let Windows negotiate TLS.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -65,7 +65,7 @@ internal static partial class Manager {
     // InstallDir is pinned at initial install, never inferred from a download.
     internal static string InstallDir {get;private set;}
     internal static readonly string Data=Path.Combine(Root,"data");
-    static readonly string[] Commands="install update repair auto rollback official tabs pause resume integrate import-profile finish install-here".Split(' ');
+    static readonly string[] Commands="install update repair auto rollback official tabs pause resume integrate import-profile finish install-here shortcut language".Split(' ');
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
     internal static string Official {
         get {
@@ -185,10 +185,9 @@ internal static partial class Manager {
     static bool Allowed(string cmd){
         return Commands.Contains(cmd)||(cmd.StartsWith("select-",StringComparison.Ordinal)&&Feed.Tag.IsMatch(cmd.Substring(7)));
     }
-#if SETUP
-    internal static Process StartInstall(string path,bool here,bool repair,string editor){
+    internal static Process StartInstall(string path,bool here,bool repair,string editor,bool returnToCurrent){
         if(Busy())throw new IOException(I18n.T("別の更新処理が進行中です。","Another update is running."));
-        string args=repair?"--setup-repair":(here?"--install-here ":"--install ")+Quote(path)+(here&&editor!=null?" "+Quote(editor):"");
+        string args=returnToCurrent?"--setup-current":repair?"--setup-repair":(here?"--install-here ":"--install ")+Quote(path)+(here&&editor!=null?" "+Quote(editor):"");
         return Process.Start(new ProcessStartInfo(Application.ExecutablePath,args){UseShellExecute=false,WorkingDirectory=Root,CreateNoWindow=true});
     }
     internal static bool NeedsRepair(Slot current,out bool legacy){
@@ -209,27 +208,8 @@ internal static partial class Manager {
         if(!Integrated)throw new InvalidOperationException("No integration record");
         return Run("official");
     }
-#endif
-    internal static bool NewManager(Slot current){
-        Version installed;
-        return current!=null&&Version.TryParse(current.managerVersion,out installed)
-            &&installed>typeof(Manager).Assembly.GetName().Version;
-    }
-    // The active editor can be rolled back independently of the installed Manager.
-    internal static void OpenManager(System.Drawing.Point? location=null){
-        var current=State().current;
-        if(current==null)throw new IOException("Missing installation");
-        string file=String.IsNullOrEmpty(current.managerVersion)?CheckedController(current):Controller;
-        if(Feed.Hash(file)!=current.manager)throw new IOException(Changed);
-        string args="--manager";
-        if(location.HasValue){
-            if(!NewManager(current)||AssemblyName.GetAssemblyName(file).Version!=ControllerVersion(current))
-                throw new IOException(Changed);
-            args+=" --updated "+location.Value.X+" "+location.Value.Y;
-        }
-        using(var process=Process.Start(new ProcessStartInfo(file,args){UseShellExecute=false,WorkingDirectory=Root})){
-            if(process==null)throw new IOException(Changed);
-        }
+    internal static void Maintain(string cmd){
+        if(Run(cmd)!=0)throw new IOException(I18n.T("更新が完了してから再試行してください。","Wait for the update to finish and try again."));
     }
     internal static Process StartWorker(string cmd,string editor=null){
         if(!Allowed(cmd))throw new ArgumentException(cmd);
@@ -254,7 +234,7 @@ internal static partial class Manager {
         if(Integrated&&(!tabs||!File.Exists(InstallPath)))throw new IOException(I18n.T("まず公式 Zed に戻してください。","Restore official Zed first."));
         string file=tabs?(Integrated?InstallPath:Path.Combine(state.Active().PathName(),Feed.Editor)):Official;
         if(!tabs&&file!=null&&file==rememberedEditor&&file!=StandardPath){CheckPaths();CheckOfficial();}
-        if(!File.Exists(file))throw new FileNotFoundException(tabs?I18n.T("「その他 → 管理 → 修復」を選んでください。","Choose More → Maintenance → Repair."):I18n.T("公式 Zed が見つかりません。","Official Zed was not found."));
+        if(!File.Exists(file))throw new FileNotFoundException(tabs?I18n.T("Setup から修復してください。","Run Setup to repair Zed Typst."):I18n.T("公式 Zed が見つかりません。","Official Zed was not found."));
         var start=new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)};
         start.EnvironmentVariables.Remove("ZED_FORCE_CLI_MODE");
         start.EnvironmentVariables.Remove("ZED_TYPST_MANAGED");
@@ -268,8 +248,14 @@ internal static partial class Manager {
             if(!File.Exists(path)&&!Directory.Exists(path))throw new FileNotFoundException(path);
             start.Arguments+=" "+Quote(path);
         }
+#if TEST
+        File.WriteAllText(Path.Combine(Root,"launch.txt"),file+Environment.NewLine+start.Arguments);
+        return;
+#else
         Process.Start(start);
-        if(tabs)Auto(state);
+        // Older editors rely on the launcher for the first check.
+        if(tabs&&ControllerVersion(state.Active())<new Version(2,9,8,0))Auto(state);
+#endif
     }
     static void CopyMissing(string source,string target){
         if(File.Exists(target))return;
@@ -491,8 +477,8 @@ internal static partial class Manager {
                 CommitManager(s,temp);
             }finally{if(File.Exists(temp))File.Delete(temp);}
         }
-        CreateShortcut(false,true,true);
-        Progress(I18n.T("Manager を復元しました。","Manager restored."),100);
+        EnsureShortcuts();
+        Progress(I18n.T("起動用ファイルを復元しました。","Launcher restored."),100);
         return true;
     }
     static void ValidateSlot(Slot slot) {
@@ -531,13 +517,6 @@ internal static partial class Manager {
             }
             if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
         }catch(Exception){WriteLog("A previous version is still in use. Kept "+slot.directory);}
-    }
-    internal static string UpdateMessage(string before,string after,string nextManager){
-        bool editor=before!=after,manager=nextManager!=AppVersion;
-        if(editor&&manager)return I18n.T("Zed 本体 ","Zed ")+after+I18n.T(" と Manager "," and Manager ")+nextManager+I18n.T(" に更新しました。"," installed.");
-        if(manager)return "Manager "+nextManager+I18n.T(" に更新しました。"," installed.");
-        if(editor)return I18n.T("次のエディタ起動から Zed 本体 ","The next launch will use Zed ")+after+I18n.T(" を使用します。",".");
-        return I18n.T("Zed Typst の更新が完了しました。","Zed Typst updated.");
     }
     static void Update(Selection s,string cmd) {
         Progress(I18n.T("更新を確認中…","Checking for updates…"),2);
@@ -604,11 +583,11 @@ internal static partial class Manager {
                 try{if(cmd=="install-here")InstallInPlace(s);}
                 finally{EnsureShortcuts();}
             }
-            if(cmd=="repair")CreateShortcut(false,true,true);
+            if(cmd=="repair")EnsureShortcuts();
             Checked();
             Progress(Pending?RestartMessage:select?SelectedMessage:cmd=="install-here"?I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."):before==null?I18n.T("エディタをインストールしました。","Editor installed."):
                 cmd=="repair"?I18n.T("修復が完了しました。","Repair complete."):
-                UpdateMessage(before.Version(),p.version,nextManager),100);
+                I18n.T("Zed Typst ","Zed Typst ")+nextManager+I18n.T(" を準備しました。"," is ready."),100);
             WriteLog("Activated "+p.tag+" "+(delta==null?"full ":"delta ")+(delta??asset).digest);
             if(!Pending||old==null||old.directory!=ReadIntegration().slot)Retire(old);
         }finally{
@@ -636,9 +615,7 @@ internal static partial class Manager {
                 selectedEditor=LocalEditor(editor);
             }else if(Integrated)selectedEditor=InstallPath;
             if(Integrated&&(!File.Exists(Record)||!File.Exists(Marker)))ProtectOriginal();
-#if !SETUP
             if(cmd=="uninstall")return Uninstall(s);
-#endif
             if(cmd=="register"){RegisterApp(s);return 0;}
             if(cmd=="protect")return 0;
             if(cmd=="tidy"){Tidy(s);return 0;}
@@ -664,6 +641,8 @@ internal static partial class Manager {
                 InstallDir=NewDestination(destination??Root);
                 s.installDir=InstallDir;
             }
+            if(cmd=="shortcut"){Shortcut();Progress(I18n.T("デスクトップに作成しました。","Desktop shortcut created."),100);return 0;}
+            if(cmd=="language"){I18n.Switch();return 0;}
             if(Pending&&cmd!="repair"&&cmd!="official"&&cmd!="pause"&&cmd!="resume"){
                 try{
                     if(!Finish(s,cmd=="finish")){Progress(RestartMessage,100);return 0;}
@@ -698,6 +677,12 @@ internal static partial class Manager {
                 case "tabs":
                     if(s.current==null)throw new Exception(I18n.T("Zed Typst が未インストールです。","Zed Typst is not installed."));
                     ValidateSlot(s.Active());s.tabs=true;Save("state.json",s);Progress(I18n.T("Zed Typst に切り替えました。","Switched to Zed Typst."));break;
+                case "setup-current":
+                    // An older editor can predate the in-editor controls. Only
+                    // switch back to the verified local release, never toggle.
+                    if(s.current==null||!s.usePrevious)throw new InvalidOperationException(Changed);
+                    Choose(s,false,true);
+                    break;
                 case "rollback":
                     if(s.previous==null)throw new Exception(I18n.T("前の版がありません。","No previous version available."));
                     Progress(I18n.T("前の版を確認中…","Checking previous version…"),30);
@@ -753,13 +738,13 @@ internal static partial class Manager {
         void Resolve(IntPtr parent,uint flags);
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
     }
-    static void CreateShortcut(bool desktop,bool manage,bool automatic){
-        string linkPath=Path.Combine(ShortcutFolder(desktop),manage?"Zed Typst Manager.lnk":"Zed Typst.lnk");
+    static void CreateShortcut(bool desktop,bool automatic){
+        string linkPath=Path.Combine(ShortcutFolder(desktop),"Zed Typst.lnk");
         if(File.Exists(linkPath)){
             if(automatic)return;
             throw new IOException(I18n.T("同名のショートカットが既にあります。","A shortcut with this name already exists."));
         }
-        string resource=manage?"manager.ico":"editor.ico";
+        const string resource="editor.ico";
         string icon=Path.Combine(InstallDir,resource);
         if(!File.Exists(icon)){
             using(var source=typeof(Manager).Assembly.GetManifestResourceStream(resource))
@@ -768,29 +753,62 @@ internal static partial class Manager {
         var link=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
         try{
             link.SetPath(Path.Combine(InstallDir,Feed.Program));
-            link.SetArguments(manage?"--manager":"--launch");
+            link.SetArguments("--launch");
             link.SetWorkingDirectory(InstallDir);
             link.SetIconLocation(icon,0);
-            link.SetDescription(manage?I18n.T("更新と復元","Updates and recovery"):I18n.T("エディタを直接起動","Open the editor"));
+            link.SetDescription(I18n.T("エディタを直接起動","Open the editor"));
             ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(linkPath,true);
         }finally{Marshal.FinalReleaseComObject(link);}
     }
-    internal static void Shortcut(){CreateShortcut(true,false,false);}
-    internal static bool CanCreateShortcut(){
-        try{return !File.Exists(Path.Combine(ShortcutFolder(true),"Zed Typst.lnk"));}
-        catch(IOException){return false;}
-    }
+    static void Shortcut(){CreateShortcut(true,false);}
     static void EnsureShortcuts(){
-        // One migration for existing installations. Respect removed shortcuts on later launches.
-        var marker=Path.Combine(Root,"shortcuts-v1");
-        if(File.Exists(marker))return;
+        // Retire only a link we own. A replacement install previously had
+        // just the Manager link. Preserve access after restoring stock Zed.
+        RemoveShortcut(false,true);
+        string marker=Path.Combine(Root,"shortcuts-v1");
+        string migration=Path.Combine(Root,"shortcuts-v2");
+        bool first=!File.Exists(marker);
+        if(!first&&File.Exists(migration))return;
         try{
-            using(File.Open(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
-        }catch(IOException){return;}catch(UnauthorizedAccessException){return;}
-        foreach(string kind in Integrated?new[]{"manager"}:new[]{"desktop","editor","manager"}){
-            try{CreateShortcut(kind=="desktop",kind=="manager",true);}
-            catch(Exception ex){WriteLog("Shortcut "+kind+" "+ex.Message);}
+            if(first&&!Integrated)CreateShortcut(true,true);
+            if(first||Integrated)CreateShortcut(false,true);
+            if(first)File.WriteAllText(marker,"");
+            File.WriteAllText(migration,"");
+        }catch(Exception e){WriteLog("Shortcuts: "+e.Message);}
+    }
+    static int ListVersions(string page){
+        var releases=Feed.History(Int32.Parse(page));
+        var items=new System.Collections.Generic.List<object>();
+        foreach(var release in releases){
+            try{Feed.Validate(release);}catch(InvalidDataException){continue;}
+            items.Add(new {tag=release.tag_name,label=Feed.Label(release)});
         }
+        var data=Utf8.GetBytes(new JavaScriptSerializer().Serialize(new {items,more=releases.Length==25}));
+        using(var output=Console.OpenStandardOutput())output.Write(data,0,data.Length);
+        return 0;
+    }
+    // Spawned only after all workspaces have accepted Zed's save prompts.
+    // Never terminate a process or swap an executable that is still in use.
+    static int AfterExit(string pid,string operation){
+        if(operation!="restart"&&operation!="official"&&operation!="integrate"&&operation!="import-profile")
+            throw new ArgumentException("Invalid operation");
+        int id=Int32.Parse(pid);
+        if(id<=0||id==Process.GetCurrentProcess().Id)throw new ArgumentException("Invalid process");
+        try{
+            using(var editor=Process.GetProcessById(id)){
+                if(!editor.WaitForExit(90000))throw new IOException(I18n.T("Zed の終了を確認できません。","Zed is still running."));
+            }
+        }catch(ArgumentException){ /* already exited */ }
+        string file=null;
+        if(operation=="integrate"){
+            file=PickEditor(null);
+            if(file==null){Launch(null);return 0;}
+        }
+        if(operation=="restart")operation="finish";
+        int result=Run(operation,null,file);
+        if(result!=0||Pending)throw new IOException(I18n.T("他の Zed ウィンドウを閉じてから再試行してください。","Close other Zed windows and try again."));
+        Launch(null);
+        return 0;
     }
     internal static bool OpenEditor(string flag) {
         if(String.IsNullOrEmpty(flag)||flag=="--manager")return false;
@@ -804,24 +822,19 @@ internal static partial class Manager {
             try{Feed.Validate(Feed.Latest());return 0;}
             catch(Exception e){Console.Error.WriteLine(e.GetBaseException().Message);return 1;}
         }
-#if SETUP
-        bool worker=flag=="--install"||flag=="--install-here"||flag=="--setup-repair";
-#else
-        bool worker=flag.StartsWith("--")&&Allowed(flag.Substring(2));
-#endif
+        bool installer=flag=="--install"||flag=="--install-here"||flag=="--setup-repair"||flag=="--setup-current";
+        bool worker=installer||flag=="--versions"||(flag.StartsWith("--")&&Allowed(flag.Substring(2)));
         try{
             Directory.CreateDirectory(Root);
-#if SETUP
 #if TEST
             if(flag=="--test-restore")return RestoreFromSetup();
 #endif
-            if(worker){
+            if(installer){
                 if(args.Length>3)throw new ArgumentException("Invalid arguments");
                 return Run(flag.Substring(2),args.Length>=2?args[1]:Root,args.Length==3?args[2]:null);
             }
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new SetupForm());
+#if SETUP
+            if(flag=="--uninstall")return Run("uninstall");
 #else
             var s=State();
             if(flag=="--uninstall"&&args.Length==1){
@@ -846,35 +859,28 @@ internal static partial class Manager {
                 Run("consolidate");
             // Older update workers did not know about the Installed apps entry.
             if(s.current!=null&&RegistrationMissing(s))Run("register");
-            if(worker)return Run(flag.Substring(2),null,args.Length==2&&flag=="--integrate"?args[1]:null);
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            if(s.current!=null)EnsureShortcuts();
+            if(flag=="--versions"&&args.Length==2)return ListVersions(args[1]);
+            if(flag=="--after-exit"&&args.Length==3)return AfterExit(args[1],args[2]);
+            if(worker){
+                if(flag=="--versions")throw new ArgumentException("Missing page number");
+                return Run(flag.Substring(2),null,args.Length==2&&flag=="--integrate"?args[1]:null);
+            }
             if(s.current!=null){
                 if(Integrated&&!File.Exists(Record)&&!Busy())Run("protect");
                 if(Pending&&!Busy())Run("finish-now");
-                EnsureShortcuts();
                 UpgradePreviewKeys();
                 if(OpenEditor(flag)){
                     Launch(flag=="--launch"?(args.Length>1?args[1]:null):flag);
                     return 0;
                 }
             }
-            if(s.current==null){
-                MessageBox.Show(I18n.T("初回の導入には Zed-Typst-Setup.exe を使用してください。","Run Zed-Typst-Setup.exe to install Zed Typst."),"Zed Typst Manager");
-                return 0;
-            }
-            System.Drawing.Point? location=null;
-            int x,y;
-            if(flag=="--manager"&&args.Length==4&&args[1]=="--updated"&&
-                int.TryParse(args[2],out x)&&int.TryParse(args[3],out y))
-                location=new System.Drawing.Point(x,y);
-            do{
-                I18n.Restart=false;
-                Application.Run(new MainForm(location,flag=="--modify"&&args.Length==1));
-                flag="--manager";
-                location=null;
-            }while(I18n.Restart);
+            // Old shortcuts and --manager --updated land on the same
+            // recovery surface as Windows Modify and a reopened Setup.
 #endif
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new SetupForm());
             return 0;
         }catch(Exception e){
             string message=e.GetBaseException().Message;
