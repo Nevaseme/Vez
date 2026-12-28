@@ -85,7 +85,7 @@ foreach($a in 'OpenPreviewToTheSide','PreviewCurrentFile','RevealInPreview','Sav
 }
 if($actions.Contains('typst::TogglePreviewRenderer')){throw 'Unexpected legacy WebView2 renderer switch'}
 foreach($action in 'CheckForUpdates','RestartToUpdate','RestoreOfficialZed'){
-    if(!$actions.Contains("zed_typst::$action")){throw "Missing update action $action"}
+    if(!$actions.Contains("vez::$action")){throw "Missing update action $action"}
 }
 & "$root\tests\Preview.ps1"
 Write-Host "Verification took $([Math]::Round($elapsed.Elapsed.TotalSeconds,1)) seconds"

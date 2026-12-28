@@ -11,7 +11,7 @@ internal static partial class Manager {
     const string ApplicationKey=@"Applications\Zed-Typst-Manager.exe";
     const string Owner="ZedTypstOwner";
     static readonly string[] SupportedTypes={".typ",".md",".markdown"};
-    static string MenuLabel {get{return I18n.T("Zed Typst で開く","Open with Zed Typst");}}
+    static string MenuLabel {get{return I18n.T("Vez で開く","Open with Vez");}}
     static string OpenCommand {get{return Quote(Controller)+" --launch \"%1\"";}}
     static string Classes {
         get {
@@ -49,6 +49,8 @@ internal static partial class Manager {
         if(!ExplorerMenuEnabled())return;
         using(var key=Registry.CurrentUser.OpenSubKey(Classes+"\\"+Verb,true))
             if(OwnsEntry(key,Verb))key.SetValue("",MenuLabel);
+        using(var key=Registry.CurrentUser.OpenSubKey(Classes+"\\"+ApplicationKey,true))
+            if(OwnsEntry(key,ApplicationKey))key.SetValue("FriendlyAppName","Vez");
         ExplorerChanged();
     }
     static void DropEmpty(RegistryKey parent,string path){
@@ -107,7 +109,7 @@ internal static partial class Manager {
         try{
             using(var key=Registry.CurrentUser.CreateSubKey(Classes+"\\"+ApplicationKey)){
                 key.SetValue(Owner,Controller);
-                key.SetValue("FriendlyAppName","Zed Typst");
+                key.SetValue("FriendlyAppName","Vez");
                 using(var types=key.CreateSubKey("SupportedTypes"))
                     foreach(string ext in SupportedTypes)types.SetValue(ext,"");
                 using(var command=key.CreateSubKey(CommandKey(ApplicationKey)))command.SetValue("",OpenCommand);

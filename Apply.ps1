@@ -59,12 +59,28 @@ $previewKeys = @'
 Write-IfDifferent $keys ($stock.Substring(0,$stock.Length-1) + $previewKeys + $lf)
 if (([regex]::Matches((Read-Original 'assets/settings/default.json'), '"lsp": \{')).Count -ne 1) { throw 'Unexpected language server defaults' }
 foreach ($entry in @(
-    @('crates/release_channel/src/lib.rs','ReleaseChannel::Dev => "Zed Dev"','ReleaseChannel::Dev => "Zed Typst"'),
-    @('crates/windows_resources/src/windows_resources.rs','"app-icon-dev.ico", "Zed Dev"','"app-icon-dev.ico", "Zed Typst"')
+    @('crates/release_channel/src/lib.rs','ReleaseChannel::Dev => "Zed Dev"','ReleaseChannel::Dev => "Vez"'),
+    @('crates/windows_resources/src/windows_resources.rs','"app-icon-dev.ico", "Zed Dev"','"app-icon-dev.ico", "Vez"')
 )) {
     $body=Read-Original $entry[0]
-    $body=$body.Replace($entry[1],$entry[2]).Replace('VALUE "CompanyName", "Zed Industries, Inc.\0"','VALUE "CompanyName", "Local build\0"')
+    if(!$body.Contains($entry[1])){ throw "Upstream product name changed in $($entry[0])" }
+    $body=$body.Replace($entry[1],$entry[2]).Replace('VALUE "CompanyName", "Zed Industries, Inc.\0"','VALUE "CompanyName", "Nevaseme\0"')
+    $body=$body.Replace('"ZedIndustries.Zed.Dev"','"Nevaseme.Vez"')
     Write-IfDifferent $entry[0] $body
+}
+# GPUI tints these monochrome vectors. Use the same two pages and three lines
+# as the Windows icon, leaving the page cutouts transparent in either theme.
+$mark=@'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <path fill="black" fill-rule="evenodd" d="M128 2a126 126 0 1 0 0 252a126 126 0 1 0 0-252Z M53 64h63v128H53Z M133 64h70v128h-70Z M65 90h39v10H65Z M65 116h39v10H65Z M65 142h39v10H65Z"/>
+</svg>
+'@
+Write-IfDifferent 'assets/images/zed_logo.svg' ($mark+$lf)
+foreach($welcome in 'crates/onboarding/src/onboarding.rs','crates/workspace/src/welcome.rs'){
+    $body=Read-Original $welcome
+    if(!$body.Contains('Welcome to Zed') -or !$body.Contains('VectorName::ZedLogo')){throw "Review branding in $welcome"}
+    $body=$body.Replace("The editor for what's next",'Built on Zed')
+    Write-IfDifferent $welcome ($body.Replace('Welcome to Zed','Welcome to Vez').Replace('Welcome back to Zed','Welcome back to Vez').Replace('Show the Zed welcome','Show the Vez welcome'))
 }
 # Never replace a new upstream Typst module.
 foreach ($newFile in 'typst_preview.rs','typst_tools.rs') {
@@ -163,7 +179,7 @@ foreach($name in 'typst_features.rs','preview_options.rs'){
 Write-IfDifferent "$settings/settings_ui.rs" (Add-At (Read-Original "$settings/settings_ui.rs") 'mod page_data;' ($lf+'pub mod typst_features;'))
 $link=@'
             SettingsPageItem::SubPageLink(SubPageLink {
-                title: "Zed Typst".into(),
+                title: "Vez".into(),
                 r#type: Default::default(),
                 description: Some("Updates, installation and preview options".into()),
                 search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM"],
@@ -192,10 +208,13 @@ $title='crates/title_bar/src/update_version.rs'
 Write-IfDifferent $title (Add-At (Read-Original $title) '        if self.is_dismissed() {' ('        if let Some(render) = cx.try_global::<auto_update::ManagedUpdates>().map(|u| u.title) { return render(cx); }'+$lf) -Before)
 $about='crates/zed/src/zed.rs'
 $body=Add-At (Read-Original $about) '            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();' ($lf+'            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);')
-Write-IfDifferent $about ($body.Replace('title: Some("About Zed".into()),','title: Some("About Zed Typst".into()),'))
+$body=$body.Replace('Label::new(self.full_version.clone())','Label::new(format!("Zed {}", self.full_version))')
+Write-IfDifferent $about ($body.Replace('title: Some("About Zed".into()),','title: Some("About Vez".into()),'))
 $menus='crates/zed/src/zed/app_menus.rs'
-$body=(Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Zed Typst",')
-# The compact menu shows only the first (Zed) menu. Keep its entry and
+$body=(Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Vez",')
+$body=$body.Replace('name: "Zed".into(),','name: "Vez".into(),').Replace('"Quit Zed"','"Quit Vez"').Replace('"Hide Zed"','"Hide Vez"')
+$body=$body.Replace('"Email Us..."','"Email Zed..."')
+# The compact menu shows only the first menu. Keep its entry and
 # expose the same action under Help when the Windows menu bar is expanded.
 $help=@'
             name: "Help".into(),

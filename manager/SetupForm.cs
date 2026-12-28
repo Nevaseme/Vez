@@ -38,7 +38,7 @@ internal sealed class SetupForm:Form {
     }
     internal SetupForm(){
         SuspendLayout();
-        Text="Zed Typst Setup "+Manager.AppVersion;
+        Text="Vez Setup "+Manager.AppVersion;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         // The manifest is system-DPI aware. Scale the client area and the
         // controls together, including controls hidden on the initial page.
@@ -52,7 +52,7 @@ internal sealed class SetupForm:Form {
         heading.Font=new Font(Font.FontFamily,13,FontStyle.Bold);
         Place(heading,22,16,475,32);
         Place(caption,23,58,471,23);
-        folder.Text=Manager.Root;
+        folder.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Vez");
         Place(folder,24,85,372,28);
         Style(browse,false);
         Place(browse,406,82,106,33);
@@ -137,7 +137,7 @@ internal sealed class SetupForm:Form {
         bool legacy;
         repair=Manager.NeedsRepair(state.current,out legacy);
         if(ready)folder.Text=Manager.InstallDir;
-        heading.Text=repair?T("Zed Typst の復旧","Recover Zed Typst"):ready?T("Zed Typst はインストール済みです","Zed Typst is installed"):T("Zed Typst のインストール","Install Zed Typst");
+        heading.Text=repair?T("Vez の復旧","Recover Vez"):ready?T("Vez はインストール済みです","Vez is installed"):T("Vez のインストール","Install Vez");
         caption.Text=T("インストール先","Installation folder");
         browse.Text=T("参照…","Browse…");
         folder.ReadOnly=ready;
@@ -145,26 +145,26 @@ internal sealed class SetupForm:Form {
         folder.Width=ready?browse.Right-folder.Left:browse.Left-folder.Left-Pixels(10);
         separate.Visible=here.Visible=choose.Visible=!ready;
         separate.Text=T("別のエディタとして追加する","Install as a separate editor");
-        explorer.Text=T("右クリックメニューに「Zed Typst で開く」を追加","Add “Open with Zed Typst” to the right-click menu");
+        explorer.Text=T("右クリックメニューに「Vez で開く」を追加","Add “Open with Vez” to the right-click menu");
         explorer.Visible=!ready||(!repair&&!Manager.Integrated&&state.tabs);
         explorer.Enabled=job==null;
         if(ready)explorer.Checked=!repair&&!Manager.Integrated&&state.tabs&&Manager.ExplorerMenuEnabled();
         choose.Text=T("Zed.exe を選択…","Select Zed.exe…");
         here.Text=T("今の Zed を置き換える","Replace existing Zed");
         language.Text=I18n.English?"日本語":"English";
-        manage.Text=Manager.Integrated?T("公式 Zed に戻す","Restore official Zed"):T("Zed Typst に戻す","Switch to Zed Typst");
+        manage.Text=Manager.Integrated?T("公式 Zed に戻す","Restore official Zed"):T("Vez に戻す","Switch to Vez");
         manage.Visible=Manager.Integrated||(ready&&!repair&&!state.tabs);
         fix.Text=T("修復","Repair");
         remove.Text=T("アンインストール","Uninstall");
         fix.Visible=remove.Visible=ready&&!repair;
         current.Visible=ready&&!repair&&state.usePrevious;
         current.Text=T("新しい版に戻す","Return to newer version");
-        action.Text=!ready?T("インストール","Install"):state.tabs?T("Zed Typst を起動","Open Zed Typst"):T("公式 Zed を起動","Open official Zed");
+        action.Text=!ready?T("インストール","Install"):state.tabs?T("Vez を起動","Open Vez"):T("公式 Zed を起動","Open official Zed");
         if(repair)action.Text=T("再インストール","Reinstall");
-        status.Text=repair?T("インストールを修復できます。","Reinstall to repair Zed Typst."):ready?T("スタートメニューからも起動できます。","You can also open the editor from Start."):
+        status.Text=repair?T("インストールを修復できます。","Reinstall to repair Vez."):ready?T("スタートメニューからも起動できます。","You can also open the editor from Start."):
             T("アプリ本体の保存先です。設定はユーザーごとに保存されます。","Settings stay in your Windows user profile.");
         if(legacy){
-            heading.Text=T("Zed Typst の更新","Update Zed Typst");
+            heading.Text=T("Vez の更新","Update Vez");
             action.Text=T("更新","Update");
             status.Text=T("この Setup から旧版を更新できます。","Use Setup to update the older installation.");
         }
@@ -183,7 +183,7 @@ internal sealed class SetupForm:Form {
             var path=picker.SelectedPath;
             if(!String.Equals(path,Manager.Root,StringComparison.OrdinalIgnoreCase)&&
                 (Directory.GetParent(path)==null||Directory.EnumerateFileSystemEntries(path).Any()))
-                path=Path.Combine(path,"ZedTypst");
+                path=Path.Combine(path,"Vez");
             folder.Text=path;
             folder.SelectionStart=folder.TextLength;
             folder.ScrollToCaret();

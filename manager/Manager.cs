@@ -12,12 +12,16 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 #if SETUP
-[assembly: AssemblyTitle("Zed Typst Setup")]
+[assembly: AssemblyTitle("Vez Setup")]
 #else
-[assembly: AssemblyTitle("Zed Typst")]
+[assembly: AssemblyTitle("Vez")]
 #endif
-[assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.9.13.0")]
+[assembly: AssemblyProduct("Vez")]
+// The first component is the updater generation. Old installers compare
+// this value to 2.x; Windows and the editor display the product version.
+[assembly: AssemblyVersion("3." + Manager.AppVersion)]
+[assembly: AssemblyFileVersion(Manager.AppVersion + ".0")]
+[assembly: AssemblyInformationalVersion(Manager.AppVersion)]
 // csc.exe does not emit this attribute automatically. Let Windows negotiate TLS.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -54,7 +58,10 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal static readonly string AppVersion=typeof(Manager).Assembly.GetName().Version.ToString(3);
+    internal const string AppVersion="0.1.0";
+    static string DisplayVersion(Version v){
+        return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
+    }
     static readonly string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 #if TEST
     internal static readonly string Root=Environment.GetEnvironmentVariable("ZTM_TEST_ROOT");
@@ -230,11 +237,11 @@ internal static partial class Manager {
     internal static void Launch(string path){
         var state=State();
         bool tabs=state.tabs;
-        if(tabs&&state.current==null)throw new Exception(I18n.T("Zed Typst をインストールしてください。","Install Zed Typst first."));
+        if(tabs&&state.current==null)throw new Exception(I18n.T("Vez をインストールしてください。","Install Vez first."));
         if(Integrated&&(!tabs||!File.Exists(InstallPath)))throw new IOException(I18n.T("まず公式 Zed に戻してください。","Restore official Zed first."));
         string file=tabs?(Integrated?InstallPath:Path.Combine(state.Active().PathName(),Feed.Editor)):Official;
         if(!tabs&&file!=null&&file==rememberedEditor&&file!=StandardPath){CheckPaths();CheckOfficial();}
-        if(!File.Exists(file))throw new FileNotFoundException(tabs?I18n.T("Setup から修復してください。","Run Setup to repair Zed Typst."):I18n.T("公式 Zed が見つかりません。","Official Zed was not found."));
+        if(!File.Exists(file))throw new FileNotFoundException(tabs?I18n.T("Setup から修復してください。","Run Setup to repair Vez."):I18n.T("公式 Zed が見つかりません。","Official Zed was not found."));
         var start=new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)};
         start.EnvironmentVariables.Remove("ZED_FORCE_CLI_MODE");
         start.EnvironmentVariables.Remove("ZED_TYPST_MANAGED");
@@ -336,6 +343,22 @@ internal static partial class Manager {
         }
     }
     static string Controller {get{return Path.Combine(InstallDir,Feed.Program);}}
+    // An NTFS alias exposes Vez.exe without a duplicate updater or a PATH edit.
+    // Old shortcuts and rollback builds still call the original controller name.
+    static string Launcher {get{return Path.Combine(InstallDir,"Vez.exe");}}
+    static void LinkLauncher(Slot current,string old=null){
+        try{
+            if(!File.Exists(Controller)||Feed.Hash(Controller)!=current.manager)return;
+            if(File.Exists(Launcher)){
+                PlainPath(Launcher);
+                if(Identity(Controller).Equals(Identity(Launcher)))return;
+                string linked=Feed.Hash(Launcher);
+                if(linked!=old&&linked!=current.manager)return;
+                RemoveController(Launcher,linked);
+            }
+            if(!CreateHardLink(Launcher,Controller,IntPtr.Zero))WriteLog("Vez link: "+Marshal.GetLastWin32Error());
+        }catch(Exception e){WriteLog("Vez link: "+e.Message);}
+    }
     static Version ControllerVersion(Slot slot){
         return String.IsNullOrEmpty(slot.managerVersion)?AssemblyNameForSlot(slot.PathName()):new Version(slot.managerVersion);
     }
@@ -441,7 +464,7 @@ internal static partial class Manager {
                 if(old==null)File.Move(temp,Controller);
                 else{
                     if((File.GetAttributes(Controller)&FileAttributes.ReparsePoint)!=0||
-                       FileVersionInfo.GetVersionInfo(Controller).ProductName!="Zed Typst"||
+                       !new[]{"Zed Typst","Vez"}.Contains(FileVersionInfo.GetVersionInfo(Controller).ProductName)||
                        AssemblyName.GetAssemblyName(Controller).Name!="Zed-Typst-Manager")throw new IOException(Changed);
                     backup=Path.Combine(InstallDir,".manager-"+old+"-"+Guid.NewGuid().ToString("N")+".retired");
                     File.Replace(temp,Controller,backup);
@@ -454,6 +477,7 @@ internal static partial class Manager {
             else if(changed&&File.Exists(Controller)&&Feed.Hash(Controller)==slot.manager)File.Delete(Controller);
             throw;
         }
+        if(changed)LinkLauncher(slot,old??(s.previous==null?null:s.previous.manager));
         RegisterApp(s);
         Tidy(s);
     }
@@ -551,7 +575,7 @@ internal static partial class Manager {
                 catch(Exception e){WriteLog("Update unavailable, fetching full package: "+e.GetBaseException().Message);}
             }
             if(delta==null){
-                Progress(I18n.T("Zed Typst をダウンロード中…","Downloading Zed Typst…"),4);
+                Progress(I18n.T("Vez をダウンロード中…","Downloading Vez…"),4);
                 Feed.Download(asset,archive);
             }
             if(Directory.Exists(dir))throw new IOException(I18n.T("同じ保存先が存在します。","Destination already exists."));
@@ -559,7 +583,7 @@ internal static partial class Manager {
             Progress(I18n.T("エディタを確認中…","Checking editor…"),97);
             CheckEditor(dir);
             Version version=AssemblyNameForSlot(dir);
-            string nextManager=version.ToString(3);
+            string nextManager=(version.Major==3?"Vez ":"Zed Typst ")+DisplayVersion(version);
             if(Integrated&&version<IntegrationMinimum)
                 throw new IOException(SeparateOnly);
             Prepare(dir,p);
@@ -587,7 +611,7 @@ internal static partial class Manager {
             Checked();
             Progress(Pending?RestartMessage:select?SelectedMessage:cmd=="install-here"?I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."):before==null?I18n.T("エディタをインストールしました。","Editor installed."):
                 cmd=="repair"?I18n.T("修復が完了しました。","Repair complete."):
-                I18n.T("Zed Typst ","Zed Typst ")+nextManager+I18n.T(" を準備しました。"," is ready."),100);
+                nextManager+I18n.T(" を準備しました。"," is ready."),100);
             WriteLog("Activated "+p.tag+" "+(delta==null?"full ":"delta ")+(delta??asset).digest);
             if(!Pending||old==null||old.directory!=ReadIntegration().slot)Retire(old);
         }finally{
@@ -680,8 +704,8 @@ internal static partial class Manager {
                     RemoveExplorerMenu();
                     s.tabs=false;Save("state.json",s);Progress(I18n.T("公式 Zed に切り替えました。","Switched to official Zed."));break;
                 case "tabs":
-                    if(s.current==null)throw new Exception(I18n.T("Zed Typst が未インストールです。","Zed Typst is not installed."));
-                    ValidateSlot(s.Active());s.tabs=true;Save("state.json",s);Progress(I18n.T("Zed Typst に切り替えました。","Switched to Zed Typst."));break;
+                    if(s.current==null)throw new Exception(I18n.T("Vez が未インストールです。","Vez is not installed."));
+                    ValidateSlot(s.Active());s.tabs=true;Save("state.json",s);Progress(I18n.T("Vez に切り替えました。","Switched to Vez."));break;
                 case "setup-current":
                     // An older editor can predate the in-editor controls. Only
                     // switch back to the verified local release, never toggle.
@@ -744,7 +768,7 @@ internal static partial class Manager {
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
     }
     static void CreateShortcut(bool desktop,bool automatic){
-        string linkPath=Path.Combine(ShortcutFolder(desktop),"Zed Typst.lnk");
+        string linkPath=Path.Combine(ShortcutFolder(desktop),"Vez.lnk");
         if(File.Exists(linkPath)){
             if(automatic)return;
             throw new IOException(I18n.T("同名のショートカットが既にあります。","A shortcut with this name already exists."));
@@ -771,12 +795,18 @@ internal static partial class Manager {
         // just the Manager link. Preserve access after restoring stock Zed.
         RemoveShortcut(false,true);
         string marker=Path.Combine(Root,"shortcuts-v1");
-        string migration=Path.Combine(Root,"shortcuts-v2");
+        string migration=Path.Combine(Root,"shortcuts-vez");
         bool first=!File.Exists(marker);
         if(!first&&File.Exists(migration))return;
         try{
+            if(!first){
+                MigrateShortcut(false);
+                MigrateShortcut(true);
+                RefreshExplorerLabel();
+                if(!File.Exists(Launcher))LinkLauncher(State().current);
+            }
             if(first&&!Integrated)CreateShortcut(true,true);
-            if(first||Integrated)CreateShortcut(false,true);
+            if(first||Integrated&&!File.Exists(Path.Combine(Root,"shortcuts-v2")))CreateShortcut(false,true);
             if(first)File.WriteAllText(marker,"");
             File.WriteAllText(migration,"");
         }catch(Exception e){WriteLog("Shortcuts: "+e.Message);}
@@ -865,6 +895,8 @@ internal static partial class Manager {
             // Older update workers did not know about the Installed apps entry.
             if(s.current!=null&&RegistrationMissing(s))Run("register");
             if(s.current!=null)EnsureShortcuts();
+            if(flag.Length==0&&String.Equals(Path.GetFileName(Application.ExecutablePath),"Vez.exe",StringComparison.OrdinalIgnoreCase))
+                flag="--launch";
             if(flag=="--versions"&&args.Length==2)return ListVersions(args[1]);
             if(flag=="--after-exit"&&args.Length==3)return AfterExit(args[1],args[2]);
             if(worker){

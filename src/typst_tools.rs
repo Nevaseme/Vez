@@ -44,7 +44,7 @@ async fn run_tool(
     let exe = application_dir()?.join("TypstTools.exe");
     ensure!(
         exe.is_file(),
-        "TypstTools.exe is missing. Reinstall Zed Typst."
+        "TypstTools.exe is missing. Reinstall Vez."
     );
     let output = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)

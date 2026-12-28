@@ -30,7 +30,8 @@ internal static partial class Manager {
             var version=ControllerVersion(s.current);
             if(version<new Version(2,7,0,0))return false;
             using(var key=Registry.CurrentUser.OpenSubKey(AppKey))
-                return key==null||key.GetValue("DisplayVersion") as string!=version.ToString(3)||
+                return key==null||key.GetValue("DisplayName") as string!="Vez"||
+                    key.GetValue("DisplayVersion") as string!=DisplayVersion(version)||
                     key.GetValue("UninstallString") as string!=UninstallCommand||
                     key.GetValue("ModifyPath") as string!=Quote(Controller)+" --modify";
         }catch(Exception){return false;} // Windows Settings must not block an editor launch.
@@ -43,14 +44,14 @@ internal static partial class Manager {
             PlainPath(Controller);
             if(Feed.Hash(Controller)!=s.current.manager)throw new IOException(Changed);
             using(var key=Registry.CurrentUser.CreateSubKey(AppKey)){
-                key.SetValue("DisplayName","Zed Typst");
+                key.SetValue("DisplayName","Vez");
                 key.SetValue("Publisher","Nevaseme");
                 key.SetValue("DisplayIcon",Quote(Controller)+",0");
                 key.SetValue("InstallLocation",InstallDir);
                 key.SetValue("URLInfoAbout",Feed.Page);
                 key.SetValue("ModifyPath",Quote(Controller)+" --modify");
                 key.SetValue("UninstallString",UninstallCommand);
-                key.SetValue("DisplayVersion",ControllerVersion(s.current).ToString(3));
+                key.SetValue("DisplayVersion",DisplayVersion(ControllerVersion(s.current)));
             }
         }catch(Exception e){WriteLog("Installed apps: "+e.Message);}
     }
@@ -93,20 +94,33 @@ internal static partial class Manager {
         Registry.CurrentUser.DeleteSubKey(AppKey,false);
     }
 
+    // Move only the exact shortcuts created by the previous installer.
+    // A missing desktop shortcut means the user already removed it.
+    static void MigrateShortcut(bool desktop){
+        string folder=ShortcutFolder(desktop);
+        string old=Path.Combine(folder,"Zed Typst.lnk"),target=Path.Combine(folder,"Vez.lnk");
+        if(OwnsShortcut(old,false)&&!File.Exists(target))File.Move(old,target);
+    }
+    static bool OwnsShortcut(string file,bool manage){
+        if(!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return false;
+        var link=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        var path=new StringBuilder(32768);
+        var args=new StringBuilder(32768);
+        try{
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(file,0);
+            link.GetPath(path,path.Capacity,IntPtr.Zero,4); // SLGP_RAWPATH, do not resolve a moved shortcut.
+            link.GetArguments(args,args.Capacity);
+        }finally{Marshal.FinalReleaseComObject(link);}
+        return String.Equals(path.ToString(),Controller,StringComparison.OrdinalIgnoreCase)&&
+            args.ToString()==(manage?"--manager":"--launch");
+    }
     static void RemoveShortcut(bool desktop,bool manage){
         try{
-            string file=Path.Combine(ShortcutFolder(desktop),manage?"Zed Typst Manager.lnk":"Zed Typst.lnk");
-            if(!File.Exists(file)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return;
-            var link=(IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
-            var path=new StringBuilder(32768);
-            var args=new StringBuilder(32768);
-            try{
-                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(file,0);
-                link.GetPath(path,path.Capacity,IntPtr.Zero,4); // SLGP_RAWPATH, do not resolve a moved shortcut.
-                link.GetArguments(args,args.Capacity);
-            }finally{Marshal.FinalReleaseComObject(link);}
-            if(String.Equals(path.ToString(),Controller,StringComparison.OrdinalIgnoreCase)&&
-               args.ToString()==(manage?"--manager":"--launch"))File.Delete(file);
+            var folder=ShortcutFolder(desktop);
+            foreach(var name in manage?new[]{"Zed Typst Manager.lnk"}:new[]{"Vez.lnk","Zed Typst.lnk"}){
+                var file=Path.Combine(folder,name);
+                if(OwnsShortcut(file,manage))File.Delete(file);
+            }
         }catch(Exception e){WriteLog("Shortcut kept: "+e.Message);}
     }
 
@@ -123,7 +137,7 @@ internal static partial class Manager {
             if(files.ContainsKey(path))return;
             if(Path.GetFileName(path)!=Feed.Program||!Identity(Controller).Equals(Identity(path))){
                 try{using(File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}}
-                catch(IOException){throw new IOException(I18n.T("Zed Typst を終了してからやり直してください。","Close Zed Typst and try again."));}
+                catch(IOException){throw new IOException(I18n.T("Vez を終了してからやり直してください。","Close Vez and try again."));}
             }
             files.Add(path,hash);
             for(string d=Path.GetDirectoryName(path);d!=null&&!d.Equals(InstallDir,StringComparison.OrdinalIgnoreCase);d=Path.GetDirectoryName(d))
@@ -188,10 +202,10 @@ internal static partial class Manager {
 #if TEST
         if(Environment.GetEnvironmentVariable("ZTM_TEST_UNINSTALL")!="confirm")return 0;
 #else
-            string question=Integrated?I18n.T("公式 Zed に戻し、Zed Typst を削除しますか？","Restore official Zed and uninstall Zed Typst?"):
-            I18n.T("Zed Typst を削除しますか？","Uninstall Zed Typst?");
+            string question=Integrated?I18n.T("公式 Zed に戻し、Vez を削除しますか？","Restore official Zed and uninstall Vez?"):
+            I18n.T("Vez を削除しますか？","Uninstall Vez?");
         if(MessageBox.Show(question+"\n\n"+I18n.T("原稿、設定、拡張機能は残ります。","Your documents, settings and extensions will be kept."),
-            "Zed Typst",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return 0;
+            "Vez",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return 0;
 #endif
         PlainPath(Root);
         PlainPath(Controller);
@@ -211,9 +225,10 @@ internal static partial class Manager {
         RemoveShortcut(true,false);
         RemoveShortcut(false,false);
         RemoveShortcut(false,true);
+        if(File.Exists(Launcher)&&Identity(Controller).Equals(Identity(Launcher)))RemoveController(Launcher,s.current.manager);
         RemoveController(Controller,s.current.manager);
         UnregisterApp();
-        foreach(var file in new[]{"state.json","state.json.bak","shortcuts-v1","shortcuts-v2","progress.json","checked","pending"})
+        foreach(var file in new[]{"state.json","state.json.bak","shortcuts-v1","shortcuts-v2","shortcuts-vez","progress.json","checked","pending"})
             File.Delete(Path.Combine(Root,file));
         if(plan.Kept)WriteLog("Uninstall: kept modified or unverified files.");
         return 0;

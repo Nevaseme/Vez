@@ -64,7 +64,7 @@ internal static class Feed {
     static void Expect(bool ok,string message){if(!ok)throw new InvalidDataException(message);}
     static HttpClient NewClient(){
         var c=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false});
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("Zed-Typst-Manager/"+Manager.AppVersion);
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("Vez/"+Manager.AppVersion);
         c.Timeout=TimeSpan.FromSeconds(40);
         return c;
     }
@@ -128,9 +128,9 @@ internal static class Feed {
         return Json<Release[]>(Fetch("?per_page=25&page="+page));
     }
     public static string Label(Release release){
-        var m=Regex.Match(release.name??"",@"\b(?:Manager|Zed Typst)\s+(\d+\.\d+\.\d+)");
+        var m=Regex.Match(release.name??"",@"\b(Vez|Manager|Zed Typst)\s+(\d+\.\d+\.\d+)");
         var v=Tag.Match(release.tag_name);
-        return (m.Success?"Zed Typst "+m.Groups[1].Value+"  ·  ":"")+"Zed "+v.Groups[1].Value+"  ·  r"+v.Groups[2].Value;
+        return (m.Success?(m.Groups[1].Value=="Vez"?"Vez ":"Zed Typst ")+m.Groups[2].Value+"  ·  ":"")+"Zed "+v.Groups[1].Value+"  ·  r"+v.Groups[2].Value;
     }
     static Asset ValidatedAsset(Release release,string name){
         var file=release.assets.SingleOrDefault(a=>a.name==name);

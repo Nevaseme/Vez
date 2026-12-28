@@ -1,4 +1,4 @@
-# Building Zed Typst
+# Building Vez
 
 [README](../README.md) · [日本語](build.ja.md)
 
@@ -32,6 +32,8 @@ python builder/core.py check-package
 The package is in `out/release`. To build Setup and the update helper, run `./builder/Build-Manager.ps1`. Keep the helper's filename `Zed-Typst-Manager.exe` for compatibility with existing installations.
 
 ## Distribution
+
+`Manager.AppVersion` is the Vez version. The first component of the helper's assembly version identifies the updater generation. The release tag tracks the upstream Zed version and the workflow run ID. Keep the repository URL and legacy asset names stable because old clients verify them before updating.
 
 [Build editor](../.github/workflows/build.yml) checks the stable Zed release on push, on a schedule and on manual runs. [Build inputs](../builder/core.py) determine whether to rebuild the editor, reuse it for packaging or skip publication. A manual run with `force` bypasses the compiler cache.
 

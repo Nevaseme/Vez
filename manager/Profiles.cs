@@ -184,13 +184,13 @@ internal static partial class Manager {
 #else
         if(!canKeep){
             return MessageBox.Show(I18n.T("公式 Zed を元の設定と拡張機能で復元しますか？","Restore Zed with its original settings and extensions?"),
-                "Zed Typst",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.OK?
+                "Vez",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.OK?
                 DialogResult.No:DialogResult.Cancel;
         }
         return MessageBox.Show(I18n.T(
-            "公式 Zed に戻すとき、Zed Typst での設定と拡張機能の変更を引き継ぎますか？\n\nはい　変更を引き継ぐ\nいいえ　置き換え前の設定を使う\nキャンセル　Zed Typst を使い続ける",
-            "Keep the settings and extension changes you made in Zed Typst when restoring Zed?\n\nYes — Keep my changes\nNo — Use my original setup\nCancel — Stay on Zed Typst"),
-            "Zed Typst",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
+            "公式 Zed に戻すとき、Vez での設定と拡張機能の変更を引き継ぎますか？\n\nはい　変更を引き継ぐ\nいいえ　置き換え前の設定を使う\nキャンセル　Vez を使い続ける",
+            "Keep the settings and extension changes you made in Vez when restoring Zed?\n\nYes — Keep my changes\nNo — Use my original setup\nCancel — Stay on Vez"),
+            "Vez",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
 #endif
     }
 

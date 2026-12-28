@@ -16,7 +16,15 @@ $env:ZTM_TEST_UPDATE=$null
 $exe="$base\.build\manager\Manager.test.exe"
 $setup="$base\.build\manager\Setup.test.exe"
 & "$base\builder\Build-Manager.ps1" -Test
-$tag=(Get-Content "$files\BUILD.json" -Raw|ConvertFrom-Json).tag
+$build=Get-Content "$files\BUILD.json" -Raw|ConvertFrom-Json
+$tag=$build.tag
+$versionText=$build.productVersion
+if(!$versionText -or $build.managerVersion -cne "3.$versionText"){throw 'Inconsistent Vez version'}
+if((Get-FileHash "$files\Vez-Setup.exe").Hash -ne (Get-FileHash "$files\Zed-Typst-Setup.exe").Hash){throw 'Broken recovery link'}
+foreach($file in 'Vez-Setup.exe','Zed-Typst-Manager.exe'){
+    $info=(Get-Item "$files\$file").VersionInfo
+    if($info.ProductName -cne 'Vez' -or $info.ProductVersion -cne $versionText){throw "Wrong product version for $file"}
+}
 $baseTag=$tag -replace '-r\d+$',''
 function Set-Feed([string]$Tag,[switch]$Unprotected,[switch]$BadHash){
     $assets=foreach($f in Get-ChildItem -LiteralPath $files -File){
@@ -30,7 +38,7 @@ function Set-Feed([string]$Tag,[switch]$Unprotected,[switch]$BadHash){
         if($BadHash -and $name -eq 'Zed-Typst-Windows-x64.zip'){$sha='0'*64}
         @{name=$name;size=$f.Length;digest="sha256:$sha";browser_download_url="https://github.com/Nevaseme/zed-typst/releases/download/$Tag/$name"}
     }
-    @{immutable=!$Unprotected;draft=$false;prerelease=$false;tag_name=$Tag;assets=$assets} |
+    @{name="Vez $versionText";immutable=!$Unprotected;draft=$false;prerelease=$false;tag_name=$Tag;assets=$assets} |
         ConvertTo-Json -Depth 5|Set-Content $env:ZTM_TEST_JSON -Encoding utf8NoBOM
 }
 function Read-State { Get-Content "$env:ZTM_TEST_ROOT\state.json" -Raw |ConvertFrom-Json }
@@ -38,14 +46,14 @@ function Assert-Registration([string]$Folder){
     $entry=Get-ItemProperty -LiteralPath $appKey
     $version=[Version](Read-State).current.managerVersion
     $controller='"'+$Folder+'\Zed-Typst-Manager.exe"'
-    if($entry.DisplayName -ne 'Zed Typst' -or $entry.DisplayVersion -ne $version.ToString(3) -or
+    if($entry.DisplayName -ne 'Vez' -or "$version" -cne "3.$versionText" -or $entry.DisplayVersion -cne $versionText -or
        $entry.InstallLocation -ne $Folder -or $entry.UninstallString -ne "$controller --uninstall" -or
        $entry.ModifyPath -ne "$controller --modify"){
         throw "Incorrect Installed apps entry: $($entry|ConvertTo-Json -Compress)"
     }
 }
 $env:ZTM_TEST_MANAGER="$files\Zed-Typst-Manager.exe"
-function Assert-ExplorerMenu([bool]$Enabled,[string]$Label='Open with Zed Typst'){
+function Assert-ExplorerMenu([bool]$Enabled,[string]$Label='Open with Vez'){
     $hkcu=[Microsoft.Win32.Registry]::CurrentUser
     $verb=$hkcu.OpenSubKey("$classes\*\shell\Nevaseme.ZedTypst")
     $app=$hkcu.OpenSubKey("$classes\Applications\Zed-Typst-Manager.exe")
@@ -58,7 +66,7 @@ function Assert-ExplorerMenu([bool]$Enabled,[string]$Label='Open with Zed Typst'
         $dir=(Read-State).installDir
         if(!$dir){$dir=$env:ZTM_TEST_ROOT}
         $command='"'+$dir+'\Zed-Typst-Manager.exe" --launch "%1"'
-        if(!$verb -or !$app -or $verb.GetValue('') -cne $Label -or $app.GetValue('FriendlyAppName') -cne 'Zed Typst'){
+        if(!$verb -or !$app -or $verb.GetValue('') -cne $Label -or $app.GetValue('FriendlyAppName') -cne 'Vez'){
             throw 'Wrong File Explorer labels'
         }
         foreach($key in $verb.OpenSubKey('command'),$app.OpenSubKey('shell\open\command')){
@@ -78,6 +86,9 @@ function Assert-SingleManager {
     $controller="$root\Zed-Typst-Manager.exe"
     if((Get-FileHash -LiteralPath $controller).Hash -ne $state.current.manager -or !$state.current.managerVersion){
         throw 'Expected verified Manager at the installation root'
+    }
+    if((Get-Item "$root\Vez.exe").LinkType -ne 'HardLink' -or (fsutil file queryfileid "$root\Vez.exe") -ne (fsutil file queryfileid $controller)){
+        throw 'Vez launcher must reference the installed controller'
     }
     if(!$state.installDir){
         $aliasPath="$root\versions\$($state.current.directory)\Zed-Typst-Manager.exe"
@@ -178,7 +189,7 @@ if(!$before.tabs -or !$before.auto -or $before.current.tag -ne $tag){throw 'Wron
 $shell=New-Object -ComObject WScript.Shell
 $legacyLink="$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk"
 if(Test-Path -LiteralPath $legacyLink){throw 'Unexpected Manager entry'}
-foreach($path in 'Desktop\Zed Typst.lnk','Programs\Zed Typst.lnk'){
+foreach($path in 'Desktop\Vez.lnk','Programs\Vez.lnk'){
     $shortcut="$env:ZTM_TEST_ROOT\$path"
     if(!(Test-Path -LiteralPath $shortcut)){throw "Missing $path"}
     $lnk=$shell.CreateShortcut($shortcut)
@@ -187,7 +198,7 @@ foreach($path in 'Desktop\Zed Typst.lnk','Programs\Zed Typst.lnk'){
     if($lnk.TargetPath -ne "$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe" -or $lnk.Arguments -ne $expected -or
        $lnk.IconLocation -notlike "*$icon,*" -or !(Test-Path "$env:ZTM_TEST_ROOT\$icon")){throw "Broken $path"}
 }
-Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk" -NewName 'Removed.lnk'
+Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\Desktop\Vez.lnk" -NewName 'Removed.lnk'
 Write-Output 'PASS only editor shortcuts'
 $oldLink=$shell.CreateShortcut($legacyLink)
 $oldLink.TargetPath="$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe"
@@ -206,13 +217,29 @@ $env:ZTM_TEST_LIST="$test\list.json"
 [IO.File]::WriteAllText($env:ZTM_TEST_LIST,('['+[IO.File]::ReadAllText($env:ZTM_TEST_JSON)+']'))
 $list=Start-Process -FilePath $exe -ArgumentList '--versions','1' -RedirectStandardOutput "$test\versions.json" -WindowStyle Hidden -PassThru -Wait
 if($list.ExitCode -or (Get-Content -Raw "$test\versions.json"|ConvertFrom-Json).items[0].tag -ne $tag){throw 'Editor version list failed'}
+if((Get-Content -Raw "$test\versions.json"|ConvertFrom-Json).items[0].label -notlike "Vez $versionText *"){throw 'Wrong release label'}
 Write-Output 'PASS version history and targeted migration'
 Assert-ExplorerMenu $false
 Invoke-Client explorer-on
 Assert-ExplorerMenu $true
+# Simulate shell entries left by the last 2.x updater after replacing itself.
+Rename-Item "$env:ZTM_TEST_ROOT\Programs\Vez.lnk" -NewName 'Zed Typst.lnk'
+Rename-Item "$env:ZTM_TEST_ROOT\shortcuts-vez" -NewName 'shortcuts-v2'
+Set-ItemProperty $appKey DisplayName 'Zed Typst'
+Set-ItemProperty $appKey DisplayVersion '2.9.13'
+foreach($part in @(@('*\shell\Nevaseme.ZedTypst','','Open with Zed Typst'),@('Applications\Zed-Typst-Manager.exe','FriendlyAppName','Zed Typst'))){
+    $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$classes\$($part[0])",$true)
+    try{$k.SetValue($part[1],$part[2])}finally{$k.Dispose()}
+}
+Invoke-Client auto
+Assert-Registration $env:ZTM_TEST_ROOT
+Assert-ExplorerMenu $true
+if((Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk") -or
+   !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Vez.lnk") -or (Test-Path "$env:ZTM_TEST_ROOT\Desktop\Vez.lnk")){throw 'Vez shell migration failed'}
+Write-Output 'PASS Vez migration without recreating removed desktop link'
 Invoke-Client language
 if([IO.File]::ReadAllText("$env:ZTM_TEST_ROOT\language") -ne 'ja'){throw 'Language did not switch'}
-Assert-ExplorerMenu $true 'Zed Typst で開く'
+Assert-ExplorerMenu $true 'Vez で開く'
 Invoke-Client language
 Assert-ExplorerMenu $true
 Invoke-Client explorer-off
@@ -353,7 +380,7 @@ if((Read-State).current.directory -ne $first -or (Read-State).auto){throw 'Rollb
 Invoke-Client auto
 if((Read-State).current.directory -ne $first){throw 'Overrode automatic pause'}
 if((Get-FileHash -LiteralPath $profile).Hash -ne $settings){throw 'User settings overwritten'}
-if(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk"){throw 'Restored deleted shortcut'}
+if(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\Desktop\Vez.lnk"){throw 'Restored deleted shortcut'}
 # TEST builds resolve the destination and the backup under the disposable profile.
 $official=(New-Item -ItemType Directory "$env:ZTM_TEST_ROOT.official\Programs\Zed").FullName+'\Zed.exe'
 Copy-Item -LiteralPath $exe -Destination $official
@@ -486,7 +513,7 @@ Write-Output 'PASS specific releases, deferred activation, external-change prote
 
 # Legacy entry points and Windows Modify share Setup recovery.
 $env:ZTM_CAPTURE='1'
-$editorLink="$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk"
+$editorLink="$env:ZTM_TEST_ROOT\Programs\Vez.lnk"
 $linkHash=(Get-FileHash -LiteralPath $editorLink).Hash
 Rename-Item -LiteralPath "$env:ZTM_TEST_ROOT\shortcuts-v1" -NewName 'initial-links'
 $legacy='[{"context":"Editor && extension == typ","bindings":{"ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}}]'
@@ -512,7 +539,7 @@ foreach($mode in 'default','manager','modify'){
         }
     }
     if(Test-Path -LiteralPath (Join-Path $features.FullName 'draft.off')){throw 'Manager disabled Draft'}
-    $desktop="$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk"
+    $desktop="$env:ZTM_TEST_ROOT\Desktop\Vez.lnk"
     if($mode -eq 'default'){
         Test-PreviewKeys
         [IO.File]::WriteAllText($keys,$custom)
@@ -548,7 +575,7 @@ if($selected.installDir -ne $destination -or !(Test-Path "$destination\versions\
     !(Test-Path "$env:ZTM_TEST_ROOT\data\config\settings.json")){throw 'Custom install path not honored'}
 function Assert-EditorLink {
     $folder="$env:ZTM_TEST_ROOT\Programs"
-    $name='Zed Typst.lnk'
+    $name='Vez.lnk'
     if(!(Test-Path -LiteralPath "$folder\$name" -PathType Leaf)){
         Get-Content "$env:ZTM_TEST_ROOT\manager.log" -Tail 8 -ErrorAction SilentlyContinue
         throw 'Missing custom editor shortcut'
@@ -575,7 +602,7 @@ function Assert-EditorLink {
 Assert-EditorLink
 Invoke-Client install 1
 if((Read-State).installDir -ne $destination){throw 'Reopening Setup relocated the installation'}
-if(!(Test-Path "$env:ZTM_TEST_ROOT\integration.json") -or (Test-Path "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk") -or
+if(!(Test-Path "$env:ZTM_TEST_ROOT\integration.json") -or (Test-Path "$env:ZTM_TEST_ROOT\Desktop\Vez.lnk") -or
     (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk")){throw 'Unexpected first-install shortcuts'}
 Assert-SingleManager
 # Setup retrieves only the exact Manager, including when the ZIP is unavailable.
@@ -719,7 +746,7 @@ $env:ZTM_LAYOUT_STATE=$null
 Invoke-Client pause
 Assert-Registration $env:ZTM_TEST_ROOT
 $state=Read-State
-$other=$shell.CreateShortcut("$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk")
+$other=$shell.CreateShortcut("$env:ZTM_TEST_ROOT\Desktop\Vez.lnk")
 $other.TargetPath=$exe
 $other.Arguments='--launch'
 $other.Save()
@@ -732,9 +759,9 @@ Invoke-Client uninstall
 Assert-ExplorerMenu $false
 [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($classes,$false)
 Write-Output 'PASS optional Explorer menu, launcher, updates, integration and removal'
-if((Test-Path $appKey) -or (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk") -or
+if((Test-Path $appKey) -or (Test-Path "$env:ZTM_TEST_ROOT\Programs\Vez.lnk") -or
    (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk") -or
-   !(Test-Path "$env:ZTM_TEST_ROOT\Desktop\Zed Typst.lnk") -or
+   !(Test-Path "$env:ZTM_TEST_ROOT\Desktop\Vez.lnk") -or
    (Get-Content -LiteralPath $paper) -ne 'document' -or (Get-Content -LiteralPath $sample) -ne 'my sample' -or
    (Get-FileHash $official).Hash -ne $originalHash -or (Test-Path "$env:ZTM_TEST_ROOT\state.json") -or
    (Get-ChildItem -LiteralPath "$env:ZTM_TEST_ROOT\versions" -File -Recurse -Filter 'Zed.exe')){
@@ -746,7 +773,7 @@ Assert-SingleManager
 Assert-Registration $env:ZTM_TEST_ROOT
 if((Get-Content -LiteralPath $sample) -ne 'my sample' -or (Get-FileHash $profile).Hash -ne $settings -or
     (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk") -or
-    !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst.lnk")){throw 'Reinstall did not preserve settings and sample'}
+    !(Test-Path "$env:ZTM_TEST_ROOT\Programs\Vez.lnk")){throw 'Reinstall did not preserve settings and sample'}
 
 # Exercise self-removal with an actual mapped image under the disposable root.
 $controller="$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe"
@@ -767,7 +794,7 @@ $self=Start-Process -FilePath $controller -ArgumentList '--uninstall' -WindowSty
 for($i=0;$i -lt 40 -and (Get-ChildItem -LiteralPath $env:ZTM_TEST_ROOT -Filter '.manager-*.retired');$i++){
     Start-Sleep -Milliseconds 250
 }
-if($self.ExitCode -ne 0 -or (Test-Path $appKey) -or (Test-Path $controller) -or (Test-Path $aliasPath) -or
+if($self.ExitCode -ne 0 -or (Test-Path "$env:ZTM_TEST_ROOT\Vez.exe") -or (Test-Path $appKey) -or (Test-Path $controller) -or (Test-Path $aliasPath) -or
    (Get-ChildItem -LiteralPath $env:ZTM_TEST_ROOT -Filter '.manager-*.retired') -or (Test-Path $installed)){
     Get-Content "$env:ZTM_TEST_ROOT\manager.log" -Tail 3
     throw "Self-removal failed. Exit=$($self.ExitCode), registered=$(Test-Path $appKey), controller=$(Test-Path $controller), state=$(Test-Path $installed)"

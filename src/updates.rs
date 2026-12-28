@@ -7,13 +7,16 @@ use ui::{Checkbox, TintColor, ToggleState, Tooltip};
 use workspace::MultiWorkspace;
 
 actions!(
-    zed_typst,
+    vez,
     [
-        /// Check for a verified Zed Typst update.
+        /// Check for a verified Vez update.
+        #[action(deprecated_aliases = ["zed_typst::CheckForUpdates"])]
         CheckForUpdates,
         /// Restart with the prepared release.
+        #[action(deprecated_aliases = ["zed_typst::RestartToUpdate"])]
         RestartToUpdate,
         /// Restore the original Zed executable and choose which settings to keep.
+        #[action(deprecated_aliases = ["zed_typst::RestoreOfficialZed"])]
         RestoreOfficialZed
     ]
 );
@@ -25,8 +28,7 @@ pub(super) fn handoff() -> bool {
 }
 
 const HOME: &str = "https://github.com/Nevaseme/zed-typst";
-const SETUP: &str =
-    "https://github.com/Nevaseme/zed-typst/releases/latest/download/Zed-Typst-Setup.exe";
+const SETUP: &str = "https://github.com/Nevaseme/zed-typst/releases/latest/download/Vez-Setup.exe";
 
 struct Installation {
     root: PathBuf,
@@ -53,13 +55,7 @@ fn read(path: &Path) -> Option<Value> {
 }
 
 fn version(slot: &Value) -> String {
-    slot["managerVersion"]
-        .as_str()
-        .unwrap_or_default()
-        .split('.')
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(".")
+    update_schedule::release_label(slot["managerVersion"].as_str().unwrap_or_default())
 }
 
 impl Installation {
@@ -94,11 +90,11 @@ impl Installation {
                 let i = cx.global::<Installation>();
                 let target = version(i.active());
                 let text = if target.is_empty() {
-                    i.t("Restart Zed Typst", "Zed Typst を再起動").to_owned()
+                    i.t("Restart Vez", "Vez を再起動").to_owned()
                 } else if i.japanese {
-                    format!("Zed Typst {target} で再起動")
+                    format!("{target} で再起動")
                 } else {
-                    format!("Restart with Zed Typst {target}")
+                    format!("Restart with {target}")
                 };
                 Tooltip::simple(text, cx)
             })
@@ -125,7 +121,7 @@ impl Installation {
 
 pub(crate) fn about(cx: &App) -> Option<SharedString> {
     let i = cx.try_global::<Installation>()?;
-    Some(format!("Zed Typst {}", i.version).into())
+    Some(i.version.clone().into())
 }
 
 pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx: &mut App) {
@@ -134,7 +130,7 @@ pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx
         root: root.into(),
         helper: helper.into(),
         running,
-        version: String::new(),
+        version: "Vez".into(),
         integrated,
         state: Value::Null,
         japanese: false,
@@ -156,6 +152,9 @@ pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx
         .find(|s| s["directory"].as_str() == Some(&app.running))
     {
         app.version = version(slot);
+        if app.version.is_empty() {
+            app.version = "Vez".into();
+        }
     }
     cx.set_global(app);
     cx.set_global(settings_ui::typst_features::Installation(controls));
@@ -339,10 +338,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
                     )
                     .into(),
                 None => i
-                    .t(
-                        "Run Setup to repair Zed Typst.",
-                        "Setup から修復してください。",
-                    )
+                    .t("Run Setup to repair Vez.", "Setup から修復してください。")
                     .into(),
                 _ => note["text"]
                     .as_str()
@@ -399,26 +395,23 @@ fn after_exit(op: &'static str, window: &mut Window, cx: &mut App) {
     }
     let message = match op {
         "official" => i.t(
-            "Close Zed Typst and restore official Zed? You can choose which settings to keep.",
-            "Zed Typst を閉じて公式 Zed に戻しますか？ 続けて設定を引き継ぐか選べます。",
+            "Close Vez and restore official Zed? You can choose which settings to keep.",
+            "Vez を閉じて公式 Zed に戻しますか？ 続けて設定を引き継ぐか選べます。",
         ),
         "integrate" => i.t(
-            "Close Zed Typst and select the official Zed to replace?",
-            "Zed Typst を閉じて置き換える公式 Zed を選びますか？",
+            "Close Vez and select the official Zed to replace?",
+            "Vez を閉じて置き換える公式 Zed を選びますか？",
         ),
         "import-profile" => i.t(
             "Restart with a copy of your Zed settings and extensions? Your current profile is kept separately.",
             "公式 Zed の設定と拡張機能を取り込んで再起動しますか？ 現在の設定は別に残ります。",
         ),
-        _ => i.t("Restart Zed Typst to apply the update?", "Zed Typst を再起動して更新しますか？"),
+        _ => i.t("Restart Vez to apply the update?", "Vez を再起動して更新しますか？"),
     };
     if !i.helper.is_file() {
         drop(window.prompt(
             PromptLevel::Warning,
-            i.t(
-                "Run Setup to repair Zed Typst.",
-                "Setup から修復してください。",
-            ),
+            i.t("Run Setup to repair Vez.", "Setup から修復してください。"),
             None,
             &["OK"],
             cx,
@@ -544,7 +537,7 @@ fn controls(cx: &mut App) -> AnyElement {
                 .flex_wrap()
                 .justify_between()
                 .gap_2()
-                .child(Label::new(format!("Zed Typst {}", i.version)))
+                .child(Label::new(i.version.clone()))
                 .child(update_button.disabled(busy || !active)),
         )
         .when(!status.is_empty(), |p| {
@@ -678,7 +671,7 @@ fn controls(cx: &mut App) -> AnyElement {
             let label = if active {
                 t("Open official Zed by default…", "起動先を公式 Zed に変更…")
             } else {
-                t("Use Zed Typst", "起動先を戻す")
+                t("Use Vez", "起動先を戻す")
             };
             p.child(
                 Button::new("typst-default", label)

@@ -3,10 +3,23 @@ use std::{fs, path::Path, time::Duration};
 
 const INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
+// The assembly generation keeps old installers' compatibility checks intact.
+// Rollback slots can still contain a pre-Vez editor.
+pub fn release_label(version: &str) -> String {
+    if let Some(product) = version.strip_prefix("3.") {
+        format!("Vez {product}")
+    } else if version.is_empty() {
+        String::new()
+    } else {
+        let old = version.split('.').take(3).collect::<Vec<_>>().join(".");
+        format!("Zed Typst {old}")
+    }
+}
+
 // Match Manager.Due. The worker checks again under its lock, including
 // consent and any manual check performed while the editor was asleep.
 pub fn delay(root: &Path, first: bool) -> Duration {
-    if first && !root.join("shortcuts-v2").is_file() {
+    if first && !root.join("shortcuts-vez").is_file() {
         return Duration::ZERO; // first launch after an in-place upgrade
     }
     let age = |file: &fs::Metadata| file.modified().ok()?.elapsed().ok();
@@ -45,6 +58,13 @@ fn remaining(checked: Option<Duration>, retry: Option<(u64, Duration)>, first: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn product_versions_survive_upgrades_and_rollback() {
+        assert_eq!(release_label("3.0.1.0"), "Vez 0.1.0");
+        assert_eq!(release_label("3.1.0.2"), "Vez 1.0.2");
+        assert_eq!(release_label("2.9.13.0"), "Zed Typst 2.9.13");
+        assert_eq!(release_label(""), "");
+    }
     #[test]
     fn restart_preserves_the_deadline() {
         assert_eq!(remaining(None, None, true), Duration::ZERO);

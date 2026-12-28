@@ -19,7 +19,7 @@ namespace TypstTools {
         protected ToolForm(string title){
             AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
             Font=new Font("Yu Gothic UI",10);BackColor=Color.White;
-            Text=title+"  —  Zed Typst";StartPosition=FormStartPosition.CenterScreen;
+            Text=title+"  —  Vez";StartPosition=FormStartPosition.CenterScreen;
             MinimumSize=new Size(560,390);ClientSize=new Size(838,548);
             Controls.Add(Body);Controls.Add(Status);Controls.Add(Footer);Controls.Add(TopBar);
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);

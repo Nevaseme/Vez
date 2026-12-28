@@ -33,6 +33,8 @@ python builder/core.py check-package
 
 ## 配布
 
+Vez のバージョンは `Manager.AppVersion` で指定します。更新プログラムのアセンブリ番号は先頭に世代番号が付きます。タグには Zed 本体のバージョンとビルドの実行 ID を使います。旧版は更新時に URL とファイル名を照合するため、リポジトリの URL と旧版向けの配布ファイル名は維持します。
+
 [Build editor](../.github/workflows/build.yml) はプッシュ時、定期実行時、手動実行時に Zed の安定版を確認します。[変更されたファイル](../builder/core.py)に応じて、本体のビルド、再パッケージ、公開のスキップを選びます。手動実行で `force` を指定するとコンパイラのキャッシュを使いません。
 
 [Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。

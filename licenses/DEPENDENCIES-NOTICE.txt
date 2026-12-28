@@ -1,4 +1,4 @@
-Zed Typst is an independent Windows build by Nevaseme. It is not sponsored
+Vez is an independent Windows build by Nevaseme. It is not sponsored
 or endorsed by Zed Industries, Inc. Zed is a trademark of Zed Industries, Inc.
 
 The editor is based on https://github.com/zed-industries/zed, GPL-3.0-or-later.

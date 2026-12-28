@@ -88,7 +88,7 @@ namespace TypstTools {
                     NativePdf.Serve(args[1]);
                     return 0;
                 }
-                Check(args.Length==4,"Open from the Zed Typst preview.");
+                Check(args.Length==4,"Open from the Vez preview.");
                 if(args[0]=="pdf-frame"||args[0]=="pdf-search"){
                     NativePdf.Run(args[1],Int32.Parse(args[2]),Int32.Parse(args[3]),args[0]=="pdf-search");return 0;
                 }
@@ -132,7 +132,7 @@ namespace TypstTools {
                 return 0;
             }catch(Exception ex){
                 var message=ex.GetBaseException().Message;
-                if(interactive)MessageBox.Show(message,"Zed Typst",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                if(interactive)MessageBox.Show(message,"Vez",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 using(var error=new StreamWriter(Console.OpenStandardError(),Utf8))error.Write(message);
                 return 1;
             }

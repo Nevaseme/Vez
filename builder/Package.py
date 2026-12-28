@@ -61,8 +61,10 @@ with tarfile.open(pdfium) as archive:
         require("LICENSE" in notices.namelist() and "licenses/pdfium.txt" in notices.namelist(),"Missing PDFium notices")
     add("licenses/pdfium-notices.zip",tools/"pdfium-notices.zip")
 manager="Zed-Typst-Manager.exe"
-setup="Zed-Typst-Setup.exe"
+setup="Vez-Setup.exe"
 shutil.copyfile(root/"out"/setup,dest/setup)
+# Older editors have this exact repair URL compiled in.
+shutil.copyfile(dest/setup,dest/"Zed-Typst-Setup.exe")
 shutil.copyfile(root/"out"/manager,dest/manager)
 require(sha(dest/manager)!=sha(dest/setup),"Setup and Manager must be distinct")
 add(manager,dest/manager)
@@ -91,9 +93,10 @@ for fn in ("editor-sources.zip","dependency-sources.zip"):
                 require(name in z.namelist(),"Missing preview source")
                 require(z.read(name).replace(b"\r\n",b"\n")== (root/"src"/Path(name).name).read_bytes().replace(b"\r\n",b"\n"),"Rebuild the editor after changing preview sources")
     shutil.copyfile(core/fn,dest/fn)
-require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",args.manager_version),"Manager version format")
+require(re.fullmatch(r"3\.[0-9]+\.[0-9]+\.[0-9]+",args.manager_version),"Manager version format")
 add("app/TypstTools.exe",root/"out/TypstTools.exe")
 build.update(tag=args.tag,builderCommit=build.get("builderCommit",args.builder),managerVersion=args.manager_version,
+             productVersion=args.manager_version.removeprefix("3."),
              packageKey=editor.package_key(build["coreKey"]),
              runtime={"tinymist":"0.15.14","typst":"0.2.2","pdfium":"8230"})
 (dest/"BUILD.json").write_text(json.dumps(build,indent=2)+"\n",encoding="utf-8")
