@@ -85,7 +85,7 @@ You can delete Setup after installation. Launch **Vez** from Start. Press **Ctrl
 
 For separate installations, Setup can add **Open with Vez** to the File Explorer context menu. To change this later, go to **Windows Settings → Apps → Installed apps → Vez → Modify**. On Windows 11, look under **Show more options** in the context menu.
 
-Choose **☰ → Check for Updates**. With the full menu bar, choose **Help → Check for Updates** or **Vez → Check for Updates**. Select **Restart to update** or keep working until the next launch.
+Choose **☰ → Check for Updates**. With the full menu bar, choose **Help → Check for Updates** or **Vez → Check for Updates**. When an update is ready, click **Update** on the right of the title bar. Check the version and choose **Restart to Update** or **Later**. If you choose **Later**, the update takes effect the next time you open Vez.
 
 Automatic updates check at launch and about every six hours while the editor is open. Switching releases with **Choose version…** pauses automatic updates.
 

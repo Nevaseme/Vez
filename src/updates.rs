@@ -3,7 +3,7 @@
 use super::*;
 use gpui::{Global, PromptLevel};
 use std::{path::Path, sync::atomic::AtomicBool};
-use ui::{Checkbox, TintColor, ToggleState, Tooltip};
+use ui::{ButtonLike, Checkbox, ToggleState, Tooltip};
 use workspace::MultiWorkspace;
 
 actions!(
@@ -42,6 +42,7 @@ struct Installation {
     checked: String,
     working: bool,
     checking: bool,
+    progress: Option<u8>,
     feedback: Option<Instant>,
     notice: String,
     error: bool,
@@ -78,27 +79,66 @@ impl Installation {
         if self.japanese { ja } else { en }
     }
 
-    fn restart_button(&self, id: &'static str) -> Button {
-        Button::new(id, self.t("Restart to Update", "再起動して更新"))
-            .style(ButtonStyle::Tinted(TintColor::Accent))
-            .start_icon(
-                Icon::new(IconName::RotateCw)
-                    .size(IconSize::Small)
-                    .color(Color::Accent),
+    fn restart_detail(&self) -> String {
+        let target = version(self.active());
+        if target.is_empty() || target == self.version {
+            self.t(
+                "Restart Vez to apply the update.",
+                "再起動すると更新が反映されます。",
             )
-            .tooltip(|_, cx| {
-                let i = cx.global::<Installation>();
-                let target = version(i.active());
-                let text = if target.is_empty() {
-                    i.t("Restart Vez", "Vez を再起動").to_owned()
-                } else if i.japanese {
-                    format!("{target} で再起動")
-                } else {
-                    format!("Restart with {target}")
-                };
-                Tooltip::simple(text, cx)
+            .to_owned()
+        } else {
+            format!("{} → {target}", self.version)
+        }
+    }
+
+    fn restart_button(&self, id: &'static str, compact: bool, cx: &App) -> AnyElement {
+        // VS Code 2026 Dark / Light primary button colors. Keep the GPUI button's
+        // hit target, screen-reader label and tooltip even for the short title.
+        let (background, hover) = if cx.theme().appearance().is_light() {
+            (0x0069cc, 0x0063c1)
+        } else {
+            (0x297aa0, 0x2b7da3)
+        };
+        let action = self.t("Restart to Update", "再起動して更新");
+        let label = if compact {
+            self.t("Update", "更新")
+        } else {
+            action
+        };
+        let size = if compact {
+            ButtonSize::Default
+        } else {
+            ButtonSize::Medium
+        };
+        let button = ButtonLike::new("apply-vez-update")
+            .size(ButtonSize::Medium)
+            .height(size.rems().into())
+            .style(ButtonStyle::Transparent)
+            .aria_label(action)
+            .aria_description(self.restart_detail())
+            .child(
+                Label::new(label)
+                    .size(LabelSize::Small)
+                    .color(Color::Custom(gpui::rgb(0xffffff).into())),
+            )
+            .tooltip(move |_, cx| {
+                let detail = cx.global::<Installation>().restart_detail();
+                Tooltip::with_meta(action, None, detail, cx)
             })
-            .on_click(|_, w, cx| after_exit("restart", w, cx))
+            .disabled(self.working)
+            .on_click(|_, w, cx| after_exit("restart", w, cx));
+        h_flex()
+            .id(id)
+            .flex_none()
+            .rounded_sm()
+            .bg(gpui::rgb(background))
+            .when(!self.working, |el| {
+                el.hover(move |style| style.bg(gpui::rgb(hover)))
+            })
+            .when(self.working, |el| el.opacity(0.6))
+            .child(button)
+            .into_any_element()
     }
 
     fn refresh(&mut self) {
@@ -140,6 +180,7 @@ pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx
                 .is_some_and(|v| v["profile"].as_str().unwrap_or("").is_empty()),
         working: false,
         checking: false,
+        progress: None,
         feedback: None,
         notice: String::new(),
         error: false,
@@ -226,6 +267,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
     let manual = command != "auto";
     i.working = true;
     i.checking = matches!(command.as_str(), "auto" | "update");
+    i.progress = None;
     i.feedback = (manual && i.checking).then(Instant::now);
     let progress =
         command.starts_with("select-") || matches!(command.as_str(), "update" | "repair");
@@ -267,10 +309,19 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
                     if let (Some(n @ 1..=99), Some(text)) =
                         (note["percent"].as_u64(), note["text"].as_str())
                     {
-                        let status = format!("{text}  {n}%");
+                        let status = if n == 2 {
+                            text.to_owned()
+                        } else {
+                            format!("{text}  {n}%")
+                        };
                         cx.update(|cx| {
                             let i = cx.global_mut::<Installation>();
                             if i.notice != status {
+                                // The helper reports 2 for the initial check, 4–85 for
+                                // transfers and 86–99 while verifying and preparing.
+                                if i.checking && (n >= 4 || i.progress.is_some()) {
+                                    i.progress = Some(n as u8);
+                                }
                                 i.notice = status;
                                 cx.refresh_windows();
                             }
@@ -301,6 +352,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
             i.refresh();
             i.working = false;
             i.checking = false;
+            i.progress = None;
             let code = output.ok().map(|out| (out.status.code(), out.stdout));
             i.error = true;
             i.notice = match code {
@@ -320,11 +372,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
                         }
                     } else if i.ready() {
                         i.history = None;
-                        format!(
-                            "{} {} ",
-                            i.t("Ready to restart", "再起動で適用"),
-                            version(i.active())
-                        )
+                        i.restart_detail()
                     } else if !manual || command == "language" {
                         String::new()
                     } else {
@@ -420,11 +468,20 @@ fn after_exit(op: &'static str, window: &mut Window, cx: &mut App) {
     }
     let tool = i.helper.clone();
     let root = i.root.clone();
+    let (detail, accept, cancel) = if op == "restart" {
+        (
+            Some(i.restart_detail()),
+            i.t("Restart to Update", "再起動して更新"),
+            i.t("Later", "後で"),
+        )
+    } else {
+        (None, i.t("Continue", "続ける"), i.t("Cancel", "キャンセル"))
+    };
     let response = window.prompt(
         PromptLevel::Info,
         message,
-        None,
-        &[i.t("Continue", "続ける"), i.t("Cancel", "キャンセル")],
+        detail.as_deref(),
+        &[accept, cancel],
         cx,
     );
     cx.spawn(async move |cx| {
@@ -470,31 +527,74 @@ fn after_exit(op: &'static str, window: &mut Window, cx: &mut App) {
 fn title(cx: &mut App) -> AnyElement {
     let i = cx.global::<Installation>();
     if i.checking && i.feedback.is_some() {
-        return ui::UpdateButton::new(
-            IconName::LoadCircle,
-            i.t("Checking for Updates…", "更新を確認中…"),
-        )
-        .icon_animate(true)
-        .disabled(true)
-        .into_any_element();
+        let text = match i.progress {
+            None => i.t("Checking…", "確認中…"),
+            Some(86..=u8::MAX) => i.t("Installing…", "インストール中…"),
+            Some(_) => i.t("Downloading…", "ダウンロード中…"),
+        };
+        let line = if cx.theme().appearance().is_light() {
+            0x0069cc
+        } else {
+            0x878889
+        };
+        return h_flex()
+            .id("vez-update-progress")
+            .h(ButtonSize::Default.rems())
+            .flex_none()
+            .px_2()
+            .tooltip(Tooltip::text(i.notice.clone()))
+            .child(
+                div()
+                    .relative()
+                    .child(Label::new(text).size(LabelSize::Small))
+                    .when_some(i.progress, |el, n| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .w_full()
+                                .h(px(1.))
+                                .bg(cx.theme().colors().border)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(f32::from(n) / 100.))
+                                        .bg(gpui::rgb(line)),
+                                ),
+                        )
+                    }),
+            )
+            .into_any_element();
     }
     if i.ready() && !i.working {
-        return i
-            .restart_button("typst-restart")
-            .label_size(LabelSize::Small)
-            .into_any_element();
+        return i.restart_button("typst-restart", true, cx);
     }
     if i.feedback.is_some() {
         if i.error {
-            return ui::UpdateButton::errored(i.notice.clone())
-                .on_click(|_, w, cx| check(w, cx))
-                .on_dismiss(|_, _, cx| {
-                    cx.global_mut::<Installation>().feedback = None;
-                    cx.refresh_windows();
-                })
-                .into_any_element();
+            return ui::UpdateButton::new(
+                IconName::Warning,
+                i.t("Update failed", "更新に失敗しました"),
+            )
+            .icon_color(Color::Warning)
+            .tooltip(i.notice.clone())
+            .with_dismiss()
+            .on_click(|_, w, cx| check(w, cx))
+            .on_dismiss(|_, _, cx| {
+                cx.global_mut::<Installation>().feedback = None;
+                cx.refresh_windows();
+            })
+            .into_any_element();
         }
-        return ui::UpdateButton::up_to_date().into_any_element();
+        return h_flex()
+            .px_2()
+            .h(ButtonSize::Default.rems())
+            .child(
+                Label::new(i.t("Up to date", "最新版です"))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .into_any_element();
     }
     gpui::Empty.into_any_element()
 }
@@ -509,15 +609,17 @@ fn controls(cx: &mut App) -> AnyElement {
     } else {
         i.notice.clone()
     };
+    let active = i.state["tabs"] == true;
     let update_button = if ready {
-        i.restart_button("typst-update")
+        i.restart_button("typst-update", false, cx)
     } else {
         Button::new("typst-update", t("Check for Updates", "更新を確認"))
             .style(ButtonStyle::Filled)
+            .disabled(busy || !active)
             .on_click(|_, w, cx| check(w, cx))
+            .into_any_element()
     };
     let enabled = i.state["auto"] == true;
-    let active = i.state["tabs"] == true;
     let prev = if i.state["usePrevious"] == true {
         "current"
     } else {
@@ -538,7 +640,7 @@ fn controls(cx: &mut App) -> AnyElement {
                 .justify_between()
                 .gap_2()
                 .child(Label::new(i.version.clone()))
-                .child(update_button.disabled(busy || !active)),
+                .child(update_button),
         )
         .when(!status.is_empty(), |p| {
             p.child(Label::new(status).size(LabelSize::Small).color(if i.error {
