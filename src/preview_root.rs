@@ -39,23 +39,25 @@ fn includes(node: &SyntaxNode, base: &Path, dir: &Path, out: &mut BTreeSet<PathB
     }
 }
 
-fn roots(base: &Path, file: &Path, docs: BTreeMap<PathBuf, String>) -> Vec<PathBuf> {
-    let mut parents = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
-    for (path, text) in docs {
-        if !text.contains("include") {
-            continue;
-        }
-        let mut edges = BTreeSet::new();
-        includes(
-            &typst_syntax::parse(&text),
-            base,
-            path.parent().unwrap_or(base),
-            &mut edges,
-        );
-        for child in edges {
-            parents.entry(child).or_default().push(path.clone());
-        }
+type Parents = BTreeMap<PathBuf, Vec<PathBuf>>;
+
+fn index_document(parents: &mut Parents, base: &Path, path: &Path, text: &str) {
+    if !text.contains("include") {
+        return;
     }
+    let mut edges = BTreeSet::new();
+    includes(
+        &typst_syntax::parse(text),
+        base,
+        path.parent().unwrap_or(base),
+        &mut edges,
+    );
+    for child in edges {
+        parents.entry(child).or_default().push(path.to_owned());
+    }
+}
+
+fn find_roots(parents: &Parents, file: &Path) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     let mut todo = vec![file.to_owned()];
     let mut found = Vec::new();
@@ -73,18 +75,29 @@ fn roots(base: &Path, file: &Path, docs: BTreeMap<PathBuf, String>) -> Vec<PathB
     found
 }
 
+pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+const LEVELS: usize = 12;
+
+// Unsaved snapshots must have the same scope as the disk scan.
+pub fn in_scope(base: &Path, file: &Path, candidate: &Path) -> bool {
+    candidate.parent().is_some_and(|dir| {
+        dir.starts_with(base) && file.ancestors().skip(1).take(LEVELS).any(|p| p == dir)
+    })
+}
+
 // Restrict reads to the chapter directory and its ancestors in the trusted
 // worktree. Do not guess based on an incomplete scan of a large directory.
-pub fn discover(
+pub fn discover<T: ToString>(
     base: &Path,
     file: &Path,
-    mut edits: BTreeMap<PathBuf, String>,
+    mut edits: BTreeMap<PathBuf, T>,
 ) -> Option<Vec<PathBuf>> {
-    let mut docs = BTreeMap::new();
-    let mut bytes = 4usize * 1024 * 1024;
+    let mut parents = Parents::new();
+    let mut files = 96usize;
+    let mut bytes = MAX_BYTES;
     let mut entries = 4096usize;
     let mut folder = file.parent()?;
-    for _ in 0..12 {
+    for _ in 0..LEVELS {
         if !folder.starts_with(base) || !plain(base, folder) {
             return None;
         }
@@ -100,11 +113,9 @@ pub fn discover(
             {
                 continue;
             }
-            if docs.len() >= 96 {
-                return None;
-            }
+            files = files.checked_sub(1)?;
             let text = if let Some(text) = edits.remove(&path) {
-                text
+                text.to_string()
             } else {
                 let f = std::fs::File::open(&path).ok()?;
                 if f.metadata().ok()?.len() > bytes as u64 {
@@ -115,10 +126,10 @@ pub fn discover(
                 s
             };
             bytes = bytes.checked_sub(text.len())?;
-            docs.insert(path, text);
+            index_document(&mut parents, base, &path, &text);
         }
         if folder == base {
-            return Some(roots(base, file, docs));
+            return Some(find_roots(&parents, file));
         }
         folder = folder.parent()?;
     }
@@ -177,6 +188,28 @@ pub fn write_pdf(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn roots(base: &Path, file: &Path, docs: BTreeMap<PathBuf, String>) -> Vec<PathBuf> {
+        let mut parents = Parents::new();
+        for (path, text) in docs {
+            index_document(&mut parents, base, &path, &text);
+        }
+        find_roots(&parents, file)
+    }
+
+    #[test]
+    fn snapshots_only_cover_searchable_ancestors() {
+        let base = Path::new("project");
+        let file = base.join("paper/chapters/a.typ");
+        assert!(in_scope(base, &file, &base.join("b.typ")));
+        assert!(in_scope(base, &file, &base.join("paper/main.typ")));
+        assert!(in_scope(base, &file, &file));
+        assert!(!in_scope(base, &file, &base.join("other/draft.typ")));
+        assert!(!in_scope(base, &file, Path::new("outside.typ")));
+        let deep = base.join("sub/".repeat(LEVELS)).join("a.typ");
+        assert!(!in_scope(base, &deep, &base.join("main.typ")));
+    }
+
     #[test]
     fn saved_and_unsaved_chapters_and_atomic_export() {
         let dir = std::env::temp_dir().join(format!(
@@ -193,18 +226,29 @@ mod tests {
         std::fs::write(&chapter, "= 結果").unwrap();
         std::fs::write(&root, r#"#include "結果.typ""#).unwrap();
         assert_eq!(
-            discover(&dir, &chapter, BTreeMap::new()).unwrap(),
+            discover::<String>(&dir, &chapter, BTreeMap::new()).unwrap(),
             [root.clone()]
         );
         assert!(
             discover(
                 &dir,
                 &chapter,
-                BTreeMap::from([(root.clone(), "= Standalone".into())])
+                BTreeMap::from([(root.clone(), "= Standalone")])
             )
             .unwrap()
             .is_empty()
         );
+        let large = dir.join("large.typ");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(MAX_BYTES as u64 + 1)
+            .unwrap();
+        assert!(discover::<String>(&dir, &chapter, BTreeMap::new()).is_none());
+        assert_eq!(
+            discover(&dir, &chapter, BTreeMap::from([(large.clone(), "")])).unwrap(),
+            [root.clone()]
+        );
+        std::fs::remove_file(large).unwrap();
         let out = dir.join("出力.pdf");
         std::fs::write(&out, b"old").unwrap();
         assert!(write_pdf(&out, b"incomplete").is_err());

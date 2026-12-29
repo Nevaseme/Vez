@@ -10,6 +10,7 @@ struct Catalog {
     at: Instant,
     index: Index,
     page: Spots,
+    layout: bool,
     diagnostics: Vec<(Place, String)>,
 }
 #[derive(Default)]
@@ -120,10 +121,10 @@ impl Preview {
         if !refresh
             && let Some(cache) = &self.research.catalog
             && cache.stamp == stamp
+            && (!layout || cache.layout)
             && cache.at.elapsed() < Duration::from_secs(12)
         {
-            let cached = cache.clone();
-            return Ok(cx.background_spawn(async move { Ok(cached) }));
+            return Ok(Task::ready(Ok(cache.clone())));
         }
         let root = path_of(&self.root, cx).context("Open a local Typst document")?;
         let base = workspace_root(&self.project, &root, cx)?;
@@ -132,8 +133,7 @@ impl Preview {
             .as_ref()
             .filter(|_| self.mode == Mode::Live)
             .map(|s| s.server.clone());
-        let mut edits = manuscript::Edits::new();
-        let mut budget = 8 * 1024 * 1024usize;
+        let mut edits = Map::new();
         let mut diagnostics = vec![];
         for b in self.project.read(cx).opened_buffers(cx) {
             let Some(path) = path_of(&b, cx).filter(|s| s.starts_with(&base)) else {
@@ -141,10 +141,7 @@ impl Preview {
             };
             let buf = b.read(cx);
             if buf.is_dirty() {
-                budget = budget
-                    .checked_sub(buf.len())
-                    .context("Too many unsaved files")?;
-                edits.insert(path.clone(), buf.text());
+                edits.insert(path.clone(), buf.as_rope().clone());
             }
             if let Some(server) = &server
                 && refresh
@@ -168,12 +165,22 @@ impl Preview {
             }
         }
         Ok(cx.background_spawn(async move {
-            let mut index = Index::build_checked(
+            let mut index = Index::build(
                 &base,
                 root.clone(),
-                edits,
+                |path, remaining| {
+                    let Some(text) = edits.remove(path) else {
+                        return Ok(None);
+                    };
+                    ensure!(
+                        text.len() <= remaining,
+                        "Document exceeds the 8 MiB reference index limit"
+                    );
+                    Ok(Some(text.to_string()))
+                },
                 refresh && !layout && ui::vez_i18n::option("units"),
             )?;
+            drop(edits);
             index.issues.retain(|(_, note)| {
                 let key = if note.starts_with("No reference") {
                     "unused"
@@ -205,6 +212,7 @@ impl Preview {
                 stamp,
                 index,
                 page,
+                layout,
                 diagnostics,
                 at: Instant::now(),
             }))

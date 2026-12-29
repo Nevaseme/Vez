@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,11 @@ TAG = "v1.33.0-r123"
 
 class SourceBundle(unittest.TestCase):
     def test_added_rust_sources_are_packaged(self):
-        names = {Path(path).name for path in core.EDITOR_MODULES}
+        copied = subprocess.check_output(
+            [sys.executable, str(core.ROOT / "builder/core.py"), "modules"], text=True
+        ).splitlines()
+        self.assertCountEqual(copied, core.EDITOR_MODULES)
+        names = {Path(path).name for path in copied}
         self.assertEqual(names, {p.name for p in (core.ROOT / "src").glob("*.rs")})
         self.assertEqual(len(core.EDITOR_MODULES), len(set(core.EDITOR_MODULES)))
 

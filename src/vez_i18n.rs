@@ -323,6 +323,12 @@ pub fn japanese(text: &str) -> Option<&'static str> {
         "Reload" => "再読み込み",
         "Refresh" => "更新",
         "Go to page" => "ページに移動",
+        "Find next" => "次を検索",
+        "Edit in source" => "原稿で編集",
+        "Apply and save" => "適用して保存",
+        "Edit PDF is off. Copy any changes before closing." => {
+            "Edit PDF はオフです。必要な変更をコピーしてから閉じてください。"
+        }
         "Saving…" => "保存中…",
         "Tools" => "ツール",
         "Dock" => "ペインに戻す",
@@ -445,6 +451,16 @@ mod tests {
     #[test]
     fn opt_in_translates_commands_but_leaves_unknown_text_alone() {
         assert_eq!(translate("Open Settings", false), "Open Settings");
+        for key in [
+            "Edit in source",
+            "Apply and save",
+            "Find next",
+            "Close",
+            "Go to page",
+        ] {
+            assert_eq!(translate(key, false), key);
+            assert_ne!(translate(key, true), key);
+        }
         assert_eq!(translate("Open Settings", true), "設定を開く");
         assert_eq!(translate("Save PDF", true), "PDFを保存");
         assert_eq!(translate("New document.typ", true), "New document.typ");

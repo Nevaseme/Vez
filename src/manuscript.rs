@@ -54,7 +54,6 @@ pub struct Index {
     visited: BTreeSet<PathBuf>,
 }
 const LIMIT: usize = 8192;
-pub type Edits = BTreeMap<PathBuf, String>;
 
 fn short(raw: &str) -> String {
     let trimmed =
@@ -159,13 +158,10 @@ impl Index {
     pub fn contains(&self, path: &Path) -> bool {
         self.visited.contains(path)
     }
-    pub fn build(base: &Path, main: PathBuf, edits: Edits) -> Result<Self> {
-        Self::build_checked(base, main, edits, false)
-    }
-    pub fn build_checked(
+    pub fn build(
         base: &Path,
         main: PathBuf,
-        mut edits: Edits,
+        mut snapshot: impl FnMut(&Path, usize) -> Result<Option<String>>,
         check_units: bool,
     ) -> Result<Self> {
         let mut index = Self {
@@ -173,7 +169,7 @@ impl Index {
             budget: 8 * 1024 * 1024,
             ..Default::default()
         };
-        index.load(base, main, &mut edits, 0)?;
+        index.load(base, main, &mut snapshot, 0)?;
         for e in &index.entries {
             if e.kind == Kind::Heading {
                 continue;
@@ -197,7 +193,13 @@ impl Index {
         }
         Ok(index)
     }
-    fn load(&mut self, base: &Path, path: PathBuf, edits: &mut Edits, depth: usize) -> Result<()> {
+    fn load(
+        &mut self,
+        base: &Path,
+        path: PathBuf,
+        snapshot: &mut impl FnMut(&Path, usize) -> Result<Option<String>>,
+        depth: usize,
+    ) -> Result<()> {
         ensure!(
             depth < 32 && self.visited.len() < 128,
             "Too many included files"
@@ -213,7 +215,7 @@ impl Index {
             self.incomplete = true;
             return Ok(());
         }
-        let raw = if let Some(s) = edits.remove(&path) {
+        let raw = if let Some(s) = snapshot(&path, self.budget)? {
             s
         } else {
             let mut s = String::new();
@@ -250,7 +252,7 @@ impl Index {
                         preview_root::target(base, src.file.parent()?, &value.get())
                     });
                     if let Some(file) = child {
-                        if self.load(base, file, edits, depth + 1).is_err() {
+                        if self.load(base, file, snapshot, depth + 1).is_err() {
                             self.incomplete = true
                         }
                     } else {
@@ -1148,7 +1150,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let file = base.join("sample.typ");
         std::fs::write(&file,"// FIXME names\n#let todo(x) = x\n#todo[one]\n#highlight[two]\n#figure(rect())\n#figure(rect(),caption:[ok])\n`#figure(rect())`\n// #highlight[no]\n#figure(..opts)").unwrap();
-        let idx = Index::build(&base, file.clone(), Default::default()).unwrap();
+        let idx = Index::build(&base, file.clone(), |_, _| Ok(None), false).unwrap();
         assert_eq!(
             idx.issues.iter().map(|(p, _)| p.row).collect::<Vec<_>>(),
             [0, 2, 3, 4]
@@ -1172,7 +1174,15 @@ mod tests {
         let idx = Index::build(
             &base,
             main.clone(),
-            BTreeMap::from([(chapter.clone(), changed.to_string())]),
+            |path, budget| {
+                assert!(path == main || path == chapter);
+                if path == chapter {
+                    assert!(budget < 8 * 1024 * 1024);
+                    return Ok(Some(changed.to_string()));
+                }
+                Ok(None)
+            },
+            false,
         )
         .unwrap();
         assert!(!idx.incomplete);
@@ -1192,7 +1202,7 @@ mod tests {
             "#include \"../private.typ\"\n#include file\n#bibliography(\"a.bib\")\n@doe",
         )
         .unwrap();
-        let idx = Index::build(&base, main.clone(), Edits::new()).unwrap();
+        let idx = Index::build(&base, main.clone(), |_, _| Ok(None), false).unwrap();
         assert!(idx.incomplete && idx.issues.is_empty());
         std::fs::remove_file(main).unwrap();
         std::fs::remove_file(chapter).unwrap();
@@ -1207,7 +1217,7 @@ fn unit_spacing_is_optional_and_excludes_math_code_and_comments() {
     let path = base.join("unit.typ");
     std::fs::write(&path, "Text 11 kg and 4kg. 7 mm. $3mm$ `2mm` // 8mm").unwrap();
     for enabled in [false, true] {
-        let found = Index::build_checked(&base, path.clone(), Edits::new(), enabled).unwrap();
+        let found = Index::build(&base, path.clone(), |_, _| Ok(None), enabled).unwrap();
         assert_eq!(
             found
                 .issues

@@ -216,112 +216,63 @@ fn update_edit_command(cx: &mut App) {
     }
 }
 
-actions!(
-    vez,
-    [
-        WritingTools,
-        DocumentSummary,
-        FontBrowser,
-        AddFontDirectory,
-        InsertSymbol,
-        ViewSyntaxTree,
-        CopyAnsiHighlight,
-        DocumentLabels,
-        PinMain,
-        UnpinMain,
-        ClearTinymistCache,
-        RestartTinymist,
-        TinymistLog,
-        ProfileDocument,
-        ServerStatistics,
-        ProfileServer,
-        FileCoverage,
-        TestCoverage,
-        ExportWithTinymist,
-        ShowPdf,
-        TemplateGallery,
-        InsertTemplate,
-        NewLocalPackage,
-        OpenLocalPackage,
-        Cite,
-        OpenReferencePdf,
-        OpenPdf,
-        OpenPdfAlternate,
-        NewDocument,
-        FixSelection,
-        ConvertLatexMath,
-        EditTable,
-        PasteFigure,
-        Review,
-        SpellCheck,
-        ExportDocument,
-        Present,
-        PreviewSavedDocument,
-        MarkdownNotes,
-        LinksAndBacklinks,
-        Recovery,
-    ]
-);
-
 macro_rules! writing_actions {
-    ($ws:ident) => {{
-        macro_rules! bind {
-            ($name:ty, $tool:literal) => {
-                $ws.register_action(|ws, _: &$name, win, cx| {
-                    let ed = ws
-                        .item_for_action(win, cx)
-                        .and_then(|i| i.act_as::<Editor>(cx));
-                    writing_command(ws, ed, $tool, win, cx);
-                });
-            };
+    ($($name:ident => $mode:literal),+ $(,)?) => {
+        actions!(vez, [TinymistLog, $($name),+]);
+
+        fn register_writing_actions(ws: &mut Workspace) {
+            $(ws.register_action(|ws, _: &$name, win, cx| {
+                let ed = ws.item_for_action(win, cx).and_then(|i| i.act_as::<Editor>(cx));
+                writing_command(ws, ed, $mode, win, cx);
+            });)+
+            ws.register_action(|_, _: &TinymistLog, win, cx| {
+                win.dispatch_action(Box::new(language_tools::lsp_log_view::OpenLanguageServerLogs), cx);
+            });
         }
-        bind!(WritingTools, "writing");
-        bind!(DocumentSummary, "tm-summary");
-        bind!(FontBrowser, "tm-font");
-        bind!(AddFontDirectory, "font-dir");
-        bind!(InsertSymbol, "tm-symbol");
-        bind!(ViewSyntaxTree, "tm-ast");
-        bind!(CopyAnsiHighlight, "tm-ansi");
-        bind!(DocumentLabels, "tm-label");
-        bind!(PinMain, "tm-pin");
-        bind!(UnpinMain, "tm-unpin");
-        bind!(ClearTinymistCache, "tm-clear");
-        bind!(RestartTinymist, "tm-restart");
-        $ws.register_action(|_, _: &TinymistLog, win, cx| {
-            win.dispatch_action(
-                Box::new(language_tools::lsp_log_view::OpenLanguageServerLogs),
-                cx,
-            );
-        });
-        bind!(ProfileDocument, "tm-profile");
-        bind!(ProfileServer, "tm-activity");
-        bind!(ServerStatistics, "tm-server");
-        bind!(FileCoverage, "tm-cov");
-        bind!(TestCoverage, "tm-test");
-        bind!(ExportWithTinymist, "tm-export");
-        bind!(ShowPdf, "tm-show");
-        bind!(TemplateGallery, "tm-gallery");
-        bind!(InsertTemplate, "tm-insert");
-        bind!(NewLocalPackage, "tm-create-package");
-        bind!(OpenLocalPackage, "tm-package");
-        bind!(Cite, "cite");
-        bind!(OpenReferencePdf, "reference");
-        bind!(OpenPdf, "reader");
-        bind!(OpenPdfAlternate, "reader-alternate");
-        bind!(NewDocument, "new");
-        bind!(FixSelection, "fix");
-        bind!(ConvertLatexMath, "math");
-        bind!(EditTable, "grid");
-        bind!(PasteFigure, "paste");
-        bind!(Review, "review");
-        bind!(SpellCheck, "spell");
-        bind!(ExportDocument, "export");
-        bind!(Present, "present");
-        bind!(PreviewSavedDocument, "external");
-        bind!(MarkdownNotes, "notes");
-        bind!(LinksAndBacklinks, "links");
-        bind!(Recovery, "recovery");
-    }};
+    };
+}
+
+writing_actions! {
+    WritingTools => "writing",
+    DocumentSummary => "tm-summary",
+    FontBrowser => "tm-font",
+    AddFontDirectory => "font-dir",
+    InsertSymbol => "tm-symbol",
+    ViewSyntaxTree => "tm-ast",
+    CopyAnsiHighlight => "tm-ansi",
+    DocumentLabels => "tm-label",
+    PinMain => "tm-pin",
+    UnpinMain => "tm-unpin",
+    ClearTinymistCache => "tm-clear",
+    RestartTinymist => "tm-restart",
+    ProfileDocument => "tm-profile",
+    ProfileServer => "tm-activity",
+    ServerStatistics => "tm-server",
+    FileCoverage => "tm-cov",
+    TestCoverage => "tm-test",
+    ExportWithTinymist => "tm-export",
+    ShowPdf => "tm-show",
+    TemplateGallery => "tm-gallery",
+    InsertTemplate => "tm-insert",
+    NewLocalPackage => "tm-create-package",
+    OpenLocalPackage => "tm-package",
+    Cite => "cite",
+    OpenReferencePdf => "reference",
+    OpenPdf => "reader",
+    OpenPdfAlternate => "reader-alternate",
+    NewDocument => "new",
+    FixSelection => "fix",
+    ConvertLatexMath => "math",
+    EditTable => "grid",
+    PasteFigure => "paste",
+    Review => "review",
+    SpellCheck => "spell",
+    ExportDocument => "export",
+    Present => "present",
+    PreviewSavedDocument => "external",
+    MarkdownNotes => "notes",
+    LinksAndBacklinks => "links",
+    Recovery => "recovery",
 }
 
 // Snapshot only on explicit requests. Helpers receive text through a pipe,
@@ -344,7 +295,13 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
         .stderr(Stdio::null())
         .spawn()?;
     let mut input = child.stdin.take().context("Missing input pipe")?;
-    input.write_all(&serde_json::to_vec(&payload)?).await?;
+    // The helper may keep a dialog open. Release both the document and
+    // the wire buffer before waiting for it, especially for large PDFs.
+    {
+        let encoded = serde_json::to_vec(&payload)?;
+        drop(payload);
+        input.write_all(&encoded).await?;
+    }
     drop(input);
     let mut bytes = Vec::new();
     child
@@ -354,6 +311,10 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
         .take(64 * 1024 * 1024)
         .read_to_end(&mut bytes)
         .await?;
+    ensure!(
+        bytes.len() < 64 * 1024 * 1024,
+        "Writing tool response too large"
+    );
     ensure!(child.status().await?.success(), "Writing tool failed");
     if bytes.is_empty() {
         return Ok(Value::Null);
@@ -363,6 +324,13 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
         anyhow::bail!("{msg}")
     }
     Ok(reply)
+}
+
+fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
+    start <= end
+        && end <= b.len()
+        && b.clip_offset(start, language::Bias::Left) == start
+        && b.clip_offset(end, language::Bias::Left) == end
 }
 
 fn writing_command(
@@ -410,27 +378,71 @@ fn writing_command(
                 return;
             }
         };
-        if buffer.read(cx).len() > 8 * 1024 * 1024 || ed.read(cx).selections.count() != 1 {
-            ws.show_error(
-                anyhow::anyhow!("Use one selection in a file up to 8 MiB."),
-                cx,
-            );
-            return;
+        let tinymist = mode.starts_with("tm-");
+        if tinymist {
+            if source(&ed, cx).is_none() {
+                ws.show_error(anyhow::anyhow!("Open a Typst document first."), cx);
+                return;
+            }
+            if mode == "tm-restart" {
+                ws.project().update(cx, |project, cx| {
+                    project.restart_language_servers_for_buffers(
+                        vec![buffer],
+                        Default::default(),
+                        cx,
+                    )
+                });
+                return;
+            }
         }
-        let b = buffer.read(cx);
-        let version = b.version();
-        let dirty = b.is_dirty();
-        let text = b.text();
-        let range = ed.update(cx, |editor, cx| {
-            let snap = editor.display_snapshot(cx);
-            editor
-                .selections
-                .newest::<editor::MultiBufferOffset>(&snap)
-                .range()
-        });
-        let (start, end) = (range.start.0, range.end.0);
-        if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-            return;
+        let version = buffer.read(cx).version();
+        let dirty = buffer.read(cx).is_dirty();
+        payload = json!({"file":path,"root":root,"dirty":dirty,"japanese":ui::vez_i18n::enabled()});
+        // Tinymist already has the live document. Only send source text to
+        // helpers that inspect or edit it. AST and ANSI need positions only.
+        let text = match mode {
+            "tm-label" | "tm-symbol" | "tm-font" | "tm-summary" | "tm-insert" => true,
+            "export" | "present" | "external" => false,
+            _ => !tinymist,
+        };
+        if text || matches!(mode, "tm-ast" | "tm-ansi") {
+            if (text && buffer.read(cx).len() > 8 * 1024 * 1024)
+                || ed.read(cx).selections.count() != 1
+            {
+                ws.show_error(
+                    anyhow::anyhow!("Use one selection in a file up to 8 MiB."),
+                    cx,
+                );
+                return;
+            }
+            let range = ed.update(cx, |editor, cx| {
+                let snap = editor.display_snapshot(cx);
+                editor
+                    .selections
+                    .newest::<editor::MultiBufferOffset>(&snap)
+                    .range()
+            });
+            let (start, end) = (range.start.0, range.end.0);
+            let b = buffer.read(cx);
+            if !valid_edit_range(b, start, end) {
+                return;
+            }
+            if text {
+                payload["start"] = json!(b.offset_to_offset_utf16(start).0);
+                payload["end"] = json!(b.offset_to_offset_utf16(end).0);
+                payload["text"] = Value::String(b.text());
+            } else {
+                let point = |offset| {
+                    let p = b.offset_to_point_utf16(offset);
+                    json!({"line":p.row, "character":p.column})
+                };
+                let (a, b) = if start == end {
+                    (0, b.len())
+                } else {
+                    (start, end)
+                };
+                payload["range"] = json!({"range":{"start":point(a), "end":point(b)}});
+            }
         }
         let pinned = pinned_document(cx)
             .and_then(|b| path_of(&b, cx))
@@ -453,26 +465,28 @@ fn writing_command(
                 })
                 .filter(|p| p.starts_with(&root))
         });
-        let dirty_files: Vec<_> = ws
-            .project()
-            .read(cx)
-            .opened_buffers(cx)
-            .into_iter()
-            .filter_map(|v| {
-                v.read(cx)
-                    .is_dirty()
-                    .then(|| v.read(cx).file()?.as_local().map(|f| f.abs_path(cx)))
-                    .flatten()
-            })
-            .filter(|p| p.starts_with(&root))
-            .collect();
-        payload = json!({"file":path,"root":root,"text":text,"start":text[..start].encode_utf16().count(),
-            "end":text[..end].encode_utf16().count(),"dirty":dirty,"dirtyFiles":dirty_files,"main":main});
-        if matches!(mode, "tm-profile" | "export" | "present" | "writing") {
+        payload["main"] = json!(main);
+        if !tinymist || matches!(mode, "tm-profile" | "tm-test" | "tm-cov") {
+            let dirty_files: Vec<_> = ws
+                .project()
+                .read(cx)
+                .opened_buffers(cx)
+                .into_iter()
+                .filter_map(|v| {
+                    v.read(cx)
+                        .is_dirty()
+                        .then(|| v.read(cx).file()?.as_local().map(|f| f.abs_path(cx)))
+                        .flatten()
+                })
+                .filter(|p| p.starts_with(&root))
+                .collect();
+            payload["dirtyFiles"] = json!(dirty_files);
+        }
+        if matches!(mode, "export" | "present" | "writing") {
             payload["compiler"] =
                 compiler_options(ws.project(), main.as_deref().unwrap_or(&path), cx);
         }
-        if mode.starts_with("tm-") {
+        if tinymist {
             if mode == "tm-summary" {
                 let elapsed = ws.items_of_type::<Preview>(cx).next().and_then(|v| {
                     let p = v.read(cx);
@@ -495,24 +509,13 @@ fn writing_command(
                     .find_worktree(&path, cx)
                     .is_some_and(|(t, _)| !t.read(cx).is_single_file())
             {
-                let mut edits = std::collections::BTreeMap::new();
-                let mut budget = 4 * 1024 * 1024usize;
-                for b in ws.project().read(cx).opened_buffers(cx) {
-                    if b.read(cx).is_dirty()
-                        && let Some(f) = path_of(&b, cx).filter(|f| f.starts_with(&root))
-                    {
-                        let Some(left) = budget.checked_sub(b.read(cx).len()) else {
-                            ws.show_error(
-                                anyhow::anyhow!(
-                                    "Save the open chapters or select a main document first."
-                                ),
-                                cx,
-                            );
-                            return;
-                        };
-                        budget = left;
-                        edits.insert(f, b.read(cx).text());
-                    }
+                discovery = discover_documents(ws.project(), &root, &path, cx);
+                if discovery.is_none() {
+                    ws.show_error(
+                        anyhow::anyhow!("Save the open chapters or select a main document first."),
+                        cx,
+                    );
+                    return;
                 }
                 preferred = ws.database_id().and_then(|id| {
                     preview_db::PreviewDb::global(cx)
@@ -520,25 +523,6 @@ fn writing_command(
                         .log_err()
                         .flatten()
                 });
-                let current = path.clone();
-                let base = root.clone();
-                discovery = Some(cx.background_spawn(async move {
-                    preview_root::discover(&base, &current, edits).unwrap_or_default()
-                }));
-            }
-            if source(&ed, cx).is_none() {
-                ws.show_error(anyhow::anyhow!("Open a Typst document first."), cx);
-                return;
-            }
-            if mode == "tm-restart" {
-                ws.project().update(cx, |project, cx| {
-                    project.restart_language_servers_for_buffers(
-                        vec![buffer],
-                        Default::default(),
-                        cx,
-                    )
-                });
-                return;
             }
             let project = ws.project().read(cx);
             language_server = project
@@ -562,7 +546,6 @@ fn writing_command(
                 }
                 payload["diagnostics"] = json!([errors, warnings]);
             }
-            payload["japanese"] = json!(ui::vez_i18n::enabled());
         }
         guard = Some((ed.downgrade(), buffer, version, path));
     }
@@ -585,6 +568,18 @@ fn writing_command(
                 .ok();
                 return;
             }
+        }
+        if mode == "tm-profile" {
+            let target = payload["main"]
+                .as_str()
+                .or_else(|| payload["file"].as_str());
+            let Some(file) = target else { return };
+            let Ok(options) = ws.update(cx, |ws, cx| {
+                compiler_options(ws.project(), std::path::Path::new(file), cx)
+            }) else {
+                return;
+            };
+            payload["compiler"] = options;
         }
         let res = if mode.starts_with("tm-") {
             tinymist_tool(mode, payload, language_server).await
@@ -687,11 +682,7 @@ fn writing_command(
                             && !ed.read(cx).read_only(cx),
                         "The document changed. Reopen the tool and review the current text."
                     );
-                    let text = b.text();
-                    ensure!(
-                        start <= end && text.is_char_boundary(start) && text.is_char_boundary(end),
-                        "Invalid edit range"
-                    );
+                    ensure!(valid_edit_range(b, start, end), "Invalid edit range");
                     buffer.update(cx, |b, cx| {
                         b.edit([(start..end, edit.to_owned())], None, cx)
                     });
@@ -734,7 +725,7 @@ fn tools_init(cx: &mut App) {
                 });
             };
         }
-        writing_actions!(ws);
+        register_writing_actions(ws);
         tool!(InsertTable, "table");
         tool!(OptimizeImage, "image");
         tool!(DocumentOutline, "outline");
@@ -1479,6 +1470,7 @@ impl Preview {
             self.pdf_job = None;
             self.restart(win, cx);
         } else {
+            self.notify_status(cx);
             self.sync_task = None;
             self.mapping_reply = None;
             if mode != Mode::Edit
@@ -1662,7 +1654,9 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
     if cx.try_global::<DraftTimers>().is_none() {
         cx.set_global(DraftTimers::default());
     }
-    cx.global_mut::<DraftTimers>().0.remove(&path);
+    cx.global_mut::<DraftTimers>()
+        .0
+        .retain(|key, task| key != &path && !task.is_ready());
     if !enabled {
         return;
     }
@@ -1681,15 +1675,25 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
                 if value.file()?.as_local()?.abs_path(cx) != file || value.len() > 8 * 1024 * 1024 {
                     return None;
                 }
-                let next =
-                    (value.is_dirty() && last.as_ref() != Some(&version)).then(|| value.text());
-                workspace_root(ws.project(), &file, cx).ok()?;
+                let next = (value.is_dirty() && last.as_ref() != Some(&version))
+                    .then(|| value.as_rope().clone());
+                if next.is_some() {
+                    workspace_root(ws.project(), &file, cx).ok()?;
+                }
                 Some((version, next))
             }) else {
                 break;
             };
             if let Some(text) = text {
-                match writing_request("snapshot", json!({"file":file,"text":text})).await {
+                let mut data = json!({"file":file});
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        data["text"] = Value::String(text.to_string());
+                        writing_request("snapshot", data).await
+                    })
+                    .await;
+                match result {
                     Ok(_) => last = Some(version),
                     Err(e) => {
                         ws.update(cx, |ws, cx| ws.show_error(e, cx)).ok();

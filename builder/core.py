@@ -232,11 +232,14 @@ if __name__ == "__main__":
     check.add_argument("--scheduled", action="store_true")
     commands.add_parser("check-publication")
     commands.add_parser("seal")
+    commands.add_parser("modules")
     commands.add_parser("check-package")
     commands.add_parser("restore").add_argument("tag")
     args = parser.parse_args()
     stage = ROOT / "out/core"
-    if args.action == "seal":
+    if args.action == "modules":
+        print(*EDITOR_MODULES, sep="\n")
+    elif args.action == "seal":
         seal(stage)
     elif args.action == "restore":
         restore(args.tag, stage)

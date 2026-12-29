@@ -3,6 +3,48 @@ use serde_json::Value;
 use std::{collections::BTreeMap, time::Instant};
 
 #[derive(Default)]
+pub(super) struct CompileInfo {
+    pub state: String,
+    started: Option<Instant>,
+    pub elapsed: Option<u128>,
+    pub counts: Option<(u64, u64, u64)>,
+}
+
+impl CompileInfo {
+    pub fn record(&mut self, state: &str, msg: &Value, now: Instant) -> bool {
+        let changed = self.state != state;
+        if changed {
+            if state == "compiling" {
+                self.started = Some(now);
+            } else {
+                self.elapsed = self
+                    .started
+                    .take()
+                    .map(|t| now.duration_since(t).as_millis());
+            }
+            state.clone_into(&mut self.state);
+        }
+        if state != "compileSuccess" {
+            return changed;
+        }
+        // On failure the UI labels the last good counts. On a new success
+        // without metrics they no longer describe the displayed document.
+        let count = &msg["wordsCount"];
+        let counts = match (
+            count["words"].as_u64(),
+            count["chars"].as_u64(),
+            msg["pageCount"].as_u64(),
+        ) {
+            (Some(w), Some(c), Some(p)) if p > 0 => Some((w, c, p)),
+            _ => None,
+        };
+        let update = changed || self.counts != counts;
+        self.counts = counts;
+        update
+    }
+}
+
+#[derive(Default)]
 pub struct ServerActivity {
     requests: BTreeMap<u64, (String, Instant)>,
     methods: BTreeMap<String, (usize, usize, u128, u128)>,
@@ -71,6 +113,23 @@ impl ServerActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn counts_belong_to_the_last_success_and_notifications_are_deduplicated() {
+        let mut info = CompileInfo::default();
+        let start = Instant::now();
+        let ok = serde_json::json!({"wordsCount":{"chars":120,"words":30},"pageCount":2});
+        assert!(info.record("compileSuccess", &ok, start));
+        assert!(!info.record("compileSuccess", &ok, start));
+        assert!(info.record("compiling", &Value::Null, start));
+        let end = start + std::time::Duration::from_millis(65);
+        assert!(!info.record("compiling", &Value::Null, end));
+        assert!(info.record("compileError", &Value::Null, end));
+        assert_eq!(info.elapsed, Some(65));
+        assert_eq!(info.counts, Some((30, 120, 2)));
+        assert!(info.record("compileSuccess", &Value::Null, end));
+        assert_eq!(info.counts, None, "do not label old counts as current");
+    }
+
     #[test]
     fn profile_matches_out_of_order_ids_and_drops_contents() {
         let mut view = ServerActivity::default();

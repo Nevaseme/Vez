@@ -90,7 +90,6 @@ pub fn init(cx: &mut App) {
         source_double_click,
     ));
     cx.set_global(CompileObservers::default());
-    cx.set_global(CompilationChanged);
     cx.set_global(DocumentPins::default());
     cx.set_global(project_panel::VezExport(export_saved_file));
     cx.set_global(settings_ui::typst_features::FolderPrompt(|text, cx| {
@@ -136,8 +135,6 @@ pub fn init(cx: &mut App) {
         let Some(window) = window else { return };
         let owner = _cx.weak_entity();
         let status = _cx.new(|cx: &mut Context<DocumentStatus>| {
-            cx.observe_global::<CompilationChanged>(|_, cx| cx.notify())
-                .detach();
             cx.observe_global::<Features>(|_, cx| cx.notify()).detach();
             DocumentStatus(owner)
         });
@@ -305,6 +302,7 @@ fn schedule_updates(cx: &mut App) {
         return;
     };
     let root = PathBuf::from(local).join("ZedTypst");
+    let programs = program_dir(&root);
     let Some(slot) = integrated
         .as_deref()
         .or_else(|| exe.parent().and_then(|p| p.parent()))
@@ -313,7 +311,7 @@ fn schedule_updates(cx: &mut App) {
     };
     if !slot.parent().is_some_and(|p| {
         p.as_os_str()
-            .eq_ignore_ascii_case(program_dir(&root).join("versions").as_os_str())
+            .eq_ignore_ascii_case(programs.join("versions").as_os_str())
     }) || !slot
         .file_name()
         .and_then(|s| s.to_str())
@@ -321,7 +319,7 @@ fn schedule_updates(cx: &mut App) {
     {
         return;
     }
-    let manager = program_dir(&root).join("Zed-Typst-Manager.exe");
+    let manager = programs.join("Zed-Typst-Manager.exe");
     updates::init(&root, &manager, slot, integrated.is_some(), cx);
     if integrated.is_some() {
         let path = manager.clone();
@@ -829,6 +827,7 @@ impl Preview {
         )
         .detach();
         cx.on_release(|this, cx| {
+            this.notify_status(cx);
             this.stop(cx);
             this.resume(cx);
             if let Some(handle) = this.floating.take() {
@@ -908,15 +907,14 @@ impl Preview {
             let saved_root = self.saved_source(cx);
             live.update(cx, |v, _| v.use_saved_source(saved_root));
         }
-        if ui::vez_i18n::option("status") {
-            cx.set_global(CompilationChanged);
-        }
+        self.notify_status(cx);
     }
     fn saved_source(&self, cx: &mut App) -> Option<(PathBuf, Value)> {
         if !self.preferences.save_only {
             return None;
         }
-        let base = workspace_root(&self.project, &path_of(&self.root, cx)?, cx).ok()?;
+        let path = path_of(&self.root, cx)?;
+        let base = workspace_root(&self.project, &path, cx).ok()?;
         let dirty = self
             .project
             .read(cx)
@@ -925,10 +923,7 @@ impl Preview {
             .any(|b| {
                 b.read(cx).is_dirty() && path_of(&b, cx).is_some_and(|p| p.starts_with(&base))
             });
-        dirty.then_some((
-            base,
-            compiler_options(&self.project, &path_of(&self.root, cx)?, cx),
-        ))
+        dirty.then(|| (base, compiler_options(&self.project, &path, cx)))
     }
     fn position(&self, cx: &App) -> Option<live_pages::Bookmark> {
         self.live
@@ -1111,9 +1106,7 @@ impl Preview {
         let prefs = self.preferences;
         let slide = self.slides;
         self.compilation = CompileInfo::default();
-        if ui::vez_i18n::option("status") {
-            cx.set_global(CompilationChanged);
-        }
+        self.notify_status(cx);
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         self.generation = serial;
         let owner = Window::window_handle(window);
@@ -1207,6 +1200,7 @@ impl Preview {
     fn fail(&mut self, serial: u64, message: SharedString, cx: &mut Context<Self>) {
         if serial == self.generation {
             self.failed = true;
+            self.notify_status(cx);
             self.export_when_ready = false;
             self.status = message;
             if let Some(view) = &self.live {

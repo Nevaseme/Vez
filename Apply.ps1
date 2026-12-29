@@ -87,33 +87,24 @@ foreach($welcome in 'crates/onboarding/src/onboarding.rs','crates/workspace/src/
     $body=$body.Replace("The editor for what's next",'Built on Zed')
     Write-IfDifferent $welcome ($body.Replace('Welcome to Zed','Welcome to Vez').Replace('Welcome back to Zed','Welcome back to Vez').Replace('Show the Zed welcome','Show the Vez welcome'))
 }
-# Never replace a new upstream Typst module.
-foreach ($newFile in 'typst_preview.rs','typst_tools.rs') {
-    if (Test-Path -LiteralPath "$Source\crates\zed\src\$newFile") { throw "Upstream already has $newFile" }
+# Use the same module list for patching, source archives and release checks.
+$modules = @(python "$PSScriptRoot/builder/core.py" modules)
+if ($LASTEXITCODE -or !$modules.Count) { throw 'Could not load editor modules' }
+foreach ($rel in $modules) {
+    if ($rel -cnotmatch '^crates/[a-z_]+/src/([a-z0-9_]+\.rs)$') { throw "Invalid module $rel" }
+    $name = $Matches[1]
+    if (Test-Path -LiteralPath "$Source/$rel") { throw "Upstream already has $rel" }
+    Write-IfDifferent $rel (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
 }
 Write-IfDifferent 'crates/zed/Cargo.toml' $manifest
 Write-IfDifferent 'crates/zed/RELEASE_CHANNEL' ("dev" + $lf)
 Write-IfDifferent 'crates/zed/src/main.rs' $main
 Write-IfDifferent $toolbarName $toolbar
-Write-IfDifferent 'crates/zed/src/typst_preview.rs' (Get-Content -LiteralPath "$PSScriptRoot/src/typst_preview.rs" -Raw)
-Write-IfDifferent 'crates/zed/src/typst_tools.rs' (Get-Content -LiteralPath "$PSScriptRoot/src/typst_tools.rs" -Raw)
 $mathPatch = Join-Path $PSScriptRoot 'src\markdown.patch'
 git -C $Source apply --check $mathPatch
 if ($LASTEXITCODE) { throw 'Upstream Markdown changed. Review src/markdown.patch before publishing.' }
 git -C $Source apply $mathPatch
 if ($LASTEXITCODE) { throw 'Could not apply Markdown preview patch' }
-foreach ($module in @('zed','markdown')) {
-    $names = if ($module -eq 'zed') {
-        'server_activity.rs','typst_dap.rs','tinymist_tools.rs','pdf_reader.rs','pdf_edit.rs','pdf_source.rs','live_preview.rs','live_pages.rs','live_delta.rs','live_glyphs.rs','native_pdf.rs','preview_session.rs','preview_root.rs','preview_actions.rs','manuscript.rs','reference_view.rs','updates.rs','update_schedule.rs'
-    } else {
-        'markdown_math.rs','math_raster.rs','math_delimiters.rs'
-    }
-    foreach ($name in $names) {
-        $rel = "crates/$module/src/$name"
-        if (Test-Path -LiteralPath "$Source/$rel") { throw "Upstream already has $rel" }
-        Write-IfDifferent $rel (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
-    }
-}
 # Extend an already resolved hover only. Do not install a second pointer
 # listener, timer, language server or hover request in the editor.
 $hoverPath = 'crates/editor/src/hover_popover.rs'
@@ -201,23 +192,19 @@ Write-IfDifferent $itemsPath ($items.Replace($anchor, $hook+$lf+'    if request.
 # Register Vez alongside built-in settings for JSON completion and live reload.
 $fallible = 'crates/settings_content/src/fallible_options.rs'
 Write-IfDifferent $fallible (Add-At (Read-Original $fallible) 'fn recover_deserialization_error(' 'pub(crate) ' -Before)
-Write-IfDifferent 'crates/settings_content/src/vez_folder.rs' (Get-Content "$PSScriptRoot/src/vez_folder.rs" -Raw)
 $content = 'crates/settings_content/src/settings_content.rs'
 $body = Add-At (Read-Original $content) 'mod workspace;' ($lf+'mod vez_settings;'+$lf+'pub use vez_settings::*;')
 $body = Add-At $body 'pub struct SettingsContent {' ($lf+'    /// Vez editor and document preferences.'+$lf+'    pub vez: Option<Box<VezSettings>>,')
 $body = Add-At $body '        call_hierarchy, command_palette, file_finder,' ' vez,'
 Write-IfDifferent $content $body
-Write-IfDifferent 'crates/settings_content/src/vez_settings.rs' (Get-Content "$PSScriptRoot/src/vez_settings.rs" -Raw)
+# This importer explicitly constructs every SettingsContent field. VS Code
+# has no Vez overrides, so keep the section absent.
+$import = 'crates/settings/src/vscode_import.rs'
+Write-IfDifferent $import (Add-At (Read-Original $import) '            agent: self.agent_settings_content(),' ('            vez: None,'+$lf) -Before)
 $settings='crates/settings_ui/src'
-foreach($name in 'typst_features.rs','preview_options.rs','pdf_export.rs','setting_help.rs'){
-    if(Test-Path -LiteralPath "$Source/$settings/$name"){throw 'Unexpected settings module'}
-    Write-IfDifferent "$settings/$name" (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
-}
 # Localize labels at display time. Menu identities, action names, settings
 # paths, workspace names and the contents of the editor stay unchanged.
 $ui='crates/ui/src'
-Write-IfDifferent "$ui/vez_folder.rs" (Get-Content "$PSScriptRoot/src/vez_folder.rs" -Raw)
-Write-IfDifferent "$ui/vez_i18n.rs" (Get-Content -LiteralPath "$PSScriptRoot/src/vez_i18n.rs" -Raw)
 Write-IfDifferent "$ui/ui.rs" (Add-At (Read-Original "$ui/ui.rs") 'pub mod prelude;' ($lf+'pub mod vez_i18n;'))
 $appMenu='crates/title_bar/src/application_menu.rs'
 $body=Read-Original $appMenu

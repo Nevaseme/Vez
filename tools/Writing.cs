@@ -82,8 +82,9 @@ namespace TypstTools {
             while(to-j>from+i&&replacement.Length-j>i&&text[to-1-j]==replacement[replacement.Length-j-1])j++;
             if(j>0&&Char.IsLowSurrogate(replacement[replacement.Length-j]))j--;
             if(i+j==replacement.Length&&to-from==i+j)return null;
-            return Json.Serialize(new {start=Program.Utf8.GetByteCount(text.Substring(0,from+i)),
-                end=Program.Utf8.GetByteCount(text.Substring(0,to-j)),text=replacement.Substring(i,replacement.Length-i-j)});
+            int offset=Program.Utf8.GetByteCount(text.Substring(0,from+i));
+            int length=Program.Utf8.GetByteCount(text.Substring(from+i,to-j-from-i));
+            return Json.Serialize(new {start=offset,end=offset+length,text=replacement.Substring(i,replacement.Length-i-j)});
         }
         internal string Insert(string s){return Edit(start,end,s);}
         internal static string Open(string file){return Json.Serialize(new {open=file});}

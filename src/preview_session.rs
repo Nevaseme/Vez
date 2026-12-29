@@ -167,6 +167,33 @@ impl SerializableItem for Preview {
     }
 }
 
+// Both preview and export use the project's unsaved buffers. A rope clone
+// shares the text, and only files visited by the worker become strings.
+fn discover_documents(
+    project: &Entity<Project>,
+    base: &std::path::Path,
+    file: &std::path::Path,
+    cx: &mut App,
+) -> Option<Task<Vec<PathBuf>>> {
+    let mut edits = std::collections::BTreeMap::new();
+    let mut budget = preview_root::MAX_BYTES;
+    for buffer in project.read(cx).opened_buffers(cx) {
+        let b = buffer.read(cx);
+        if b.is_dirty()
+            && let Some(path) = path_of(&buffer, cx)
+            && preview_root::in_scope(base, file, &path)
+            && !edits.contains_key(&path)
+        {
+            budget = budget.checked_sub(b.len())?;
+            edits.insert(path, b.as_rope().clone());
+        }
+    }
+    let (dir, current) = (base.to_owned(), file.to_owned());
+    Some(cx.background_spawn(async move {
+        preview_root::discover(&dir, &current, edits).unwrap_or_default()
+    }))
+}
+
 type AfterOpen = fn(&mut Preview, &mut Window, &mut Context<Preview>);
 fn discover_root(
     ws: &mut Workspace,
@@ -194,29 +221,11 @@ fn discover_root(
     {
         return false;
     }
-    let mut edits = std::collections::BTreeMap::new();
-    let mut budget = 4 * 1024 * 1024usize;
-    for ed in ws.items_of_type::<Editor>(cx) {
-        if let Some(b) = source(&ed, cx)
-            && b.read(cx).is_dirty()
-            && let Some(name) = path_of(&b, cx)
-            && name.starts_with(&base)
-            && !edits.contains_key(&name)
-        {
-            let Some(left) = budget.checked_sub(b.read(cx).len()) else {
-                return false;
-            };
-            budget = left;
-            edits.insert(name, b.read(cx).text());
-        }
-    }
     let workspace_id = ws.database_id();
     let db = preview_db::PreviewDb::global(cx);
-    let current = path.clone();
-    let dir = base.clone();
-    let scan = cx.background_spawn(async move {
-        preview_root::discover(&dir, &current, edits).unwrap_or_default()
-    });
+    let Some(scan) = discover_documents(&project, &base, &path, cx) else {
+        return false;
+    };
     cx.spawn_in(win, async move |ws, cx| {
         let candidates = scan.await;
         let active = |w: &Workspace, cx: &App| {

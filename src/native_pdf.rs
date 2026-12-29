@@ -437,7 +437,6 @@ struct Reading {
     loading: Option<Task<()>>,
     want_copy: bool,
     edit: Option<smol::channel::Sender<String>>,
-    japanese: bool,
     pending: Option<Correction>,
     serial: u32,
     field: Option<Entity<Editor>>,
@@ -451,25 +450,6 @@ struct Reading {
 }
 impl Reading {
     fn new(edit: Option<smol::channel::Sender<String>>, cx: &mut Context<Live>) -> Self {
-        if edit.is_some()
-            && let Some(local) = std::env::var_os("LOCALAPPDATA")
-        {
-            // Use Manager's language for the edit controls. Never read settings on a keystroke.
-            let language = cx.background_spawn(async move {
-                std::fs::read_to_string(PathBuf::from(local).join("ZedTypst").join("language"))
-                    .is_ok_and(|s| s.trim() == "ja")
-            });
-            cx.spawn(async move |this, cx| {
-                if language.await {
-                    this.update(cx, |v, cx| {
-                        v.reading.japanese = true;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            })
-            .detach();
-        }
         Self {
             focus: cx.focus_handle(),
             anchor: None,
@@ -481,7 +461,6 @@ impl Reading {
             loading: None,
             want_copy: false,
             edit,
-            japanese: false,
             pending: None,
             serial: 0,
             field: None,
@@ -548,24 +527,26 @@ impl Live {
         width: f32,
         page: &Page,
     ) {
-        if !self.reading.marks.is_empty()
-            && let Some(map) = &page.paper
-        {
-            let scale = width / self.layout.size(i).w;
-            for &(p, a, b, _) in &self.reading.marks {
-                if p != i {
+        if self.reading.marks.is_empty() && self.reading.selection.is_none() {
+            return;
+        }
+        let scale = width / self.layout.size(i).w;
+        let paint = |win: &mut Window, a: usize, b: usize, color: u32| {
+            let Some(map) = &page.paper else { return };
+            for g in map.text.get(a..b).unwrap_or_default() {
+                if g.0 < 32 || g.3 <= g.1 || g.4 <= g.2 {
                     continue;
                 }
-                for g in map.text.get(a..b).unwrap_or_default() {
-                    if g.0 < 32 || g.3 <= g.1 || g.4 <= g.2 {
-                        continue;
-                    }
-                    let bounds = Bounds::new(
-                        origin + point(px(g.1 * scale), px(g.2 * scale)),
-                        size(px((g.3 - g.1) * scale), px((g.4 - g.2) * scale)),
-                    );
-                    win.paint_quad(gpui::fill(bounds, gpui::rgba(0xffbb005a)));
-                }
+                let bounds = Bounds::new(
+                    origin + point(px(g.1 * scale), px(g.2 * scale)),
+                    size(px((g.3 - g.1) * scale), px((g.4 - g.2) * scale)),
+                );
+                win.paint_quad(gpui::fill(bounds, gpui::rgba(color)));
+            }
+        };
+        for &(p, a, b, _) in &self.reading.marks {
+            if p == i {
+                paint(win, a, b, 0xffbb005a);
             }
         }
         let Some((index, a, b)) = self.reading.selection else {
@@ -574,7 +555,6 @@ impl Live {
         if index != i {
             return;
         }
-        let scale = width / self.layout.size(i).w;
         if self.session.is_some()
             && let Some(find) = &self.reading.find
             && let Some(&(p, l, r, _, _, [x, y, right, bottom])) = find.hits.get(find.index)
@@ -589,17 +569,7 @@ impl Live {
             win.paint_quad(gpui::fill(bounds, gpui::rgba(0x1683ed55)));
             return;
         }
-        let Some(map) = &page.paper else { return };
-        for g in map.text.get(a..b).unwrap_or_default() {
-            if g.0 < 32 || g.3 <= g.1 || g.4 <= g.2 {
-                continue;
-            }
-            let rect = Bounds::new(
-                origin + point(px(g.1 * scale), px(g.2 * scale)),
-                size(px((g.3 - g.1) * scale), px((g.4 - g.2) * scale)),
-            );
-            win.paint_quad(gpui::fill(rect, gpui::rgba(0x1683ed55)));
-        }
+        paint(win, a, b, 0x1683ed55);
     }
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some((i, a, b)) = self.reading.selection
@@ -827,12 +797,7 @@ impl Live {
             {
                 r.serial = r.serial.wrapping_add(1);
                 r.message = Some(
-                    if r.japanese {
-                        "Edit PDF はオフです。必要な変更をコピーしてから閉じてください。"
-                    } else {
-                        "Edit PDF is off. Copy any changes before closing."
-                    }
-                    .into(),
+                    ui::vez_i18n::label("Edit PDF is off. Copy any changes before closing.").into(),
                 );
             } else {
                 r.dismiss();
@@ -1112,18 +1077,10 @@ impl Live {
             if let Some(label) = &self.reading.message {
                 wrap = wrap.child(div().px_2().text_sm().child(label.clone()));
             }
-            let japanese = self.reading.japanese && self.reading.pending.is_some();
+            use ui::vez_i18n::label as tr;
             if let Some((file, line)) = self.reading.fallback.clone() {
-                row = row.child(
-                    Button::new(
-                        "edit-source",
-                        if self.reading.japanese {
-                            "原稿で編集"
-                        } else {
-                            "Edit in source"
-                        },
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
+                row = row.child(Button::new("edit-source", tr("Edit in source")).on_click(
+                    cx.listener(move |v, _, _, cx| {
                         let Some((owner, window)) = v.origin.clone() else {
                             return;
                         };
@@ -1137,8 +1094,8 @@ impl Live {
                                 })
                                 .ok();
                         });
-                    })),
-                );
+                    }),
+                ));
             }
             if let Some(field) = &self.reading.field {
                 if let Some(edit) = &self.reading.pending {
@@ -1189,15 +1146,13 @@ impl Live {
                 row = row.child(
                     Button::new(
                         "commit",
-                        if self.reading.page_entry {
+                        tr(if self.reading.page_entry {
                             "Go to page"
                         } else if self.reading.find.is_some() {
                             "Find next"
-                        } else if japanese {
-                            "適用して保存"
                         } else {
                             "Apply and save"
-                        },
+                        }),
                     )
                     .disabled(
                         self.reading.saving
@@ -1213,7 +1168,7 @@ impl Live {
             }
             wrap = wrap.child(
                 row.child(
-                    Button::new("close-field", if japanese { "閉じる" } else { "Close" })
+                    Button::new("close-field", tr("Close"))
                         .disabled(self.reading.saving)
                         .on_click(cx.listener(|v, _, win, cx| {
                             v.reading.dismiss();

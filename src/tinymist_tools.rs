@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#[derive(Default, Clone, PartialEq)]
-struct CompileInfo {
-    state: String,
-    started: Option<Instant>,
-    elapsed: Option<u128>,
-    counts: Option<(u64, u64, u64)>,
-}
+use server_activity::CompileInfo;
 struct CompileStatus;
 impl lsp::notification::Notification for CompileStatus {
     type Params = Value;
@@ -45,14 +39,14 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
                 }
                 let Ok(list) = listeners.lock().map(|mut v| {
                     v.retain(|(t, _)| t.upgrade().is_some());
-                    v.clone()
+                    v.iter()
+                        .filter(|(_, file)| file.ends_with(name))
+                        .cloned()
+                        .collect::<Vec<_>>()
                 }) else {
                     return;
                 };
                 for (target, file) in list {
-                    if !file.ends_with(name) {
-                        continue;
-                    }
                     target
                         .update(cx, |preview, cx| {
                             if preview.mode != Mode::Live
@@ -64,31 +58,8 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
                             {
                                 return;
                             }
-                            let status = &mut preview.compilation;
-                            let old = status.clone();
-                            if state == "compiling" && status.state != state {
-                                status.started = Some(Instant::now());
-                            } else if state != "compiling" && status.state != state {
-                                status.elapsed =
-                                    status.started.take().map(|t| t.elapsed().as_millis());
-                            }
-                            status.state = state.into();
-                            let count = &msg["wordsCount"];
-                            if state == "compileSuccess"
-                                && let (Some(w), Some(c), Some(p)) = (
-                                    count["words"].as_u64(),
-                                    count["chars"].as_u64(),
-                                    msg["pageCount"].as_u64(),
-                                )
-                                && p > 0
-                            {
-                                status.counts = Some((w, c, p));
-                            }
-                            if old != *status {
-                                if ui::vez_i18n::option("status") {
-                                    cx.set_global(CompilationChanged);
-                                }
-                                cx.notify();
+                            if preview.compilation.record(state, &msg, Instant::now()) {
+                                preview.notify_status(cx);
                             }
                         })
                         .ok();
@@ -103,8 +74,27 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
     }
 }
 
-struct CompilationChanged;
-impl gpui::Global for CompilationChanged {}
+impl Preview {
+    // The preview toolbar does not display compiler metrics. Notify just
+    // the owning status item after any active workspace borrow has ended.
+    fn notify_status(&self, cx: &mut App) {
+        if !ui::vez_i18n::option("status") {
+            return;
+        }
+        let owner = self.workspace.clone();
+        cx.defer(move |cx| {
+            if let Some(ws) = owner.upgrade()
+                && let Some(item) = ws
+                    .read(cx)
+                    .status_bar()
+                    .read(cx)
+                    .item_of_type::<DocumentStatus>()
+            {
+                cx.notify(item.entity_id());
+            }
+        });
+    }
+}
 
 struct DocumentStatus(WeakEntity<Workspace>);
 impl workspace::StatusItemView for DocumentStatus {
@@ -208,27 +198,6 @@ impl Render for DocumentStatus {
     }
 }
 
-fn source_range(data: &Value) -> Value {
-    let text = data["text"].as_str().unwrap_or_default();
-    let point = |n: u64| {
-        let mut line = 0usize;
-        let mut col = 0usize;
-        for c in text.encode_utf16().take(n as usize) {
-            if c == 10 {
-                line += 1;
-                col = 0;
-            } else {
-                col += 1;
-            }
-        }
-        json!({"line":line,"character":col})
-    };
-    let a = data["start"].as_u64().unwrap_or_default();
-    let b = data["end"].as_u64().unwrap_or_default();
-    let (a, b) = if a == b { (0, u64::MAX) } else { (a, b) };
-    json!({"range":{"start":point(a),"end":point(b)}})
-}
-
 async fn tinymist_tool(
     mode: &str,
     mut data: Value,
@@ -287,24 +256,33 @@ async fn tinymist_tool(
         }
         "tm-ansi" => {
             return Ok(
-                json!({"clipboard":run!("tinymist.exportAnsiHighlight",file,source_range(&data))}),
+                json!({"clipboard":run!("tinymist.exportAnsiHighlight",file,data["range"].take())}),
             );
         }
-        "tm-ast" => data["report"] = run!("tinymist.exportAst", file, source_range(&data)),
+        "tm-ast" => data["report"] = run!("tinymist.exportAst", file, data["range"].take()),
         "tm-server" => data["report"] = run!("tinymist.getServerInfo"),
         "tm-label" => data["rows"] = run!("tinymist.getWorkspaceLabels"),
         "tm-font" | "tm-summary" => {
-            let fonts = run!("tinymist.getResources", json!("/fonts"));
-            data["families"] = fonts["families"].clone();
-            data["used"] = run!("tinymist.getDocumentMetrics", doc.clone())["fontInfo"].clone();
+            if mode == "tm-font" || data["checkFonts"] == true {
+                let mut fonts = run!("tinymist.getResources", json!("/fonts"));
+                data["families"] = fonts
+                    .get_mut("families")
+                    .map(Value::take)
+                    .unwrap_or_default();
+            }
+            let mut metrics = run!("tinymist.getDocumentMetrics", doc.clone());
+            data["used"] = metrics
+                .get_mut("fontInfo")
+                .map(Value::take)
+                .unwrap_or_default();
             if mode == "tm-summary" {
-                let export = run!(
+                let mut export = run!(
                     "tinymist.exportText",
                     doc,
                     json!({}),
                     json!({"write":false})
                 );
-                data["encoded"] = export["data"].clone();
+                data["encoded"] = export.get_mut("data").map(Value::take).unwrap_or_default();
             }
         }
         "tm-symbol" => {
@@ -341,7 +319,7 @@ async fn tinymist_tool(
             // A server can return the old output path alongside fresh in-memory bytes.
             // Only the bytes represent this request, including dirty chapters.
             if mode == "tm-show" {
-                data["rows"] = json!([result]);
+                data["rows"] = Value::Array(vec![result]);
                 return writing_request("tm-snapshot", data).await;
             }
             data["output"] = json!(command_name);
