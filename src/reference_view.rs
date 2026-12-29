@@ -25,7 +25,7 @@ struct Panel {
     kind: Option<Kind>,
     uses: Option<String>,
     message: Option<String>,
-    blank: Vec<usize>,
+    blank: Vec<(usize, String)>,
     offset: usize,
 }
 
@@ -242,9 +242,8 @@ impl Preview {
                         }
                     },
                     None => {
-                        message = Some(
-                            "Open Live and run again to check compilation and blank pages.".into(),
-                        )
+                        message =
+                            Some("Open Live and run again to check compilation and layout.".into())
                     }
                 }
             }
@@ -382,19 +381,16 @@ impl Preview {
                     rows = rows.child(jump(n, at, format!("{} · {}", location(at), note)));
                 }
             }
-            for &page in &panel.blank {
+            for &(page, ref problem) in &panel.blank {
                 n += 1;
                 if (start..start + COUNT).contains(&(n - 1)) {
                     rows = rows.child(
-                        Button::new(
-                            ("empty-page", page),
-                            format!("Possibly blank · page {page}"),
-                        )
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            if let Some(live) = &p.live {
-                                live.update(cx, |v, c| v.go_to_page(page, c))
-                            }
-                        })),
+                        Button::new(("empty-page", page), format!("Page {page} · {problem}"))
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                if let Some(live) = &p.live {
+                                    live.update(cx, |v, c| v.go_to_page(page, c))
+                                }
+                            })),
                     );
                 }
             }

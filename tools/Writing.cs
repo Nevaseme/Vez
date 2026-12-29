@@ -13,6 +13,17 @@ namespace TypstTools {
     // All positions on this side are UTF-16. The editor consumes UTF-8 byte ranges.
     internal sealed class Writing {
         public string file,root,main;
+        public object[] rows {get;set;}
+        public object[] families {get;set;}
+        public object[] used {get;set;}
+        public object report {get;set;}
+        public string packageDir {get;set;}
+        public string encoded {get;set;}
+        public string output {get;set;}
+        public int page {get;set;}
+        public string[] notes {get;set;}
+        public int[] pages {get;set;}
+        public bool japanese {get;set;}
         public string text {get;set;}
         public int start {get;set;}
         public int end {get;set;}
@@ -131,7 +142,7 @@ namespace TypstTools {
             return result;
         }
         static readonly Dictionary<string,string> Menu=new Dictionary<string,string>{
-            {"Citations and bibliography","cite"},{"Open cited PDF","reference"},{"Open PDF…","reader"},
+            {"Citations and bibliography","cite"},{"Open cited PDF","reference"},
             {"Check spelling","spell"},{"Fix at cursor","fix"},{"Convert LaTeX math selection","math"},
             {"Insert or edit table","grid"},{"Paste image as figure","paste"},
             {"Review comments and suggestions","review"},{"Save or recover draft","recovery"},
@@ -143,6 +154,17 @@ namespace TypstTools {
             if(mode=="writing"){
                 var selected=Pick("Writing tools",Menu.Keys);
                 if(selected==null)return null;mode=Menu[selected];
+            }
+            if(mode=="font-dir")return Tinymist.AddFonts();
+            if(mode=="tm-record"){
+                Info(japanese?"計測中です。原稿に戻って編集し、計測を終えたら OK を押してください。":"Recording Tinymist activity. Edit the document, then click OK to stop.");
+                return null;
+            }
+            if(mode=="tm-format")return Tinymist.Format();
+            if(mode=="pdf-navigate")return PdfNavigation.Run(this);
+            if(mode=="pdf-note"){
+                string note=Ask(japanese?"ハイライトにメモを追加":"Highlight note", "");
+                return note==null?null:Json.Serialize(new{note=note});
             }
             if(mode=="new")return Documents.New();
             if(mode=="reader"){
@@ -161,6 +183,7 @@ namespace TypstTools {
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
             if(mode=="present"){Documents.Present(this);return null;}
+            if(mode.StartsWith("tm-",StringComparison.Ordinal))return Tinymist.Run(this,mode);
             if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);
             if(mode=="grid")return GridEdit.Run(this);
             if(mode=="paste")return GridEdit.Paste(this);

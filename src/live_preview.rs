@@ -247,7 +247,7 @@ pub(super) struct Live {
     pending: Option<CursorTarget>,
     failure: Option<SharedString>,
     issue: Option<LiveIssue>,
-    drag: Option<(f32, f32)>,
+    drag: Option<f32>,
     reading: Reading,
     pdf: PdfWorker,
     restore_position: Option<pages::Bookmark>,
@@ -489,6 +489,9 @@ impl Live {
         })
         .detach();
         cx.observe_global::<Features>(|view, cx| {
+            if !cx.global::<Features>().cursor_ring {
+                view.clear_marker(cx);
+            }
             let dark = cx.global::<Features>().dark_preview;
             if view.dark != dark {
                 view.dark = dark;
@@ -676,6 +679,7 @@ impl Live {
     }
     pub(super) fn confirm_click(&mut self, at: Instant, cx: &mut Context<Self>) {
         if self.follow
+            && cx.global::<Features>().cursor_ring
             && self.current_click(at)
             && let Some(click) = self.click_context.as_ref()
             && click.hit.get().is_some_and(|hit| !hit.words.is_empty())
@@ -809,7 +813,10 @@ impl Live {
             if self.pages.contains_key(&index) {
                 self.pending = None;
                 // Start at arrival even if exporting a cold page took >400ms.
-                if mark && self.marker.show((index, x, y), Instant::now()) {
+                if mark
+                    && cx.global::<Features>().cursor_ring
+                    && self.marker.show((index, x, y), Instant::now())
+                {
                     cx.notify();
                 }
             }
@@ -1558,13 +1565,8 @@ impl Live {
         self.refresh(cx);
         cx.notify();
     }
-    fn thumb(&self) -> (f32, f32) {
-        let h = self.layout.height;
-        let max = self.layout.max_y();
-        let len = (h * h / (h + max)).max(22.).min(h);
-        ((h - len) * self.layout.y / max.max(1.), len)
-    }
     fn press(&mut self, e: &gpui::MouseDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+        self.drag = None;
         self.reading.anchor = None;
         self.reading.target = None;
         self.reading.dragged = false;
@@ -1573,12 +1575,14 @@ impl Live {
         self.clicked = None;
         let (x, y) = self.pos(e.position);
         if x >= self.layout.width - 10. && self.layout.max_y() > 0. {
-            let (top, len) = self.thumb();
-            if y < top || y > top + len {
-                self.layout.y += if y < top { -0.9 } else { 0.9 } * self.layout.height;
+            let (top, len) = self.layout.thumb();
+            if (top..=top + len).contains(&y) {
+                self.drag = Some(y - top);
+            } else {
+                self.layout.scroll_to_pointer(y, None);
                 self.scrolled(cx);
             }
-            self.drag = Some((y, self.layout.y));
+            cx.stop_propagation();
             return;
         }
         if self.reading.pending.is_none()
@@ -1754,7 +1758,7 @@ impl Live {
             win.request_animation_frame();
         }
         if l.max_y() > 0. {
-            let (top, h) = self.thumb();
+            let (top, h) = self.layout.thumb();
             win.paint_quad(gpui::fill(
                 Bounds::new(
                     b.origin + point(px(l.width - 8.), px(top)),
@@ -1819,15 +1823,13 @@ impl Render for Live {
                 if e.pressed_button == Some(MouseButton::Left) && v.reading.anchor.is_some() {
                     v.interact(e.position, false, false, win, cx);
                 }
-                if let Some((start, y)) = v.drag {
+                if let Some(grab) = v.drag {
                     if e.pressed_button != Some(MouseButton::Left) {
                         v.drag = None;
                         return;
                     }
-                    let (_, h) = v.thumb();
-                    v.layout.y = y
-                        + (v.pos(e.position).1 - start) * v.layout.max_y()
-                            / (v.layout.height - h).max(1.);
+                    let y = v.pos(e.position).1;
+                    v.layout.scroll_to_pointer(y, Some(grab));
                     v.scrolled(cx);
                 }
             }))

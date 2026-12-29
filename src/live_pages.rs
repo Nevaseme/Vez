@@ -313,6 +313,28 @@ impl Layout {
         let delta = if k == 0 { 0. } else { self.offsets[k - 1].1 };
         (GAP as f64 + (h + GAP) as f64 * index as f64 + delta) as f32
     }
+    pub fn thumb(&self) -> (f32, f32) {
+        let h = self.height.max(0.);
+        let max = self.max_y();
+        if max <= 0. || h <= 22. {
+            return (0., h);
+        }
+        let length = (h * h / (h + max)).max(22.).min(h);
+        ((h - length) * (self.y / max).clamp(0., 1.), length)
+    }
+
+    // Match Zed ScrollbarLayout::compute_click_offset. Track clicks
+    // center the thumb. Drags preserve the original grab point.
+    pub fn scroll_to_pointer(&mut self, pointer: f32, grab: Option<f32>) {
+        let (_, length) = self.thumb();
+        let travel = self.height - length;
+        if travel > 0. && pointer.is_finite() {
+            let offset = grab.unwrap_or(length * 0.5);
+            let fraction = ((pointer - offset) / travel).clamp(0., 1.);
+            self.y = self.max_y() * fraction;
+        }
+    }
+
     pub fn max_y(&self) -> f32 {
         (self.top(self.total) - self.height).max(0.)
     }
@@ -1763,6 +1785,40 @@ mod tests {
         frame
     }
 
+    #[test]
+    fn scrollbar_jumps_to_pointer_in_one_click_in_short_and_long_documents() {
+        for total in [2, 40, 1000] {
+            let mut layout = Layout::new();
+            layout.width = 620.;
+            layout.height = 490.;
+            layout.total = total;
+            for y in [318., 161., 245.] {
+                layout.scroll_to_pointer(y, None);
+                let (top, h) = layout.thumb();
+                assert!((top + h / 2. - y).abs() < 0.001);
+            }
+            layout.scroll_to_pointer(490., None);
+            assert_eq!(layout.y, layout.max_y());
+            layout.scroll_to_pointer(0., None);
+            assert_eq!(layout.y, 0.);
+        }
+    }
+    #[test]
+    fn scrollbar_grip_stays_under_pointer_and_clamps_outside_window() {
+        let mut layout = Layout::new();
+        layout.width = 480.;
+        layout.height = 580.;
+        layout.total = 100;
+        layout.scroll_to_pointer(155., Some(6.));
+        assert!((layout.thumb().0 - 149.).abs() < 0.001);
+        layout.scroll_to_pointer(650., Some(6.));
+        assert_eq!(layout.y, layout.max_y());
+        layout.scroll_to_pointer(-30., Some(6.));
+        assert_eq!(layout.y, 0.);
+        layout.height = 20.;
+        layout.scroll_to_pointer(19., None);
+        assert_eq!(layout.y, 0.);
+    }
     #[test]
     fn a_drag_returning_to_the_origin_is_still_a_selection() {
         let mut drag = false;

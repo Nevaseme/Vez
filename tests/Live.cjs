@@ -24,6 +24,7 @@ server.stderr.resume();
 const pending = new Map();
 const positions = [];
 const diagnostics = new Map();
+const statuses = [];
 let bytes = Buffer.alloc(0), serial = 0, socket;
 function send(msg) {
     const body = Buffer.from(JSON.stringify({jsonrpc: "2.0", ...msg}));
@@ -52,6 +53,7 @@ server.stdout.on("data", chunk => {
         if (bytes.length < end) return;
         const msg = JSON.parse(bytes.subarray(start+4,end));
         bytes = bytes.subarray(end);
+        if(msg.method==="tinymist/compileStatus") statuses.push(msg.params);
         if (msg.method === "textDocument/publishDiagnostics") {
             diagnostics.set(decodeURIComponent(msg.params.uri).toLowerCase(), msg.params.diagnostics);
         } else if (msg.method === "window/showDocument") {
@@ -170,7 +172,7 @@ See @chart
         const bytes = Buffer.from(test.data,"base64");
         const blank = frames("-",[packet(2,0,0,bytes),packet(true,0,0,bytes,"UnsavedBeta")]);
         assert.equal(JSON.parse(blank[1]).length,1);
-        assert.deepEqual(JSON.parse(blank[0]),[2]);
+        assert.deepEqual(JSON.parse(blank[0]),[[2,"possibly blank"]]);
         const [preview] = frames("-", [packet(3,2,256,bytes)]);
         const boxes = JSON.parse(preview.subarray(4,4+preview.readUInt32LE(0)))[5];
         assert.equal(boxes.length,1);
@@ -203,10 +205,56 @@ async function until(check, name) {
     throw Error("Missing " + name);
 }
 
+async function debugDocument(){
+    const debug=spawn(path.resolve(process.argv[2]),["dap"],{cwd:root,windowsHide:true});
+    const closed=new Promise(resolve=>debug.once("close",resolve));
+    debug.stderr.resume();
+    let seq=0,input=Buffer.alloc(0);
+    function send(command,args=null){
+        const packet=Buffer.from(JSON.stringify({type:"request",command,seq:++seq,arguments:args}));
+        debug.stdin.write("Content-Length: "+packet.length+"\r\n\r\n");
+        debug.stdin.write(packet);
+    }
+    const replies=[];
+    debug.stdout.on("data",part=>{
+        input=Buffer.concat([input,part]);
+        for(;;){
+            const at=input.indexOf("\r\n\r\n");
+            if(at<0)return;
+            const end=at+4+Number(/Content-Length: *(\d+)/i.exec(input.subarray(0,at).toString())[1]);
+            if(input.length<end)return;
+            replies.push(JSON.parse(input.subarray(at+4,end)));
+            input=input.subarray(end);
+        }
+    });
+    async function ok(command){
+        await until(()=>replies.some(r=>r.command===command),command);
+        const r=replies.find(r=>r.command===command);
+        assert.equal(r.success,true,r.message);
+        return r.body;
+    }
+    try{
+        send("initialize",{adapterID:"Tinymist",pathFormat:"path",linesStartAt1:true,columnsStartAt1:true});
+        await ok("initialize");
+        send("launch",{program:main,root,stopOnEntry:true});
+        await until(()=>replies.some(r=>r.event==="initialized"),"debug initialized");
+        send("configurationDone");
+        await ok("configurationDone");await ok("launch");
+        await until(()=>replies.some(r=>r.event==="stopped"),"stop on entry");
+        send("threads");
+        const {threads}=await ok("threads");
+        send("stackTrace",{threadId:threads[0].id});
+        const {stackFrames}=await ok("stackTrace");
+        assert.ok(stackFrames[0].line>0);
+        console.log("PASS Tinymist debugger launch, stop, threads and stack");
+    }finally{debug.kill();await closed;}
+}
+
 async function run() {
+    await debugDocument();
     const folder = {uri:pathToFileURL(root).href, name:"test"};
     await request("initialize", {processId:process.pid, rootUri:folder.uri,
-        capabilities:{window:{showDocument:{support:true}}}, workspaceFolders:[folder]});
+        initializationOptions:{compileStatus:"enable"}, capabilities:{window:{showDocument:{support:true}}}, workspaceFolders:[folder]});
     send({method:"initialized", params:{}});
     for (const file of [main, chapter]) {
         send({method:"textDocument/didOpen", params:{textDocument:{uri:pathToFileURL(file).href,
@@ -214,7 +262,7 @@ async function run() {
     }
     const id = "native-regression";
     const start = await command("tinymist.doStartPreview", ["--task-id", id, "--data-plane-host",
-        "127.0.0.1:0", "--partial-rendering", "true", main]);
+        "127.0.0.1:0", "--partial-rendering", "true", "--preview-mode", "document", "--refresh-style", "on-type", main]);
     let frame = 0, jump;
     socket = new WebSocket("ws://127.0.0.1:" + start.dataPlanePort + "/");
     socket.binaryType = "arraybuffer";
@@ -235,6 +283,14 @@ async function run() {
         assert.ok(!fs.existsSync(path.join(root,"main.svg")));
     }
     await checkPage("ef2626");
+    await until(()=>statuses.some(s=>s.status==="compileSuccess"&&s.wordsCount?.chars>0&&s.pageCount===2),"Tinymist word count");
+    const fonts=await command("tinymist.getDocumentMetrics",main);
+    assert.ok(fonts.fontInfo.some(f=>f.family));
+    for (const fmt of ["Text","Markdown","TeX","Html"]){
+        const output=await command("tinymist.export"+fmt,main,{},{write:false});
+        assert.ok(output.data,fmt);
+    }
+    console.log("PASS rendered counts, used fonts and export formats");
     const previous = frame;
     send({method:"textDocument/didChange",params:{textDocument:{uri,version:2},
         contentChanges:[{text:source("243af2")}]}});
@@ -370,6 +426,27 @@ async function run() {
     console.log("PASS page 40 round trip after Japanese, emoji and math");
     await command("tinymist.doKillPreview",id);
     console.log("PASS native Live protocol, in-memory SVG, unsaved include and both jump directions");
+    socket.close();
+    const savedId="on-save-regression";
+    const view=await command("tinymist.doStartPreview",["--task-id",savedId,"--data-plane-host","127.0.0.1:0",
+        "--partial-rendering","true","--preview-mode","document","--refresh-style","on-save",main]);
+    socket=new WebSocket("ws://127.0.0.1:"+view.dataPlanePort+"/");
+    socket.binaryType="arraybuffer";
+    let updates=0;
+    socket.onopen=()=>socket.send("current");
+    socket.onmessage=e=>{if(/^(new|diff-v1),/.test(Buffer.from(e.data).subarray(0,16).toString()))updates++;};
+    await until(()=>updates>0,"first saved preview");
+    await delay(350);
+    const baseline=updates;
+    const next=source("4612ff")+"\n\nChanged on save.";
+    edit(10,next);
+    await delay(420);
+    assert.equal(updates,baseline,"unsaved change leaked to save-only view");
+    fs.writeFileSync(chapter,next);
+    send({method:"textDocument/didSave",params:{textDocument:{uri},text:next}});
+    await until(()=>updates>baseline,"saved chapter refresh");
+    await command("tinymist.doKillPreview",savedId);
+    console.log("PASS save-only preview refresh");
 }
 
 run().catch(e => {console.error(e); process.exitCode=1;}).finally(async () => {

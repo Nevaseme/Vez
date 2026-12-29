@@ -55,3 +55,52 @@ mod tests {
         assert_eq!(other, Some(json!(["keep"])));
     }
 }
+
+// Tinymist reads completion, lint and hint settings as nested JSON objects.
+// A single change must not replace siblings set in settings.json.
+pub fn preference<'a>(settings: Option<&'a Value>, key: &str) -> Option<&'a Value> {
+    let mut data = settings?;
+    for part in key.split('.') {
+        data = data.get(part)?;
+    }
+    Some(data)
+}
+
+pub fn set_preference(settings: &mut Option<Value>, key: &str, value: Value) -> bool {
+    let mut data = settings.get_or_insert(Value::Null);
+    for part in key.split('.') {
+        if !data.is_null() && !data.is_object() {
+            return false;
+        }
+        data = &mut data[part];
+    }
+    *data = value;
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn nested_options_preserve_types_and_siblings() {
+    use serde_json::json;
+    let mut config =
+        Some(json!({"completion":{"postfix":false},"lint":"custom","fontPaths":["X"]}));
+    assert!(set_preference(
+        &mut config,
+        "completion.symbol",
+        json!("stepless")
+    ));
+    assert!(set_preference(
+        &mut config,
+        "formatterPrintWidth",
+        json!(88)
+    ));
+    assert!(!set_preference(&mut config, "lint.enabled", json!(true)));
+    assert_eq!(
+        preference(config.as_ref(), "completion.postfix"),
+        Some(&json!(false))
+    );
+    assert_eq!(
+        config.unwrap(),
+        json!({"completion":{"postfix":false,"symbol":"stepless"},"lint":"custom","formatterPrintWidth":88,"fontPaths":["X"]})
+    );
+}

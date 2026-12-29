@@ -91,7 +91,8 @@ for key,row in sorted(deps.items()):
 sha=git(src,'rev-parse','HEAD').decode().strip()
 changed=git(src,'diff','--name-only','HEAD').decode().splitlines()
 extra=['crates/zed/src/'+name for name in PREVIEW_MODULES]
-extra+=['crates/settings_ui/src/'+name for name in ('typst_features.rs','preview_options.rs')]
+extra+=['crates/settings_ui/src/'+name for name in ('typst_features.rs','preview_options.rs','pdf_export.rs')]
+extra+=['crates/ui/src/vez_i18n.rs']
 extra+=['crates/markdown/src/'+name for name in ('markdown_math.rs','math_delimiters.rs','math_raster.rs')]
 (out/'BUILD.json').write_text(json.dumps({'commit':sha,'version':args.version,'modified':changed+extra,
     'target':'x86_64-pc-windows-msvc','cargoLockSha256':digest(src/'Cargo.lock')},indent=2),encoding='utf8')

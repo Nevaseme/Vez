@@ -8,6 +8,13 @@ pub enum Feature {
     EditPdf,
     Draft,
     LowRam,
+    ClickOnly,
+    Follow,
+    CursorRing,
+    SaveOnly,
+    Partial,
+    Statistics,
+    PdfWindow,
 }
 
 impl Feature {
@@ -18,13 +25,29 @@ impl Feature {
             Self::EditPdf => "edit-pdf.on",
             Self::Draft => "draft.off",
             Self::LowRam => "low-ram.off",
+            Self::ClickOnly => "click-only.on",
+            Self::Follow => "follow.off",
+            Self::CursorRing => "cursor.off",
+            Self::SaveOnly => "save-only.on",
+            Self::Partial => "partial.off",
+            Self::Statistics => "statistics.on",
+            Self::PdfWindow => "pdf-window.on",
         }
     }
 
     // Previous releases only recorded opt-outs. Neither an absent marker
     // nor a legacy edit-pdf.off grants permission to edit the source.
     fn default_on(self) -> bool {
-        !matches!(self, Self::JapaneseUi | Self::DarkPreview | Self::EditPdf)
+        !matches!(
+            self,
+            Self::JapaneseUi
+                | Self::DarkPreview
+                | Self::EditPdf
+                | Self::ClickOnly
+                | Self::SaveOnly
+                | Self::Statistics
+                | Self::PdfWindow
+        )
     }
 
     pub fn enabled(self, dir: Option<&Path>) -> bool {
@@ -44,10 +67,41 @@ impl Feature {
     }
 }
 
+pub fn pdf_in_window(default_window: bool, alternate: bool) -> bool {
+    default_window != alternate
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Feature::*, *};
 
+    #[test]
+    fn pdf_shortcut_reverses_preference_without_changing_it() {
+        let dir = std::env::temp_dir().join(format!("vez-reader-{}", std::process::id()));
+        assert!(!PdfWindow.enabled(None));
+        for window in [false, true, false] {
+            PdfWindow.save(&dir, window).unwrap();
+            let default = PdfWindow.enabled(Some(&dir));
+            assert_eq!(pdf_in_window(default, false), window);
+            assert_eq!(pdf_in_window(default, true), !window);
+            assert_eq!(PdfWindow.enabled(Some(&dir)), window);
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn cursor_and_refresh_settings_are_independent() {
+        let dir = std::env::temp_dir().join(format!("vez-scroll-{}", std::process::id()));
+        assert!(Follow.enabled(None) && CursorRing.enabled(None) && Partial.enabled(None));
+        assert!(!ClickOnly.enabled(None) && !SaveOnly.enabled(None));
+        ClickOnly.save(&dir, true).unwrap();
+        CursorRing.save(&dir, false).unwrap();
+        SaveOnly.save(&dir, true).unwrap();
+        let read = |f: Feature| f.enabled(Some(&dir));
+        assert!(
+            read(Follow) && read(ClickOnly) && read(SaveOnly) && !read(CursorRing) && read(Partial)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn japanese_ui_does_not_change_setup_language_or_other_preferences() {
         let dir = std::env::temp_dir().join(format!("vez-japanese-{}", std::process::id()));

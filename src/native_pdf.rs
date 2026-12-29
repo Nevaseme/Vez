@@ -314,7 +314,7 @@ impl Live {
     pub(super) fn check_pages(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> Option<Task<Result<Vec<usize>>>> {
+    ) -> Option<Task<Result<Vec<(usize, String)>>>> {
         let worker = self.pdf.reader();
         let server = self.session.as_ref()?.server.clone();
         let path = self.source.clone();
@@ -432,6 +432,7 @@ struct Reading {
     dragged: bool,
     link_press: bool,
     selection: Option<(usize, usize, usize)>,
+    marks: Vec<(usize, usize, usize, String)>,
     target: Option<(usize, f32, f32, f32, f32, bool, bool)>,
     loading: Option<Task<()>>,
     want_copy: bool,
@@ -475,6 +476,7 @@ impl Reading {
             dragged: false,
             link_press: false,
             selection: None,
+            marks: Vec::new(),
             target: None,
             loading: None,
             want_copy: false,
@@ -525,6 +527,19 @@ impl Live {
         self.layout.zoom = pos.zoom;
         self.restore_position = Some(pos);
     }
+    pub(super) fn notes(&self) -> &[(usize, usize, usize, String)] {
+        &self.reading.marks
+    }
+    pub(super) fn notes_mut(&mut self) -> &mut Vec<(usize, usize, usize, String)> {
+        &mut self.reading.marks
+    }
+    pub(super) fn selected_span(&self) -> Option<(usize, usize, usize)> {
+        self.reading.selection.filter(|&(_, a, b)| b > a)
+    }
+    pub(super) fn message(&mut self, text: String, cx: &mut Context<Self>) {
+        self.reading.message = Some(text);
+        cx.notify();
+    }
     fn highlight(
         &self,
         win: &mut Window,
@@ -533,6 +548,26 @@ impl Live {
         width: f32,
         page: &Page,
     ) {
+        if !self.reading.marks.is_empty()
+            && let Some(map) = &page.paper
+        {
+            let scale = width / self.layout.size(i).w;
+            for &(p, a, b, _) in &self.reading.marks {
+                if p != i {
+                    continue;
+                }
+                for g in map.text.get(a..b).unwrap_or_default() {
+                    if g.0 < 32 || g.3 <= g.1 || g.4 <= g.2 {
+                        continue;
+                    }
+                    let bounds = Bounds::new(
+                        origin + point(px(g.1 * scale), px(g.2 * scale)),
+                        size(px((g.3 - g.1) * scale), px((g.4 - g.2) * scale)),
+                    );
+                    win.paint_quad(gpui::fill(bounds, gpui::rgba(0xffbb005a)));
+                }
+            }
+        }
         let Some((index, a, b)) = self.reading.selection else {
             return;
         };

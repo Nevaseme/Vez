@@ -9,19 +9,9 @@ using System.Windows.Forms;
 
 namespace TypstTools {
     internal static partial class NativePdf {
-        internal sealed class Book:IDisposable {
-            GCHandle pin;IntPtr doc;
+        internal sealed partial class Book:IDisposable {
+            IntPtr doc;
             internal readonly int Count;
-            internal Book(string file){
-                byte[] bytes;
-                using(var input=new BinaryReader(File.OpenRead(file)))bytes=ReadDocument(input,checked((int)input.BaseStream.Length));
-                FPDF_InitLibrary();
-                try{
-                    pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
-                    doc=FPDF_LoadMemDocument64(pin.AddrOfPinnedObject(),(UIntPtr)bytes.Length,IntPtr.Zero);
-                    Require(doc!=IntPtr.Zero);Count=FPDF_GetPageCount(doc);Require(Count>0&&Count<=100000);
-                }catch{Dispose();throw;}
-            }
             internal Bitmap Page(int index,int width,int height){
                 IntPtr page=FPDF_LoadPage(doc,index);
                 Require(page!=IntPtr.Zero);
@@ -57,10 +47,6 @@ namespace TypstTools {
                         return s.ToString();
                     }finally{FPDFText_ClosePage(t);}
                 }finally{FPDF_ClosePage(p);}
-            }
-            public void Dispose(){
-                if(doc!=IntPtr.Zero){FPDF_CloseDocument(doc);doc=IntPtr.Zero;}
-                if(pin.IsAllocated)pin.Free();FPDF_DestroyLibrary();
             }
         }
     }

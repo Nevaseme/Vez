@@ -10,6 +10,16 @@ namespace TypstTools {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
         static void WritingCases(string root,string file,string pdf){
             var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
+            var profile=Writing.Json.Serialize(new{result=new{tracingData=Writing.Json.Serialize(new[]{
+                new{ph="B",name="compile",ts=0,tid=1},new{ph="B",name="layout",ts=60,tid=2},
+                new{ph="E",name="",ts=1200,tid=1},new{ph="E",name="",ts=2100,tid=2}})}});
+            var timing=Tinymist.Timings("Content-Length: "+profile.Length+"\r\n\r\n"+profile);
+            Assert(timing.Contains("1.200")&&timing.Contains("2.040")&&timing.IndexOf("layout")<timing.IndexOf("compile"),"trace per thread");
+            var summary=Tinymist.Summary(new Writing{text="日本🧪",start=0,end=4,encoded=Convert.ToBase64String(Program.Utf8.GetBytes("abc"))});
+            Assert(summary.Contains("Selection   3 characters")&&summary.Contains("Compiled text   3 characters"),"Unicode document summary");
+            var toolInput=new Writing{file=file,root=root};
+            Assert(Tinymist.Profile(toolInput,"tm-profile").StartsWith("End-to-end compile including startup"),"profile saved file");
+            Assert(Tinymist.Profile(toolInput,"tm-cov").Contains(Path.GetFileName(file)),"coverage saved file");
             var edit=Writing.Json.Deserialize<Dictionary<string,object>>(w.Insert("測定"));
             Assert((int)edit["start"]==10&&(int)edit["end"]==13&&(string)edit["text"]=="測定","UTF-8 replacement range");
             var emoji=new Writing{text="A🧪B"};
@@ -45,6 +55,14 @@ namespace TypstTools {
                 string dir=Path.Combine(root,kind);
                 Documents.Pages(file,root,dir,kind);
                 Assert(Directory.GetFiles(dir,"*."+kind).Length==2,"export "+kind);
+            }
+            var geometry=Path.Combine(root,"layout-test.typ");
+            Writing.Create(geometry,"= A useful heading\n#place(top+left,dy:25pt)[First line]\n#place(top+left,dy:30pt)[Two lines overlap]\n#pagebreak()\n= Another page\nA regular paragraph.");
+            string proof=Manuscript.Compile(geometry,root,false,true);
+            using(var layout=new NativePdf.Book(proof)){
+                Assert(layout.Outline().Any(mark=>mark.Page==2 && mark.Title=="Another page"),"PDF bookmarks");
+                Assert(layout.Inspect(0).Contains("overlap")&&!layout.Inspect(1).Contains("overlap"),"layout and ordinary text");
+                Assert(layout.PageWords(1)>0,"PDF counts");
             }
             using(var book=new NativePdf.Book(pdf)){
                 Assert(book.Count==2&&book.Text(0).Contains("Main"),"PDF reading");

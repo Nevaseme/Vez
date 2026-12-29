@@ -58,7 +58,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.2.3";
+    internal const string AppVersion="0.2.4";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -324,7 +324,7 @@ internal static partial class Manager {
             var options=new {
                 auto_update=false,auto_install_extensions=new {html=false},
                 telemetry=new {diagnostics=false,metrics=false},format_on_save="off",
-                lsp=new {tinymist=new {settings=new {exportPdf="never"},binary=new {path=server,arguments=new[]{"lsp"}}}}
+                lsp=new {tinymist=new {settings=new {exportPdf="never",compileStatus="enable"},binary=new {path=server,arguments=new[]{"lsp"}}}}
             };
             Save(@"data\config\settings.json",options);
         }

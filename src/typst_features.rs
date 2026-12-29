@@ -16,6 +16,13 @@ pub struct Features {
     pub edit_pdf: bool,
     pub draft: bool,
     pub low_ram: bool,
+    pub follow: bool,
+    pub click_only: bool,
+    pub cursor_ring: bool,
+    pub save_only: bool,
+    pub partial: bool,
+    pub statistics: bool,
+    pub pdf_window: bool,
 }
 impl gpui::Global for Features {}
 
@@ -31,6 +38,9 @@ fn directory() -> Option<std::path::PathBuf> {
 }
 
 impl Features {
+    pub fn pdf_in_window(self, alternate: bool) -> bool {
+        preview_options::pdf_in_window(self.pdf_window, alternate)
+    }
     pub fn load() -> Self {
         let dir = directory();
         Self {
@@ -39,6 +49,13 @@ impl Features {
             edit_pdf: Feature::EditPdf.enabled(dir.as_deref()),
             draft: Feature::Draft.enabled(dir.as_deref()),
             low_ram: Feature::LowRam.enabled(dir.as_deref()),
+            follow: Feature::Follow.enabled(dir.as_deref()),
+            click_only: Feature::ClickOnly.enabled(dir.as_deref()),
+            cursor_ring: Feature::CursorRing.enabled(dir.as_deref()),
+            save_only: Feature::SaveOnly.enabled(dir.as_deref()),
+            partial: Feature::Partial.enabled(dir.as_deref()),
+            statistics: Feature::Statistics.enabled(dir.as_deref()),
+            pdf_window: Feature::PdfWindow.enabled(dir.as_deref()),
         }
     }
 }
@@ -102,6 +119,11 @@ fn export_settings(cx: &App) -> AnyElement {
             "Tinymist writes a PDF as you type. This can slow down large documents.",
             "入力中もPDFを更新します。長い原稿では処理が重くなることがあります。",
         )
+    } else if trigger == "onDocumentHasTitle" {
+        tr(
+            "Automatically export documents with a title.",
+            "タイトルを指定した原稿を自動出力します。",
+        )
     } else if trigger == "onSave" {
         tr(
             "Write a PDF whenever a Typst file is saved, including auto-save.",
@@ -121,15 +143,26 @@ fn export_settings(cx: &App) -> AnyElement {
             trigger,
             &[
                 ("pdf-manual", "never", tr("Manual", "手動")),
+                (
+                    "pdf-title",
+                    "onDocumentHasTitle",
+                    tr("With title", "タイトル付き"),
+                ),
                 ("pdf-save", "onSave", tr("On save", "保存時")),
                 ("pdf-type", "onType", tr("As you type", "入力時")),
             ],
             disabled,
         ))
         .child(Label::new(hint).size(LabelSize::Small).color(Color::Muted))
-        .when(!matches!(trigger, "never" | "onSave" | "onType"), |panel| {
-            panel.child(Label::new(format!("exportPdf = {trigger}")).size(LabelSize::Small))
-        })
+        .when(
+            !matches!(
+                trigger,
+                "never" | "onSave" | "onType" | "onDocumentHasTitle"
+            ),
+            |panel| {
+                panel.child(Label::new(format!("exportPdf = {trigger}")).size(LabelSize::Small))
+            },
+        )
         .child(Label::new(tr("Automatic export location", "自動出力先")))
         .child(export_choices(
             "outputPath",
@@ -169,6 +202,63 @@ pub(crate) fn render(
 ) -> AnyElement {
     let flags = *cx.global::<Features>();
     let options = [
+        (
+            Feature::Follow,
+            flags.follow,
+            tr("Follow the source", "原稿に追従"),
+            tr(
+                "Start new previews with Follow enabled.",
+                "プレビューを開いたときに原稿のカーソル位置に追従します。",
+            ),
+        ),
+        (
+            Feature::ClickOnly,
+            flags.click_only,
+            tr("Follow clicks only", "クリック時だけ追従"),
+            tr(
+                "Keep the page still while typing or moving with arrow keys.",
+                "入力中や矢印キーでの移動中はページを動かしません。",
+            ),
+        ),
+        (
+            Feature::CursorRing,
+            flags.cursor_ring,
+            tr("Show cursor ring", "カーソル位置に丸を表示"),
+            tr(
+                "Mark the corresponding text when jumping.",
+                "ジャンプした箇所を一時的に丸で示します。",
+            ),
+        ),
+        (
+            Feature::SaveOnly,
+            flags.save_only,
+            tr(
+                "Refresh Live on save only",
+                "保存時だけライブプレビューを更新",
+            ),
+            tr(
+                "Keep the last saved view while typing. PDF export is separate.",
+                "入力中は保存時の表示を保ちます。PDFの自動出力とは別の設定です。",
+            ),
+        ),
+        (
+            Feature::Partial,
+            flags.partial,
+            tr("Partial rendering", "部分描画"),
+            tr(
+                "Request visible pages first.",
+                "表示中のページを優先します。",
+            ),
+        ),
+        (
+            Feature::Statistics,
+            flags.statistics,
+            tr("Show document counts", "文字数と単語数を表示"),
+            tr(
+                "Show counts from the compiled document in Live.",
+                "組版後の文字数・単語数をライブプレビューに表示します。",
+            ),
+        ),
         (
             Feature::DarkPreview,
             flags.dark_preview,
@@ -241,7 +331,48 @@ pub(crate) fn render(
                     cx.notify();
                 })),
         )
+        .child(Label::new(tr("PDF reader", "PDFビューア")))
+        .child(
+            Checkbox::new(
+                "pdf-window",
+                if flags.pdf_window {
+                    ToggleState::Selected
+                } else {
+                    ToggleState::Unselected
+                },
+            )
+            .label(tr(
+                "Open PDFs in a separate window",
+                "PDFを別ウィンドウで開く",
+            ))
+            .on_click(cx.listener(|_, state: &ToggleState, _, cx| {
+                let Some(dir) = directory() else {
+                    return;
+                };
+                match Feature::PdfWindow.save(&dir, *state == ToggleState::Selected) {
+                    Ok(()) => cx.set_global(Features::load()),
+                    Err(e) => eprintln!("Cannot save PDF window preference: {e}"),
+                }
+                cx.notify();
+            })),
+        )
+        .child(
+            Label::new(if flags.pdf_window {
+                tr(
+                    "Ctrl+O opens a PDF in a separate window. Ctrl+Alt+O opens it in a tab.",
+                    "Ctrl+O で別ウィンドウ、Ctrl+Alt+O で同じウィンドウのタブに開きます。",
+                )
+            } else {
+                tr(
+                    "Ctrl+O opens a PDF in a tab. Ctrl+Alt+O opens it in a separate window.",
+                    "Ctrl+O で同じウィンドウのタブ、Ctrl+Alt+O で別ウィンドウに開きます。",
+                )
+            })
+            .size(LabelSize::Small)
+            .color(Color::Muted),
+        )
         .child(export_settings(cx))
+        .child(language_options(cx))
         .child(Label::new(tr("Typst preview", "Typstプレビュー")))
         .children(
             options
@@ -274,4 +405,228 @@ pub(crate) fn render(
                 }),
         )
         .into_any_element()
+}
+
+fn language_options(cx: &App) -> AnyElement {
+    use serde_json::Value;
+    let project = &SettingsStore::global(cx).merged_settings().project;
+    let options = project
+        .lsp
+        .0
+        .get("tinymist")
+        .and_then(|s| s.settings.as_ref());
+    let lang = &project.all_languages;
+    let saved = lang
+        .languages
+        .0
+        .get("Typst")
+        .and_then(|t| t.format_on_save.as_ref())
+        .or(lang.defaults.format_on_save.as_ref())
+        .and_then(|v| serde_json::to_value(v).ok());
+    let mut rows = v_flex().gap_2().child(Label::new("Tinymist"));
+    let switches: &[&str] = &["true", "false"];
+    let yes = &["enable", "disable"][..];
+    let fields: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "formatterMode",
+            tr("Formatter", "整形ツール"),
+            "typstyle",
+            &["typstyle", "typstfmt", "disable"],
+        ),
+        (
+            "format_on_save",
+            tr("Format Typst on save", "保存時にTypstを整形"),
+            "on",
+            &["on", "off"],
+        ),
+        (
+            "formatterPrintWidth",
+            tr("Line width", "折り返し幅"),
+            "120",
+            &["80", "100", "120", "160"],
+        ),
+        (
+            "formatterIndentSize",
+            tr("Indent size", "字下げ幅"),
+            "2",
+            &["2", "4", "8"],
+        ),
+        (
+            "formatterProseWrap",
+            tr("Paragraph wrapping", "段落の折り返し"),
+            "none",
+            &["none", "fill", "sentence"],
+        ),
+        (
+            "lint.enabled",
+            tr("Lint", "静的チェック"),
+            "false",
+            switches,
+        ),
+        (
+            "lint.when",
+            tr("Run checks", "チェックのタイミング"),
+            "onSave",
+            &["onSave", "onType"],
+        ),
+        (
+            "systemFonts",
+            tr("System fonts", "システムフォント"),
+            "true",
+            switches,
+        ),
+        (
+            "completion.symbol",
+            tr("Symbol completion", "記号の補完"),
+            "step",
+            &["step", "stepless"],
+        ),
+        (
+            "completion.postfix",
+            tr("Postfix completion", "後置補完"),
+            "true",
+            switches,
+        ),
+        (
+            "completion.postfixUfcs",
+            tr("Complete function calls", "関数呼び出しを補完"),
+            "true",
+            switches,
+        ),
+        (
+            "completion.postfixUfcsLeft",
+            tr("Suggest left argument", "左引数の候補"),
+            "true",
+            switches,
+        ),
+        (
+            "completion.postfixUfcsRight",
+            tr("Suggest right argument", "右引数の候補"),
+            "true",
+            switches,
+        ),
+        (
+            "inlayHints.packageVersionStatus",
+            tr("Package version hints", "パッケージのバージョン表示"),
+            "true",
+            switches,
+        ),
+        (
+            "semanticTokens",
+            tr("Semantic highlighting", "意味に応じた色分け"),
+            "enable",
+            yes,
+        ),
+        (
+            "compileStatus",
+            tr("Compilation notifications", "組版状態の通知"),
+            "enable",
+            yes,
+        ),
+        (
+            "exportTarget",
+            tr("Export target", "出力先の形式"),
+            "paged",
+            &["paged", "html", "bundle"],
+        ),
+        (
+            "projectResolution",
+            tr("Project resolution", "プロジェクトの判定"),
+            "singleFile",
+            &["singleFile", "lockDatabase"],
+        ),
+        (
+            "syntaxOnly",
+            tr("Syntax only", "構文のみ"),
+            "auto",
+            &["auto", "enable", "disable", "onPowerSaving"],
+        ),
+    ];
+    for &(key, title, default, values) in fields {
+        let config = if key == "format_on_save" {
+            saved.as_ref()
+        } else {
+            pdf_export::preference(options, key)
+        };
+        let current = config
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string())
+            })
+            .unwrap_or_else(|| default.to_owned());
+        let mut row = h_flex().flex_wrap().gap_1().child(Label::new(title));
+        for &value in values {
+            let caption = match value {
+                "true" | "on" | "enable" => tr("On", "オン"),
+                "false" | "off" | "disable" => tr("Off", "オフ"),
+                "none" => tr("None", "なし"),
+                "fill" => tr("Fill", "幅に合わせる"),
+                "sentence" => tr("Sentence", "文ごと"),
+                "onSave" => tr("On save", "保存時"),
+                "onType" => tr("As you type", "入力時"),
+                _ => value,
+            };
+            row = row.child(
+                Button::new(format!("tm-{key}-{value}"), caption)
+                    .toggle_state(value == current)
+                    .disabled(
+                        key != "format_on_save"
+                            && options.is_some_and(|v| !v.is_null() && !v.is_object()),
+                    )
+                    .on_click(move |_, _, cx| {
+                        SettingsStore::global(cx).update_settings_file(
+                            <dyn fs::Fs>::global(cx),
+                            move |settings, _| {
+                                if key == "format_on_save" {
+                                    if let Ok(mode) = serde_json::from_value(Value::from(value)) {
+                                        settings
+                                            .project
+                                            .all_languages
+                                            .languages
+                                            .0
+                                            .entry("Typst".into())
+                                            .or_default()
+                                            .format_on_save = Some(mode);
+                                    }
+                                } else {
+                                    let server = settings
+                                        .project
+                                        .lsp
+                                        .0
+                                        .entry("tinymist".into())
+                                        .or_default();
+                                    let typed = serde_json::from_str(value)
+                                        .unwrap_or_else(|_| Value::from(value));
+                                    pdf_export::set_preference(&mut server.settings, key, typed);
+                                }
+                            },
+                        );
+                    }),
+            );
+        }
+        if !values.contains(&current.as_str()) {
+            row = row.child(Label::new(current));
+        }
+        rows = rows.child(row);
+    }
+    rows.into_any_element()
+}
+
+pub fn add_font_directory(path: String, cx: &mut App) {
+    SettingsStore::global(cx).update_settings_file(<dyn fs::Fs>::global(cx), move |settings, _| {
+        let server = settings.project.lsp.0.entry("tinymist".into()).or_default();
+        let mut paths = pdf_export::preference(server.settings.as_ref(), "fontPaths")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        if paths.is_null() {
+            paths = serde_json::json!([]);
+        }
+        if let Some(list) = paths.as_array_mut() {
+            if !list.iter().any(|p| p.as_str() == Some(path.as_str())) {
+                list.push(serde_json::Value::from(path.clone()));
+            }
+            pdf_export::set_preference(&mut server.settings, "fontPaths", paths);
+        }
+    });
 }

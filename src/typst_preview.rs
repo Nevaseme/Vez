@@ -32,6 +32,10 @@ mod live_preview;
 mod manuscript;
 #[path = "preview_root.rs"]
 mod preview_root;
+#[path = "server_activity.rs"]
+mod server_activity;
+#[path = "typst_dap.rs"]
+mod typst_dap;
 #[path = "update_schedule.rs"]
 mod update_schedule;
 #[path = "updates.rs"]
@@ -83,14 +87,27 @@ pub fn init(cx: &mut App) {
     let features = Features::load();
     ui::vez_i18n::set_enabled(features.japanese_ui);
     cx.set_global(features);
+    cx.set_global(CompileObservers::default());
     update_edit_command(cx);
     cx.observe_global::<Features>(update_edit_command).detach();
+    let mut menu_preferences = (features.pdf_window, features.japanese_ui);
+    cx.observe_global::<Features>(move |cx| {
+        let prefs = cx.global::<Features>();
+        if (prefs.pdf_window, prefs.japanese_ui) != menu_preferences {
+            menu_preferences = (prefs.pdf_window, prefs.japanese_ui);
+            let menus = crate::zed::app_menus(cx);
+            cx.set_menus(menus);
+        }
+    })
+    .detach();
+    typst_dap::init(cx);
     schedule_updates(cx);
     cx.set_global(editor::hover_popover::ReferencePreview(
         reference_hover,
         redirect_generated,
     ));
     workspace::register_serializable_item::<Preview>(cx);
+    workspace::register_project_item::<ReadingTab>(cx);
     cx.observe_new(|workspace: &mut Workspace, window, _cx| {
         if window.is_none() {
             return;
@@ -219,14 +236,11 @@ pub fn managed_profile() -> Option<String> {
 // Use an editor default, so an explicit user choice wins and the bundled
 // binary path never gets written into the official editor's settings.
 pub fn init_settings(cx: &mut App) {
-    let Some((slot, _)) = integrated_paths() else {
-        return settings::init(cx);
-    };
-    let binary = slot.join("runtime").join("tinymist.exe");
-    let options = json!({
-        "binary": {"path":binary, "arguments":["lsp"]},
-        "settings": {"exportPdf":"never"}
-    });
+    let mut options = json!({"settings":{"exportPdf":"never","compileStatus":"enable"}});
+    if let Some((slot, _)) = integrated_paths() {
+        let binary = slot.join("runtime").join("tinymist.exe");
+        options["binary"] = json!({"path":binary,"arguments":["lsp"]});
+    }
     let defaults = settings::default_settings().replacen(
         "\"lsp\": {",
         &format!("\"lsp\": {{\"tinymist\": {options},"),
@@ -374,26 +388,7 @@ fn open_document(
     if let Some(preview) = preview {
         preview.update(cx, |this, cx| {
             this.watch(&editor, window, cx);
-            if this.root != root || this.failed {
-                if this.root != root {
-                    this.research = Research::default();
-                    this.resume(cx);
-                    this.root_registration = None;
-                    this.clear_live(cx);
-                    this.export_when_ready = false;
-                    cx.emit(());
-                    this.mode = Mode::Live;
-                    this.pdf_job = None;
-                    this.pdf_note = None;
-                    this.page = 1;
-                    this.clear_page(cx);
-                }
-                this.bookmark = None;
-                this.root = root;
-                this.restart(window, cx);
-            } else {
-                this.schedule_sync(cx);
-            }
+            this.set_document(root, window, cx);
         });
         ws.activate_item(&preview, false, false, window, cx);
         window.focus(&editor.focus_handle(cx), cx);
@@ -442,7 +437,13 @@ struct Session {
 }
 
 impl Session {
-    async fn start(&self, path: PathBuf) -> Result<u16> {
+    async fn start(
+        &self,
+        path: PathBuf,
+        save_only: bool,
+        partial: bool,
+        slide: bool,
+    ) -> Result<u16> {
         let result = command(
             &self.server,
             "tinymist.doStartPreview",
@@ -451,8 +452,12 @@ impl Session {
                 self.id,
                 "--data-plane-host",
                 "127.0.0.1:0",
+                "--refresh-style",
+                if save_only { "on-save" } else { "on-type" },
+                "--preview-mode",
+                if slide { "slide" } else { "document" },
                 "--partial-rendering",
-                "true",
+                if partial { "true" } else { "false" },
                 path
             ])],
         )
@@ -516,6 +521,10 @@ struct Preview {
     status: SharedString,
     failed: bool,
     follow: bool,
+    preferences: Features,
+    slides: bool,
+    browsing: bool,
+    compilation: CompileInfo,
     reverse_jump: Option<Instant>,
     mode: Mode,
     light: Option<project::lsp_store::OpenLspBufferHandle>,
@@ -541,9 +550,10 @@ impl Preview {
         cx: &mut Context<Self>,
         restored: Option<(String, bool, Option<live_pages::Bookmark>)>,
     ) -> Self {
-        let features = cx.global::<Features>();
+        let features = *cx.global::<Features>();
         let reopening = restored.is_some();
-        let (mode, follow, bookmark) = restored.unwrap_or_else(|| ("live".into(), true, None));
+        let (mode, follow, bookmark) =
+            restored.unwrap_or_else(|| ("live".into(), features.follow, None));
         let mode = match mode.as_str() {
             "pdf" => Mode::Pdf,
             "draft" if features.draft => Mode::Draft,
@@ -574,6 +584,10 @@ impl Preview {
             status: "".into(),
             failed: false,
             follow,
+            preferences: features,
+            slides: false,
+            browsing: false,
+            compilation: CompileInfo::default(),
             reverse_jump: None,
             mode,
             light: None,
@@ -607,7 +621,18 @@ impl Preview {
             });
         }
         cx.observe_global::<Features>(|p, cx| {
-            if p.mode == Mode::Edit && !cx.global::<Features>().edit_pdf {
+            let prefs = *cx.global::<Features>();
+            if p.preferences.follow != prefs.follow && p.follow != prefs.follow {
+                p.toggle(cx);
+            }
+            if p.mode == Mode::Live
+                && (prefs.save_only != p.preferences.save_only
+                    || prefs.partial != p.preferences.partial)
+            {
+                p.sleeping = true;
+            }
+            p.preferences = prefs;
+            if p.mode == Mode::Edit && !prefs.edit_pdf {
                 // Keep the already loaded PDF, page and zoom. Revoke editing
                 // in both docked and detached views without recompiling.
                 p.mode = Mode::Pdf;
@@ -630,6 +655,10 @@ impl Preview {
                 && source(&editor, cx).is_some()
             {
                 this.watch(&editor, window, cx);
+                if this.browsing && this.mode==Mode::Live && let Some(buffer)=source(&editor,cx) {
+                    this.set_document(buffer,window,cx);
+                    return;
+                }
                 this.update_issue(None, cx);
                 this.schedule_sync(cx);
             }
@@ -724,6 +753,28 @@ impl Preview {
         this
     }
 
+    fn set_document(&mut self, root: Entity<Buffer>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.root != root || self.failed {
+            if self.root != root {
+                self.research = Research::default();
+                self.resume(cx);
+                self.root_registration = None;
+                self.clear_live(cx);
+                self.export_when_ready = false;
+                cx.emit(());
+                self.mode = Mode::Live;
+                self.pdf_job = None;
+                self.pdf_note = None;
+                self.page = 1;
+                self.clear_page(cx);
+            }
+            self.bookmark = None;
+            self.root = root;
+            self.restart(window, cx);
+        } else {
+            self.schedule_sync(cx);
+        }
+    }
     fn watch(&mut self, editor: &Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) {
         self.saves = Some(
             cx.subscribe_in(editor, window, |p, _, ev: &EditorEvent, win, cx| {
@@ -763,6 +814,9 @@ impl Preview {
     fn sync_cursor(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
         self.sync_task = None;
         let automatic = sync == CursorSync::Follow;
+        if automatic && self.preferences.click_only {
+            return;
+        }
         if self.mode != Mode::Live
             || !self.live.as_ref().is_some_and(|v| v.read(cx).visible())
             || automatic
@@ -929,6 +983,9 @@ impl Preview {
         }
         self.failed = false;
         self.status = "Starting Tinymist…".into();
+        let prefs = self.preferences;
+        let slide = self.slides;
+        self.compilation = CompileInfo::default();
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         self.generation = serial;
         let owner = Window::window_handle(window);
@@ -954,7 +1011,8 @@ impl Preview {
                 id: format!("zed-{}-{serial}", std::process::id()),
             };
             let (ready, painted) = smol::channel::bounded(1);
-            let result = session.start(path.clone()).await;
+            if this.update(cx,|_,cx|watch_compiler(&session.server,&path,cx)).is_err(){return;}
+            let result = session.start(path.clone(),prefs.save_only,prefs.partial,slide).await;
             let installed = this
                 .update(cx, |this, cx| {
                     if serial != this.generation {
@@ -1145,6 +1203,15 @@ impl Render for Preview {
                 }
             }))
             .child(self.tools(cx));
+        if self.mode == Mode::Live && !self.failed && !self.compilation.state.is_empty() {
+            body = body.child(
+                div().px_2().child(
+                    Label::new(self.compile_caption())
+                        .size(ui::LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            );
+        }
         if let Some(note) = &self.pdf_note {
             body = body.child(div().px_2().text_sm().child(note.clone()));
         }
@@ -1165,6 +1232,7 @@ impl Render for Preview {
 }
 
 include!("typst_tools.rs");
+include!("tinymist_tools.rs");
 include!("pdf_edit.rs");
 include!("preview_session.rs");
 include!("preview_actions.rs");

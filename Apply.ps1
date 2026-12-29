@@ -30,6 +30,9 @@ $lf = [string][char]10
 $manifest = Read-Original 'crates/zed/Cargo.toml'
 $deps = @'
 lsp.workspace = true
+dap.workspace = true
+task.workspace = true
+async-trait.workspace = true
 command_palette_hooks.workspace = true
 async-tungstenite.workspace = true
 base64.workspace = true
@@ -52,6 +55,7 @@ $keys = 'assets/keymaps/default-windows.json'
 $stock = (Read-Original $keys).TrimEnd()
 if (!$stock.EndsWith(']') -or !$stock.Substring(0,$stock.Length-1).TrimEnd().EndsWith(',')) { throw 'Unexpected Windows keymap' }
 $previewKeys = @'
+  {"context":"Workspace","bindings":{"ctrl-alt-o":"vez::OpenPdfAlternate"}},
   {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
   {"context":"Editor && extension == typ","bindings":{"ctrl-alt-v":"vez::PasteFigure","ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
   {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"ctrl-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
@@ -100,7 +104,7 @@ git -C $Source apply $mathPatch
 if ($LASTEXITCODE) { throw 'Could not apply Markdown preview patch' }
 foreach ($module in @('zed','markdown')) {
     $names = if ($module -eq 'zed') {
-        'pdf_edit.rs','pdf_source.rs','live_preview.rs','live_pages.rs','live_delta.rs','live_glyphs.rs','native_pdf.rs','preview_session.rs','preview_root.rs','preview_actions.rs','manuscript.rs','reference_view.rs','updates.rs','update_schedule.rs'
+        'server_activity.rs','typst_dap.rs','tinymist_tools.rs','pdf_reader.rs','pdf_edit.rs','pdf_source.rs','live_preview.rs','live_pages.rs','live_delta.rs','live_glyphs.rs','native_pdf.rs','preview_session.rs','preview_root.rs','preview_actions.rs','manuscript.rs','reference_view.rs','updates.rs','update_schedule.rs'
     } else {
         'markdown_math.rs','math_raster.rs','math_delimiters.rs'
     }
@@ -136,7 +140,17 @@ $hover = Add-At $hover '    let info_popovers = editor.hover_state.info_popovers
 $hover = Add-At $hover '        for info_popover in &mut self.info_popovers {' ('        if let Some(view) = &self.reference_preview { elements.push(view.clone().into_any_element()); }'+$lf) -Before
 Write-IfDifferent $hoverPath $hover
 $itemsPath = 'crates/editor/src/items.rs'
-$items = Read-Original $itemsPath
+$items = Add-At (Read-Original $itemsPath) 'impl Item for Editor {' ($lf + (Get-Content "$PSScriptRoot/src/typst_drop.rs.inc" -Raw) + $lf)
+# Tinymist 0.15 uses Rust unit arguments for these two DAP requests.
+$dapClient='crates/dap/src/client.rs'
+$unitArgs='        let serialized_arguments = if matches!(R::COMMAND, "configurationDone" | "threads") && self.binary.arguments.as_slice() == ["dap"] && self.binary.command.as_deref().is_some_and(|p| std::path::Path::new(p).file_name().is_some_and(|n| n.eq_ignore_ascii_case("tinymist.exe"))) { serde_json::Value::Null } else { serialized_arguments };'
+Write-IfDifferent $dapClient (Add-At (Read-Original $dapClient) '        let serialized_arguments = serde_json::to_value(arguments)?;' ($lf+$unitArgs))
+$clipboardName = 'crates/editor/src/clipboard.rs'
+$clipboard = Read-Original $clipboardName
+$clipboard = Add-At $clipboard '            if is_markdown {' ('            let is_typst = self.buffer().read(cx).as_singleton().is_some_and(|b| b.read(cx).file().and_then(|f| f.as_local()).is_some_and(|f| f.abs_path(cx).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))));' + $lf) -Before
+$clipboard = $clipboard.Replace('            if is_markdown {','            if is_markdown || is_typst {')
+$clipboard = Add-At $clipboard '                            editor.insert_image_snippet(&filename, window, cx)' ('                            if is_typst { editor.insert(&format!("#image(\"{filename}\")"), window, cx); return; }' + $lf) -Before
+Write-IfDifferent $clipboardName $clipboard
 $hook = @'
     let mut request = request.clone();
     if !request.external && request.take_focus && request.selection.is_some()
@@ -255,6 +269,9 @@ $menus='crates/zed/src/zed/app_menus.rs'
 $body=(Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Vez",')
 $body=$body.Replace('name: "Zed".into(),','name: "Vez".into(),').Replace('"Quit Zed"','"Quit Vez"').Replace('"Hide Zed"','"Hide Vez"')
 $body=$body.Replace('"Email Us..."','"Email Zed..."')
+$pdfMenu = '                #[cfg(target_os = "windows")]' + $lf + '                MenuItem::action(ui::vez_i18n::label(if cx.try_global::<settings_ui::typst_features::Features>().is_some_and(|v| v.pdf_window) { "Open PDF in Tab…" } else { "Open PDF in Separate Window…" }), crate::typst_preview::OpenPdfAlternate),'
+$body=Add-At $body '                MenuItem::action("Open File...", workspace::OpenFiles),' ($lf+$pdfMenu)
+$body=Add-At $body '                MenuItem::action("Save All", workspace::SaveAll { save_intent: None }),' ($lf+'                #[cfg(target_os = "windows")]'+$lf+'                crate::typst_preview::typst_menu(),')
 # The compact menu shows only the first menu. Keep its entry and
 # expose the same action under Help when the Windows menu bar is expanded.
 $help=@'

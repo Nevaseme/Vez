@@ -37,7 +37,22 @@ For computed include paths, open the parent document and press **F8** there. To 
 
 Turn on **Ctrl+, → General → Vez → Japanese UI (Preview)** for Japanese menus, settings headings, search and preview controls. To switch back, clear **全般 → Vez → 日本語表示**. Command names, some descriptions and dialogs remain in English.
 
-### PDF
+### Reading PDFs
+
+Use **Ctrl+O** or open a PDF from the project panel. Select **Open in separate window** to move the page to another monitor. **Return to tab** or close the separate window to bring the page back.
+
+| Open from | Default | With separate windows enabled |
+| --- | --- | --- |
+| Project panel, Ctrl+O, **vez: open pdf** | Tab | Window |
+| Ctrl+Alt+O, **vez: open pdf alternate** | Window | Tab |
+
+Set the default under **Ctrl+, → General → Vez → PDF reader**. The **File** menu shows the other option.
+
+- **Pages** shows bookmarks, a thumbnail and your notes. Select text and choose **Highlight**. Leave the note empty for just a highlight.
+- Reading position and notes stay on this PC. Vez leaves the PDF unchanged and hides old highlights when the file changes.
+- **Ctrl+F** searches the document. **Ctrl+G** jumps to a page. **Ctrl+0** resets zoom. Click the scrollbar track to jump to that position.
+
+### PDF export
 
 Select **Ctrl+, → General → Vez → PDF export → On save** to write a PDF on **Ctrl+S** and on auto-save. **Manual** is the default. **As you type** also exports unsaved changes.
 
@@ -65,9 +80,15 @@ Select text and review the proposed change. **Apply and save** writes the change
 
 Press **F8** in a Markdown file. Use LaTeX notation between single dollar signs for inline math, such as `$x^2$`. For display math, put `$$` on separate lines above and below the equation.
 
+## Typst
+
+Open **File → Typst** for fonts, symbols, references, templates, exports and document counts. The **Tinymist** submenu includes main file pinning, the syntax tree, debugging, timings and server activity. Save your sources before profiling a document or checking coverage.
+
+**Ctrl+, → General → Vez** includes formatting, completions, lint, preview refresh and cursor tracking. Refreshing Live on save is independent of exporting a PDF on save. To switch the preview when you change Typst files, select **… → Preview active file**.
+
 ## Writing tools
 
-Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or **… → Writing tools…** in the Typst preview. To start from a template, run **vez: new document**. To read a local PDF in a separate tab, run **vez: open pdf**.
+Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or **… → Writing tools…** in the Typst preview. To start from a template, run **vez: new document**.
 
 | Task | Steps |
 | --- | --- |

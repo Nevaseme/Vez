@@ -48,7 +48,7 @@ impl PdfSession {
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 ),
             };
-            let port = session.start(self.path.clone()).await?;
+            let port = session.start(self.path.clone(), false, true, false).await?;
             let installed = self
                 .owner
                 .update(cx, |p, cx| {

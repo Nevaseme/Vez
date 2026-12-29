@@ -177,9 +177,32 @@ actions!(
     vez,
     [
         WritingTools,
+        DocumentSummary,
+        FontBrowser,
+        AddFontDirectory,
+        InsertSymbol,
+        ViewSyntaxTree,
+        CopyAnsiHighlight,
+        DocumentLabels,
+        PinMain,
+        UnpinMain,
+        ClearTinymistCache,
+        RestartTinymist,
+        TinymistLog,
+        ProfileDocument,
+        ServerStatistics,
+        ProfileServer,
+        FileCoverage,
+        TestCoverage,
+        ExportWithTinymist,
+        ShowPdf,
+        TemplateGallery,
+        NewLocalPackage,
+        OpenLocalPackage,
         Cite,
         OpenReferencePdf,
         OpenPdf,
+        OpenPdfAlternate,
         NewDocument,
         FixSelection,
         ConvertLatexMath,
@@ -209,9 +232,37 @@ macro_rules! writing_actions {
             };
         }
         bind!(WritingTools, "writing");
+        bind!(DocumentSummary, "tm-summary");
+        bind!(FontBrowser, "tm-font");
+        bind!(AddFontDirectory, "font-dir");
+        bind!(InsertSymbol, "tm-symbol");
+        bind!(ViewSyntaxTree, "tm-ast");
+        bind!(CopyAnsiHighlight, "tm-ansi");
+        bind!(DocumentLabels, "tm-label");
+        bind!(PinMain, "tm-pin");
+        bind!(UnpinMain, "tm-unpin");
+        bind!(ClearTinymistCache, "tm-clear");
+        bind!(RestartTinymist, "tm-restart");
+        $ws.register_action(|_, _: &TinymistLog, win, cx| {
+            win.dispatch_action(
+                Box::new(language_tools::lsp_log_view::OpenLanguageServerLogs),
+                cx,
+            );
+        });
+        bind!(ProfileDocument, "tm-profile");
+        bind!(ProfileServer, "tm-activity");
+        bind!(ServerStatistics, "tm-server");
+        bind!(FileCoverage, "tm-cov");
+        bind!(TestCoverage, "tm-test");
+        bind!(ExportWithTinymist, "tm-export");
+        bind!(ShowPdf, "tm-show");
+        bind!(TemplateGallery, "tm-gallery");
+        bind!(NewLocalPackage, "tm-create-package");
+        bind!(OpenLocalPackage, "tm-package");
         bind!(Cite, "cite");
         bind!(OpenReferencePdf, "reference");
         bind!(OpenPdf, "reader");
+        bind!(OpenPdfAlternate, "reader-alternate");
         bind!(NewDocument, "new");
         bind!(FixSelection, "fix");
         bind!(ConvertLatexMath, "math");
@@ -272,9 +323,10 @@ fn writing_command(
     win: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let detached = matches!(mode, "new" | "reader");
+    let detached = matches!(mode, "new" | "reader" | "reader-alternate" | "font-dir");
     let mut payload = Value::Null;
     let mut guard = None;
+    let mut language_server = None;
     if !detached {
         let Some(ed) = ed else {
             ws.show_error(anyhow::anyhow!("Open a document first."), cx);
@@ -352,16 +404,61 @@ fn writing_command(
             .collect();
         payload = json!({"file":path,"root":root,"text":text,"start":text[..start].encode_utf16().count(),
             "end":text[..end].encode_utf16().count(),"dirty":dirty,"dirtyFiles":dirty_files,"main":main});
+        if mode.starts_with("tm-") {
+            if source(&ed, cx).is_none() {
+                ws.show_error(anyhow::anyhow!("Open a Typst document first."), cx);
+                return;
+            }
+            if mode == "tm-restart" {
+                ws.project().update(cx, |project, cx| {
+                    project.restart_language_servers_for_buffers(
+                        vec![buffer],
+                        Default::default(),
+                        cx,
+                    )
+                });
+                return;
+            }
+            let project = ws.project().read(cx);
+            language_server = project
+                .language_server_id_for_name(
+                    buffer.read(cx),
+                    &LanguageServerName::new_static("tinymist"),
+                    cx,
+                )
+                .and_then(|id| project.lsp_store().read(cx).language_server_for_id(id));
+            payload["japanese"] = json!(ui::vez_i18n::enabled());
+        }
         guard = Some((ed.downgrade(), buffer, version, path));
     }
     cx.spawn_in(win, async move |ws, cx| {
-        let res = writing_request(mode, payload).await;
+        let res = if mode.starts_with("tm-") {
+            tinymist_tool(mode, payload, language_server).await
+        } else {
+            writing_request(
+                if mode == "reader-alternate" {
+                    "reader"
+                } else {
+                    mode
+                },
+                payload,
+            )
+            .await
+        };
         let result: Result<()> = async {
             let reply = res?;
             if reply.is_null() {
                 return anyhow::Ok(());
             }
-            if let Some(enabled) = reply["autosave"].as_bool() {
+            if let Some(folder) = reply["directory"].as_str() {
+                ws.update(cx, |_, cx| {
+                    settings_ui::typst_features::add_font_directory(folder.to_owned(), cx)
+                })?;
+            } else if let Some(text) = reply["clipboard"].as_str() {
+                ws.update(cx, |_, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()))
+                })?;
+            } else if let Some(enabled) = reply["autosave"].as_bool() {
                 if let Some((_, buffer, _, path)) = guard {
                     ws.update(cx, |_, cx| draft_timer(enabled, buffer, path, cx))?;
                 }
@@ -374,7 +471,12 @@ fn writing_command(
                             .is_some_and(|s| s.eq_ignore_ascii_case("pdf")),
                     "Invalid PDF"
                 );
-                ws.update_in(cx, |ws, win, cx| ReadingTab::open(ws, file, win, cx))?;
+                ws.update_in(cx, |ws, win, cx| {
+                    let separate = cx
+                        .global::<Features>()
+                        .pdf_in_window(mode == "reader-alternate");
+                    ReadingTab::open(ws, file, separate, win, cx)
+                })?;
             } else if let Some(target) = reply["open"].as_str() {
                 let path = PathBuf::from(target);
                 ensure!(
@@ -755,6 +857,25 @@ impl Preview {
         );
         if let Some(live) = &self.live {
             let (page, total, percent, back, forward) = live.read(cx).bar();
+            if self.slides && self.mode == Mode::Live {
+                for (id, icon, number) in [
+                    ("slide-prev", IconName::ArrowLeft, page.saturating_sub(1)),
+                    ("slide-next", IconName::ArrowRight, page + 1),
+                ] {
+                    row = row.child(
+                        IconButton::new(id, icon)
+                            .disabled(number == 0 || number > total)
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                if let Some(v) = &p.live {
+                                    v.update(cx, |v, cx| {
+                                        v.go_to_page(number, cx);
+                                        v.fit("page", cx);
+                                    });
+                                }
+                            })),
+                    );
+                }
+            }
             for (id, icon, title, enabled, next) in [
                 ("back", IconName::ArrowLeft, "Back (Alt+Left)", back, false),
                 (
@@ -765,7 +886,7 @@ impl Preview {
                     true,
                 ),
             ] {
-                if compact {
+                if compact || self.slides && self.mode == Mode::Live {
                     continue;
                 }
                 row = row.child(
@@ -900,6 +1021,8 @@ impl Preview {
         }
         let owner = cx.weak_entity();
         let floating = self.floating.is_some();
+        let slides = self.slides;
+        let browsing = self.browsing;
         if floating {
             row = row.child(
                 Button::new("dock", tr("Dock")).on_click(cx.listener(|p, _, w, cx| p.float(w, cx))),
@@ -915,6 +1038,62 @@ impl Preview {
                 .menu(move |w, c| {
                     let owner = owner.clone();
                     Some(ContextMenu::build(w, c, move |mut menu, _, _| {
+                        if mode == Mode::Live {
+                            let target = owner.clone();
+                            menu = menu.entry(
+                                tr(if browsing {
+                                    "Keep current document"
+                                } else {
+                                    "Preview active file"
+                                }),
+                                None,
+                                move |win, cx| {
+                                    target
+                                        .update(cx, |p, cx| {
+                                            p.browsing = !p.browsing;
+                                            if p.browsing
+                                                && let Some(editor) = p.editor.upgrade()
+                                                && let Some(file) = source(&editor, cx)
+                                            {
+                                                p.set_document(file, win, cx);
+                                            }
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                },
+                            );
+                            let target = owner.clone();
+                            menu = menu.entry(tr("Open in browser"), None, move |_, cx| {
+                                target
+                                    .update(cx, |p, cx| {
+                                        if p.session.is_some() && p.mapping_port != 0 {
+                                            cx.open_url(&format!(
+                                                "http://127.0.0.1:{}/",
+                                                p.mapping_port
+                                            ));
+                                        }
+                                    })
+                                    .ok();
+                            });
+                            let target = owner.clone();
+                            menu = menu.entry(
+                                tr(if slides {
+                                    "Document view"
+                                } else {
+                                    "Slide view"
+                                }),
+                                None,
+                                move |win, cx| {
+                                    target
+                                        .update(cx, |p, cx| {
+                                            p.slides = !p.slides;
+                                            p.bookmark = p.position(cx);
+                                            p.restart(win, cx);
+                                        })
+                                        .ok();
+                                },
+                            );
+                        }
                         if compact {
                             if matches!(mode, Mode::Live | Mode::Pdf | Mode::Edit) {
                                 let t = owner.clone();
@@ -1286,107 +1465,7 @@ impl Preview {
 }
 
 // Reading a paper doesn't replace the preview session or start a compiler.
-struct ReadingTab {
-    path: PathBuf,
-    view: Entity<Live>,
-    focus: FocusHandle,
-}
-impl ReadingTab {
-    fn reader(path: PathBuf, cx: &mut App) -> Entity<Live> {
-        cx.new(|cx| Live::new(None, path, 0, None, false, None, None, cx))
-    }
-    fn open(ws: &mut Workspace, path: PathBuf, win: &mut Window, cx: &mut Context<Workspace>) {
-        let existing = ws
-            .items_of_type::<Self>(cx)
-            .find(|v| v.read(cx).path == path);
-        if let Some(existing) = existing {
-            ws.activate_item(&existing, true, true, win, cx);
-            return;
-        }
-        let origin = ws.active_pane().clone();
-        let pane = ws.adjacent_pane_of(&origin, win, cx);
-        let view = Self::reader(path.clone(), cx);
-        let item = cx.new(|cx| Self {
-            path,
-            view,
-            focus: cx.focus_handle(),
-        });
-        pane.update(cx, |pane, cx| {
-            pane.add_item(Box::new(item), true, true, None, win, cx)
-        });
-    }
-}
-impl EventEmitter<()> for ReadingTab {}
-impl Focusable for ReadingTab {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-impl Item for ReadingTab {
-    type Event = ();
-    fn tab_content_text(&self, _: usize, _: &App) -> SharedString {
-        self.path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-            .into()
-    }
-    fn deactivated(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.view.update(cx, |v, _| v.hide());
-    }
-}
-impl Render for ReadingTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar = h_flex()
-            .px_2()
-            .gap_1()
-            .child(
-                Button::new("pdf-find", ui::vez_i18n::label("Find")).on_click(
-                    cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.find(cx))),
-                ),
-            )
-            .child(
-                Button::new("pdf-page", ui::vez_i18n::label("Go to page")).on_click(
-                    cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.enter_page(cx))),
-                ),
-            )
-            .child(
-                Button::new("pdf-out", "−").on_click(cx.listener(|this, _, _, cx| {
-                    this.view.update(cx, |v, cx| v.zoom(1. / 1.2, None, cx))
-                })),
-            )
-            .child(Button::new("pdf-in", "+").on_click(
-                cx.listener(|this, _, _, cx| this.view.update(cx, |v, cx| v.zoom(1.2, None, cx))),
-            ))
-            .child(
-                Button::new("pdf-reload", ui::vez_i18n::label("Reload")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.view = Self::reader(this.path.clone(), cx);
-                        cx.notify()
-                    },
-                )),
-            );
-        v_flex()
-            .size_full()
-            .track_focus(&self.focus)
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                let key = &event.keystroke;
-                if key.modifiers.control && matches!(key.key.as_str(), "f" | "g") {
-                    this.view.update(cx, |v, cx| {
-                        if key.key == "f" {
-                            v.find(cx)
-                        } else {
-                            v.enter_page(cx)
-                        }
-                    });
-                    cx.stop_propagation();
-                }
-            }))
-            .child(bar)
-            .child(self.view.clone())
-    }
-}
+include!("pdf_reader.rs");
 
 // Explicitly enabled for a single open document. No per-keystroke observer.
 #[derive(Default)]

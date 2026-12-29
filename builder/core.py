@@ -26,6 +26,7 @@ PREVIEW_MODULES = (
     "typst_preview.rs", "typst_tools.rs", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "native_pdf.rs",
+    "pdf_reader.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
 )
 EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")

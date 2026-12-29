@@ -124,7 +124,7 @@ namespace TypstTools {
         static void BlankPages(IntPtr doc,BinaryWriter output){
             int total=FPDF_GetPageCount(doc);
             Require(total>0 && total<=4096);
-            var empty=new List<int>();
+            var empty=new List<object>();
             const int w=144,h=192;
             var data=new byte[w*h*4];
             var handle=GCHandle.Alloc(data,GCHandleType.Pinned);
@@ -142,7 +142,8 @@ namespace TypstTools {
                             for(int j=16*w*4;j<(h-16)*w*4;j+=4){
                                 if(data[j]<247||data[j+1]<247||data[j+2]<247){ink=true;break;}
                             }
-                            if(!ink)empty.Add(i+1);
+                            var problem=ink ? Issues(page) : "possibly blank";
+                            if(problem.Length>0)empty.Add(new object[]{i+1,problem});
                         } finally {FPDF_ClosePage(page);}
                     }
                 } finally {FPDFBitmap_Destroy(bmp);}
@@ -227,27 +228,27 @@ namespace TypstTools {
         }
         static void ProcessRequest(string path,int index,int width,int kind,
                                    BinaryReader input,BinaryWriter output,bool framed){
-            byte[] bytes;
-            if(path=="-"){
-                bytes=ReadDocument(input,input.ReadInt32());
-            }else{
-                if(path.StartsWith(@"\\?\",StringComparison.Ordinal))path=Program.LocalPath(path);
-                using(var reader=new BinaryReader(File.OpenRead(path)))
-                    bytes=ReadDocument(reader,checked((int)reader.BaseStream.Length));
+            if(path!="-"){
+                using(var book=new Book(path)){
+                    Dispatch(book.Document,index,width,kind,input,output,framed);
+                }
+                return;
             }
-            // Only the process is reused. Never pin a previous revision or
-            // keep a PDF file open while waiting for the next command.
+            var bytes=ReadDocument(input,input.ReadInt32());
             var handle=GCHandle.Alloc(bytes,GCHandleType.Pinned);
             try{
                 FPDF_InitLibrary();
                 var doc=FPDF_LoadMemDocument64(handle.AddrOfPinnedObject(),(UIntPtr)bytes.Length,IntPtr.Zero);
                 Require(doc!=IntPtr.Zero);
                 try{
-                    if(kind==2)BlankPages(doc,output);
-                    else if(kind==1)Search(doc,input,output,framed);
-                    else Frame(doc,index,width,output,framed,kind==3);
+                    Dispatch(doc,index,width,kind,input,output,framed);
                 }finally{FPDF_CloseDocument(doc);}
             }finally{handle.Free();FPDF_DestroyLibrary();}
+        }
+        static void Dispatch(IntPtr doc,int index,int width,int kind,BinaryReader input,BinaryWriter output,bool framed){
+            if(kind==2)BlankPages(doc,output);
+            else if(kind==1)Search(doc,input,output,framed);
+            else Frame(doc,index,width,output,framed,kind==3);
         }
         internal static void Run(string path,int index,int width,bool search){
             Require(File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Dll)));
