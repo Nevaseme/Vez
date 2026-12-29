@@ -154,13 +154,17 @@ async function checkPdf(previousPdf) {
     }
     for (const page of [0,1]) {
         const width=384, stride=width*4;
-        const [whole, top, bottom] = frames(saved, [
-            packet(3,page,width), band(4,page,width,0,256), band(5,page,width,256,16384)]);
+        const [whole, top, cached, bottom] = frames(saved, [
+            packet(3,page,width), band(4,page,width,0,256), band(4,page,width,256,16384),
+            band(5,page,width,256,16384)]);
         const split=b=>[JSON.parse(b.subarray(4,4+b.readUInt32LE(0))),b.subarray(4+b.readUInt32LE(0))];
         const [fullMeta, pixels]=split(whole);
         const [firstMeta, a]=split(top), [lastMeta, b]=split(bottom);
         assert.deepEqual(firstMeta.slice(0,5),fullMeta.slice(0,5));
         assert.deepEqual(lastMeta.slice(0,6),fullMeta);
+        assert.deepEqual(split(cached)[0].slice(0,5),fullMeta.slice(0,5));
+        assert.ok(split(cached)[1].equals(b),"cached strip changed the pixels");
+        assert.deepEqual(split(cached)[0].slice(6),lastMeta.slice(6));
         assert.equal(a.length,256*stride);
         assert.deepEqual(lastMeta.slice(6),[pixels.length/stride,256]);
         assert.ok(Buffer.concat([a,b]).equals(pixels),"PDF strips differ from full page");

@@ -79,7 +79,36 @@ namespace TypstTools {
             }
             return images;
         }
-        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed,bool dark,int top,int end){
+        // A worker has one path. Cache only the most recent small text/link
+        // map while scrolling. Do not keep file handles or page images here.
+        sealed class BandCache {
+            long length,ticks;
+            int page,mode;
+            internal byte[] Header;
+            internal void Select(string path,int index,int kind){
+                var f=new FileInfo(path);
+                if(page!=index||mode!=kind||length!=f.Length||ticks!=f.LastWriteTimeUtc.Ticks)Header=null;
+                page=index;mode=kind;length=f.Length;ticks=f.LastWriteTimeUtc.Ticks;
+            }
+        }
+        static byte[] PageHeader(IntPtr doc,IntPtr pg,int total,float w,float h,bool dark,bool band){
+            var chars=new List<double[]>();
+            var text=FPDFText_LoadPage(pg);
+            if(text!=IntPtr.Zero)try{
+                int count=Math.Min(100000,FPDFText_CountChars(text));
+                for(int i=0;i<count;i++){
+                    uint c=FPDFText_GetUnicode(text,i);
+                    double left,right,bottom,glyphTop;
+                    if(c==0||c==13||FPDFText_GetCharBox(text,i,out left,out right,out bottom,out glyphTop)==0)continue;
+                    chars.Add(new double[]{c,Math.Round(left,2),Math.Round(h-glyphTop,2),Math.Round(right,2),Math.Round(h-bottom,2)});
+                }
+            }finally{FPDFText_ClosePage(text);}
+            var links=Links(doc,pg,h);
+            var meta=dark||band?new object[]{total,w,h,chars,links,dark?Images(pg,h):new List<float[]>()}
+                                 :new object[]{total,w,h,chars,links};
+            return Program.Utf8.GetBytes(new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Serialize(meta));
+        }
+        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed,bool dark,int top,int end,BandCache cache=null){
             int total=FPDF_GetPageCount(doc);
             Require(total>0&&total<=100000&&index>=0&&index<total);
             IntPtr pg=FPDF_LoadPage(doc,index);
@@ -99,24 +128,19 @@ namespace TypstTools {
                 }else end=height;
                 int rows=end-top;
                 Require((long)width*rows<=16777216);
-                var chars=new List<double[]>();
-                var text=FPDFText_LoadPage(pg);
-                if(text!=IntPtr.Zero)try{
-                    int count=Math.Min(100000,FPDFText_CountChars(text));
-                    for(int i=0;i<count;i++){
-                        uint c=FPDFText_GetUnicode(text,i);
-                        double left,right,bottom,glyphTop;
-                        if(c==0||c==13||FPDFText_GetCharBox(text,i,out left,out right,out bottom,out glyphTop)==0)continue;
-                        chars.Add(new double[]{c,Math.Round(left,2),Math.Round(h-glyphTop,2),Math.Round(right,2),Math.Round(h-bottom,2)});
-                    }
-                }finally{FPDFText_ClosePage(text);}
-                var links=Links(doc,pg,h);
-                var meta=band ? new object[]{total,w,h,chars,links,dark?Images(pg,h):new List<float[]>(),height,top}
-                    : dark ? new object[]{total,w,h,chars,links,Images(pg,h)}
-                              : new object[]{total,w,h,chars,links};
-                byte[] header=Program.Utf8.GetBytes(new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Serialize(meta));
-                if(framed)output.Write(checked(4+header.Length+width*rows*4));
-                output.Write(header.Length);output.Write(header);
+                byte[] header=cache==null?null:cache.Header;
+                if(header==null){
+                    header=PageHeader(doc,pg,total,w,h,dark,band);
+                    if(cache!=null&&header.Length<=512*1024)cache.Header=header;
+                }
+                // Only the two pixel offsets depend on the requested strip.
+                int prefix=header.Length-(band?1:0);
+                byte[] tail=band?System.Text.Encoding.ASCII.GetBytes(String.Format(System.Globalization.CultureInfo.InvariantCulture,",{0},{1}]",height,top)):null;
+                int length=prefix+(band?tail.Length:0);
+                if(framed)output.Write(checked(4+length+width*rows*4));
+                output.Write(length);
+                output.Write(header,0,prefix);
+                if(band)output.Write(tail);
                 if(width==0)return;
                 var data=new byte[width*rows*4];
                 for(int i=0;i<data.Length;i++)data[i]=255;
@@ -259,11 +283,7 @@ namespace TypstTools {
         static void Dispatch(IntPtr doc,int index,int width,int kind,BinaryReader input,BinaryWriter output,bool framed){
             if(kind==2)BlankPages(doc,output);
             else if(kind==1)Search(doc,input,output,framed);
-            else if(kind==4||kind==5){
-                int top=input.ReadInt32(),end=input.ReadInt32();
-                Require(end>0);
-                Frame(doc,index,width,output,framed,kind==5,top,end);
-            }else Frame(doc,index,width,output,framed,kind==3,0,0);
+            else Frame(doc,index,width,output,framed,kind==3,0,0);
         }
         internal static void Run(string path,int index,int width,bool search){
             Require(File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Dll)));
@@ -277,11 +297,18 @@ namespace TypstTools {
             using(var output=new BinaryWriter(Console.OpenStandardOutput())){
                 // One fixed source per worker. Only a clean EOF between
                 // requests is valid. A truncated payload terminates the stream.
+                var cache=new BandCache();
                 int kind;
                 while((kind=input.BaseStream.ReadByte())!=-1){
                     Require(kind<=3||(path!="-"&&(kind==4||kind==5)));
                     int index=input.ReadInt32(),width=input.ReadInt32();
-                    ProcessRequest(path,index,width,kind,input,output,true);
+                    if(kind==4||kind==5){
+                        int top=input.ReadInt32(),end=input.ReadInt32();
+                        Require(end>0);
+                        cache.Select(path,index,kind);
+                        using(var book=new Book(path))
+                            Frame(book.Document,index,width,output,true,kind==5,top,end,cache);
+                    }else ProcessRequest(path,index,width,kind,input,output,true);
                     output.Flush();
                 }
             }
