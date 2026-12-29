@@ -1,6 +1,6 @@
 # 設定一覧
 
-[English](settings.md) · [基本操作](guide.ja.md) · [機能ガイド](features.ja.md) · [コマンド一覧](commands.ja.md)
+[English](settings.md) · [基本操作](guide.ja.md) · [機能ガイド](features.ja.md) · [エディタの操作一覧](actions.ja.md) · [コマンドライン](commands.ja.md)
 
 **Ctrl+, → General（全般）→ Vez** を開きます。項目にマウスを合わせると説明と JSON キーを確認できます。まず「ステータスバー」の「ページ数」をオンにして、Typst のプレビューを開いてみてください。画面の下にページ数が表示されます。チェックを外すと初期状態に戻ります。
 
@@ -20,7 +20,7 @@
 - **ユーザー設定**。`vez.*` は全プロジェクト共通です。ステータスバーや執筆パネルの中身を選ぶには、本体の表示もオンにしてください。
 - **プロジェクト設定**。設定画面でプロジェクトを選ぶと、出力先とフォントを変更できます。`lsp.tinymist.settings` と `languages.Typst` は `.zed/settings.json` から原稿ごとに上書きできます。表の初期値は継承前の画面上の値です。`unset` は未指定を、数値の選択肢は画面から選べる値を示します。
 - **警告が出たとき**。指摘されたキーを直すか削除します。例えば `"follow": "true"` の引用符を外し、`"follow": true` にします。他の有効な Vez 設定は反映されます。Tinymist は画面の選択肢以外の値を受け付ける場合もあります。
-- **キー割り当て** は [keymap.json](commands.ja.md) で変更します。標準のエディタ設定については [Zed の設定一覧](https://zed.dev/docs/reference/all-settings)も参照してください。
+- **キー割り当て** は [keymap.json](actions.ja.md) で変更します。標準のエディタ設定については [Zed の設定一覧](https://zed.dev/docs/reference/all-settings)も参照してください。
 
 <a id="preview"></a>
 ## 表示言語とプレビュー

@@ -58,7 +58,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.2.5";
+    internal const string AppVersion="0.2.6";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -798,7 +798,45 @@ internal static partial class Manager {
         }finally{Marshal.FinalReleaseComObject(link);}
     }
     static void Shortcut(){CreateShortcut(true,false);}
+    static string ShellPath {get{return Path.Combine(InstallDir,"bin","vez.exe");}}
+    static void ConsoleLauncher(){
+        string bin=Path.GetDirectoryName(ShellPath);
+        PlainPath(bin);
+        Directory.CreateDirectory(bin);
+        string tmp=Path.Combine(bin,Guid.NewGuid().ToString("N")+".tmp");
+        try{
+            using(var exe=Assembly.GetExecutingAssembly().GetManifestResourceStream("vez.exe"))
+            using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write))exe.CopyTo(output);
+            var hash=Feed.Hash(tmp);
+            File.Move(tmp,ShellPath);
+            // The bootstrap can outlive multiple controller updates.
+            Save("console.json",new {path=ShellPath,hash});
+        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    // Called by the console shim. Never run the GUI entry point, update
+    // checks or setup while a script is reading a document.
+    public static int RunCli(string[] args){
+        var s=State();
+        var active=s.Active();
+        if(active==null||!String.Equals(Path.GetFullPath(Assembly.GetExecutingAssembly().Location),Controller,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Run Vez Setup to repair the installation.");
+        var version=ControllerVersion(active);
+        if(version<new Version(3,0,2,6))throw new IOException("Update the active version of Vez to use the CLI.");
+        var tool=Path.Combine(active.PathName(),@"app\TypstTools.exe");
+        PlainPath(tool);
+        // Use the caller's console and argument array. No second CLR, shell
+        // quoting, pipe forwarding or startup of the Windows Forms application.
+        string editor=null,profile=null;
+        if(s.tabs&&args.Length>0&&(args[0]=="open"||args[0]=="preview")){
+            editor=Integrated?InstallPath:Path.Combine(active.PathName(),Feed.Editor);
+            profile=Integrated?ProfilePath(ReadIntegration()):Data;
+        }
+        var cli=Assembly.LoadFrom(tool).GetType("TypstTools.VezCli",true);
+        return (int)cli.GetMethod("Run").Invoke(null,new object[]{args,DisplayVersion(version),editor,profile});
+    }
     static void EnsureShortcuts(){
+        try{if(!File.Exists(ShellPath))ConsoleLauncher();}
+        catch(Exception e){WriteLog("CLI: "+e.Message);}
         // Retire only a link we own. A replacement install previously had
         // just the Manager link. Preserve access after restoring stock Zed.
         RemoveShortcut(false,true);

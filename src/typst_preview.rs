@@ -88,6 +88,7 @@ actions!(
     [
         OpenUserGuide,
         OpenFeatureGuide,
+        OpenActionReference,
         OpenCommandReference,
         OpenSettingsReference
     ]
@@ -99,7 +100,14 @@ pub(crate) fn manual_menu() -> gpui::MenuItem {
     MenuItem::submenu(Menu::new(label("Vez manual", "Vez マニュアル")).items([
         MenuItem::action(label("Getting started", "基本操作"), OpenUserGuide),
         MenuItem::action(label("Features", "機能ガイド"), OpenFeatureGuide),
-        MenuItem::action(label("Commands", "コマンド一覧"), OpenCommandReference),
+        MenuItem::action(
+            label("Editor actions", "エディタの操作一覧"),
+            OpenActionReference,
+        ),
+        MenuItem::action(
+            label("Command line", "コマンドライン"),
+            OpenCommandReference,
+        ),
         MenuItem::action(label("Settings", "設定一覧"), OpenSettingsReference),
     ]))
 }
@@ -107,6 +115,7 @@ pub(crate) fn manual_menu() -> gpui::MenuItem {
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenUserGuide, cx| updates::open_manual("guide", cx))
         .on_action(|_: &OpenFeatureGuide, cx| updates::open_manual("features", cx))
+        .on_action(|_: &OpenActionReference, cx| updates::open_manual("actions", cx))
         .on_action(|_: &OpenCommandReference, cx| updates::open_manual("commands", cx))
         .on_action(|_: &OpenSettingsReference, cx| updates::open_manual("settings", cx));
     Features::init(cx);

@@ -1,6 +1,6 @@
 # Settings
 
-[日本語](settings.ja.md) · [Getting started](guide.md) · [Features](features.md) · [Commands](commands.md)
+[日本語](settings.ja.md) · [Getting started](guide.md) · [Features](features.md) · [Editor actions](actions.md) · [Command line](commands.md)
 
 Press **Ctrl+,**, choose **General → Vez**, then hover over an option to see its JSON key. To try a change, turn on **Pages** under **Status bar**, open a Typst preview and look at the bottom of the window. Switch it off to return to the default.
 
@@ -20,7 +20,7 @@ Merge the example into your existing settings. A change in the window updates th
 - **User**. All `vez.*` options below apply across workspaces. Keep these in your user settings. Enable the status bar or writing panel before customizing its contents.
 - **Project**. Select the project in Settings for output and font folders. For other overrides, edit `.zed/settings.json`. The `lsp.tinymist.settings` and `languages.Typst` keys can vary by project. The displayed default is the Vez preset before inherited overrides. `unset` means no value is supplied. Numeric widths are presets, not an exhaustive range.
 - **Invalid values**. Fix the key named in the warning or remove it. For example, `"follow": "true"` needs a boolean, `"follow": true`. Other valid Vez options still apply. Tinymist may accept values outside the presets.
-- **Shortcuts**. Use [keymap.json](commands.md) for keys. See [Zed settings](https://zed.dev/docs/reference/all-settings) for standard editor options.
+- **Shortcuts**. Use [keymap.json](actions.md) for keys. See [Zed settings](https://zed.dev/docs/reference/all-settings) for standard editor options.
 
 <a id="preview"></a>
 ## Language and preview

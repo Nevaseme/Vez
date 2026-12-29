@@ -13,12 +13,30 @@ using System.Web.Script.Serialization;
 namespace TypstTools {
     internal sealed class Heading {
         internal string FileName,Label;
-        internal int Line;
+        internal int Line,Level;
         public override string ToString(){return Label+"     ·     "+Path.GetFileName(FileName)+"  "+(Line+1);}
     }
     internal sealed class Manuscript {
         internal enum Purpose { Document, Outline, Draft }
         readonly Purpose purpose;
+        readonly Citations citations;
+        // Optional collector for the CLI. Reuse the same include walk and
+        // skip strings, comments and raw examples exactly as the outline does.
+        internal sealed class Citations {
+            internal readonly HashSet<string> Files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal readonly HashSet<string> Keys=new HashSet<string>(StringComparer.Ordinal);
+            internal bool Explicit;
+            internal readonly Regex Bibliography=new Regex(@"\bbibliography\s*\(\s*$");
+            readonly Regex cite=new Regex(@"\G(?:@|#cite\s*\(\s*<)([\w:.-]+)");
+            internal void Read(string text,int i){
+                if(text[i]!='@'&&text[i]!='#')return;
+                int slashes=0;
+                for(int j=i-1;j>=0&&text[j]=='\\';j--)slashes++;
+                if(slashes%2!=0)return;
+                var m=cite.Match(text,i);
+                if(m.Success)Keys.Add(m.Groups[1].Value.TrimEnd('.'));
+            }
+        }
         readonly string source;
         readonly Dictionary<string,string> sources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> assets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -35,7 +53,8 @@ namespace TypstTools {
         static readonly Regex Dimensions=new Regex(@"(?:^|,)\s*(width|height)\s*:\s*(\d+(?:\.\d+)?)(%|pt|mm|cm|in|em)\s*(?=,|\))");
         static readonly Regex Figure=new Regex(@"\G(?<![\w.-])(?<kind>image|cetz\.canvas|fletcher\.diagram|canvas|diagram)\s*\(");
         static string Parent(string path){return Path.GetDirectoryName(path);}
-        internal Manuscript(string file,string root,Purpose purpose=Purpose.Document){
+        internal Manuscript(string file,string root,Purpose purpose=Purpose.Document,Citations citations=null){
+            this.citations=citations;
             this.root=root;
             this.source=file;
             this.purpose=purpose;
@@ -113,16 +132,23 @@ namespace TypstTools {
             }
             int row=0,start=0;
             for(int i=0;i<raw.Length;){
-                if(outline&&i==start&&Headings.Count<20000){
+                if(citations!=null)citations.Read(raw,i);
+                if(outline&&citations==null&&i==start&&Headings.Count<20000){
                     int end=raw.IndexOf('\n',i);if(end<0)end=raw.Length;
                     var h=HeadingLine.Match(raw.Substring(i,end-i));
-                    if(h.Success)Headings.Add(new Heading{FileName=file,Line=row,
+                    if(h.Success)Headings.Add(new Heading{FileName=file,Line=row,Level=h.Groups[1].Length,
                         Label=new string(' ',Math.Min(36,(h.Groups[1].Length-1)*4))+h.Groups[2].Value});
                 }
                 int next=Skip(raw,i);
                 if(next>i&&raw[i]=='"'&&next-i>=2){
                     bool module=Include.IsMatch(raw.Substring(Math.Max(start,i-50),i-Math.Max(start,i-50)));
                     if(module||!outline)ScanLiteral(file,depth,raw,i,next,module);
+                    else if(citations!=null&&!citations.Explicit&&citations.Bibliography.IsMatch(raw.Substring(Math.Max(0,i-96),Math.Min(i,96)))){
+                        string path=Resolve(file,raw.Substring(i+1,next-i-2));
+                        Program.Check(path!=null&&path.EndsWith(".bib",StringComparison.OrdinalIgnoreCase),
+                            "Expected a readable .bib bibliography. Use --bib to specify a BibTeX file.");
+                        citations.Files.Add(path);
+                    }
                 }
                 if(next==i)next++;
                 for(;i<next;i++)if(raw[i]=='\n'){row++;start=i+1;}
@@ -283,13 +309,14 @@ namespace TypstTools {
             Program.Check(total>=page,"ページ番号が不正です。");
             return new JavaScriptSerializer().Serialize(new object[]{output,page,total});
         }
+        internal static string Runtime {get{return Path.GetFullPath(Path.Combine(Program.ToolDir,@"..\runtime\tinymist.exe"));}}
         internal static string Compile(string file,string root,bool draft,bool force,int page=0){
             return new Manuscript(file,root,draft?Purpose.Draft:Purpose.Document).Compile(force,page);
         }
         string Compile(bool force,int page){
             string file=source,root=this.root;
             bool draft=purpose==Purpose.Draft;
-            string runtime=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"..\runtime\tinymist.exe"));
+            string runtime=Runtime;
             Program.Check(File.Exists(runtime),"同梱の Tinymist が見つかりません。");
             string version=new FileInfo(runtime).LastWriteTimeUtc.Ticks.ToString();
             string options=Compilation.Arguments(root);

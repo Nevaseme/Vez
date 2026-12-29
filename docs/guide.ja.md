@@ -1,6 +1,6 @@
 # Vez の基本操作
 
-[English](guide.md) ・ [機能ガイド](features.ja.md) ・ [コマンド一覧](commands.ja.md) ・ [設定一覧](settings.ja.md)
+[English](guide.md) ・ [機能ガイド](features.ja.md) ・ [エディタの操作一覧](actions.ja.md) ・ [コマンドライン](commands.ja.md) ・ [設定一覧](settings.ja.md)
 
 <a id="install"></a>
 ## Windows にインストールする
@@ -13,6 +13,8 @@ Windows x64 用の [Vez-Setup.exe](https://github.com/Nevaseme/Vez/releases/late
 スタートメニューから **Vez** を開きます。日本語表示にするには **Ctrl+, → General → Vez → Japanese UI (Preview)** をオンにします。
 
 **Ctrl+K**、続けて **Ctrl+O** で原稿を置くフォルダーを開き、信頼できるプロジェクトだけに実行を許可してください。
+
+ターミナルや AI エージェントから使う場合は、[コマンドラインの準備](commands.ja.md#setup)を済ませると、`vez check report.typ --json` で保存した原稿を検査できます。
 
 <a id="first-page"></a>
 ## 1ページ書いてみる

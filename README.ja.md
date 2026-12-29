@@ -6,7 +6,7 @@ Vez は [Zed](https://zed.dev) をベースにした Windows 向けエディタ�
 
 **[Windows x64 版をダウンロード](https://github.com/Nevaseme/Vez/releases/latest)**
 
-[基本操作](docs/guide.ja.md) ・ [機能ガイド](docs/features.ja.md) ・ [コマンド一覧](docs/commands.ja.md) ・ [設定一覧](docs/settings.ja.md)
+[基本操作](docs/guide.ja.md) ・ [機能ガイド](docs/features.ja.md) ・ [エディタの操作一覧](docs/actions.ja.md) ・ [コマンドライン](docs/commands.ja.md) ・ [設定一覧](docs/settings.ja.md)
 
 Zed Typst と Vez 0.2.0 以前からは、設定を引き継いで自動で更新できます。手動更新の場合は [0.2.1](https://github.com/Nevaseme/zed-typst/releases/latest) で再起動した後、もう一度 **Check for Updates** を選んでください。
 

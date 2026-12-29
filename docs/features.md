@@ -1,6 +1,6 @@
 # Features
 
-[日本語](features.ja.md) · [Getting started](guide.md) · [Commands](commands.md) · [Settings](settings.md)
+[日本語](features.ja.md) · [Getting started](guide.md) · [Editor actions](actions.md) · [Command line](commands.md) · [Settings](settings.md)
 
 [Preview](#preview) · [Reading PDFs](#reader) · [Images, tables and lists](#writing) · [PDF export](#export) · [Writing tools](#tools) · [Fonts, templates and Tinymist](#typst) · [Installation and updates](#install) · [Restore Zed](#restore)
 

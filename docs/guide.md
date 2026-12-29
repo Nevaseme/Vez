@@ -1,6 +1,6 @@
 # Getting started with Vez
 
-[日本語](guide.ja.md) · [Features](features.md) · [Commands](commands.md) · [Settings](settings.md)
+[日本語](guide.ja.md) · [Features](features.md) · [Editor actions](actions.md) · [Command line](commands.md) · [Settings](settings.md)
 
 <a id="install"></a>
 ## Install on Windows
@@ -11,6 +11,8 @@ Download [Vez-Setup.exe](https://github.com/Nevaseme/Vez/releases/latest) for Wi
 - **Replace existing Zed** uses your current shortcuts and imports preferences. Close Zed first. You can [restore Zed](features.md#restore) later.
 
 Open **Vez** from Start. Press **Ctrl+K**, then **Ctrl+O**, to open the folder where you keep your work. Trust only projects you know.
+
+For a terminal or AI agent, [set up the command line](commands.md#setup) and run `vez check report.typ --json` to check a saved draft.
 
 <a id="first-page"></a>
 ## Write a page

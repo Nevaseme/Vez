@@ -15,6 +15,9 @@ foreach($assembly in 'System.Windows.Forms','System.Drawing','System.Web.Extensi
     $opts+="/reference:$assembly.dll"
 }
 if($Test){$opts+='/define:TEST'}
+& $compiler /nologo /platform:x64 /target:exe /optimize+ /codepage:65001 /reference:System.Web.Extensions.dll "/out:$stage\vez.exe" "$root\manager\Shell.cs"
+if($LASTEXITCODE){throw 'Console launcher build failed'}
+$opts+="/resource:$stage\vez.exe,vez.exe"
 foreach($kind in 'Manager','Setup'){
     $exe=if($Test){"$stage\$kind.test.exe"}elseif($kind -eq 'Setup'){"$out\Vez-Setup.exe"}else{"$out\Zed-Typst-Manager.exe"}
     $extra=@("/win32manifest:$root\manager\Manager.manifest","$root\manager\SetupForm.cs","$root\manager\Explorer.cs")

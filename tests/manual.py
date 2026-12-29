@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = ("guide", "features", "commands", "settings")
+PAGES = ("guide", "features", "actions", "commands", "settings")
 SERVER = "lsp.tinymist.settings."
 
 
@@ -70,6 +70,23 @@ def commands():
     if "auto_update::Check" in apply:
         ids.add("auto_update::Check")
     return {a: (code(palette(a)), ", ".join(keys.get(a, [])) or "—") for a in sorted(ids)}
+
+
+def cli():
+    source = read("tools/VezCli.cs")
+    rows = {}
+    options = re.findall(r'new Option\("([^"]+)","([^"]*)","([^"]*)",(true|false),"[^"]+"\)', source)
+    for flag, alias, argument, repeat in options:
+        rows[flag] = (code(alias) if alias else "—",
+                      (code(argument) + (" …" if repeat == "true" else "")) if argument else "—")
+    require(len(rows) == source.count("new Option(") > 0, "unparsed or duplicate option")
+    entries = re.findall(r'new Command\("(\w+)","(\w+)","([^"]+)","[^"]+"\)', source)
+    for name, argument, flags in entries:
+        require(set(flags.split()) <= rows.keys(), f"{name}: invalid option")
+        rows[name] = (code(argument), ", ".join(map(code, flags.split())))
+    require(len(rows) == source.count("new Command(") + len(options) > len(options),
+            "unparsed or duplicate CLI command")
+    return rows
 
 
 def settings():
@@ -204,10 +221,10 @@ def check_controls(files):
         for label in labels:
             title = translations.get(label, label) if lang else label
             require(title.rstrip("…") in text, f"missing control {title} in features{lang}.md")
-        commands_text = files[ROOT / f"docs/commands{lang}.md"]
+        commands_text = files[ROOT / f"docs/actions{lang}.md"]
         aliases = re.findall(r'deprecated_aliases = \["([^"]+)"', read("src/updates.rs"))
         require(set(aliases) == set(re.findall(r"`(zed_typst::\w+)`", commands_text)),
-                f"check legacy bindings in commands{lang}.md")
+                f"check legacy bindings in actions{lang}.md")
 
 
 def shortcut_examples(text, actions, name):
@@ -222,7 +239,7 @@ def shortcut_examples(text, actions, name):
 
 
 def check(files, write=False):
-    catalogs = {"commands": commands(), "settings": settings()}
+    catalogs = {"actions": commands(), "commands": cli(), "settings": settings()}
     headings = {}
     tables = {}
     for lang in ["", ".ja"]:
@@ -233,7 +250,7 @@ def check(files, write=False):
             text = files[path]
             if name in catalogs:
                 files[path] = table(text, catalogs[name], path.name, write)
-            shortcut_examples(files[path], catalogs["commands"], path.name)
+            shortcut_examples(files[path], catalogs["actions"], path.name)
             sections = re.findall(r'^<a id="([\w-]+)"></a>\n##+ .+$', text, re.M)
             require(sections and len(sections) == len(set(sections)) ==
                     len(re.findall(r"^##+ ", text, re.M)), f"check section ids in {path}")
@@ -242,10 +259,13 @@ def check(files, write=False):
             require(tables.setdefault(name, counts) == counts, f"table mismatch {path}")
             for example in re.findall(r"```json\n(.*?)\n```", text, re.S):
                 data = json.loads(example)
-                if isinstance(data, list):
+                if name == "commands":
+                    require(data["command"] in catalogs["commands"] and type(data["ok"]) is bool
+                            and isinstance(data["diagnostics"], list), "invalid CLI example")
+                elif isinstance(data, list):
                     for group in data:
                         for action in group["bindings"].values():
-                            require(action in catalogs["commands"], f"unknown action {action} in {path}")
+                            require(action in catalogs["actions"], f"unknown action {action} in {path}")
                 else:
                     validate_example(data, catalogs["settings"])
             for line in text.splitlines():
@@ -258,7 +278,7 @@ def check(files, write=False):
     routes = dict(re.findall(r'&(\w+), cx\| updates::open_manual\("(\w+)", cx\)', menu))
     require('"{HOME}/blob/main/docs/{page}{suffix}.md"' in read("src/updates.rs"), "manual URL")
     require(sorted(routes.values()) == sorted(PAGES) and all(
-        f"vez::{key}" in catalogs["commands"] and f"), {key})" in menu for key in routes
+        f"vez::{key}" in catalogs["actions"] and re.search(rf"\),\s*{key},?\s*\)", menu) for key in routes
     ) and "crate::typst_preview::manual_menu()" in read("Apply.ps1"), "check Help menu")
     return catalogs
 
@@ -277,6 +297,13 @@ def documents():
     return {p: read(p) for p in paths}
 
 
+def summary(catalogs):
+    counts = {name: len(rows) for name, rows in catalogs.items()}
+    counts["options"] = sum(key.startswith("--") for key in catalogs["commands"])
+    counts["commands"] -= counts["options"]
+    return ", ".join(f"{n} {name}" for name, n in counts.items())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
@@ -285,9 +312,9 @@ if __name__ == "__main__":
     files = documents()
     catalogs = check(files, args.write)
     if args.actions:
-        verify_binary(args.actions, catalogs["commands"])
+        verify_binary(args.actions, catalogs["actions"])
     if args.write:
         for path, body in files.items():
             if body != read(path):
                 path.write_text(body, encoding="utf-8", newline="\n")
-    print("EN + JA:", ", ".join(f"{len(v)} {k}" for k, v in catalogs.items()))
+    print("EN + JA:", summary(catalogs))

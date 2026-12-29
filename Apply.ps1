@@ -27,6 +27,70 @@ function Write-IfDifferent([string]$Name, [string]$Body) {
     [IO.File]::WriteAllText($path,$Body,[Text.UTF8Encoding]::new($false))
 }
 $lf = [string][char]10
+# Use the single-instance CLI channel even on a cold start. Windows normally
+# sends no environment. Consume this marker before opening the workspace.
+$client = Read-Original 'crates/cli/src/main.rs'
+$client = Add-At $client '    zed: Option<PathBuf>,' ($lf+'    #[arg(long, hide = true)]'+$lf+'    vez_preview: bool,')
+$envAnchor = '            // So we don''t need to pass env vars explicitly.'+$lf+'            None'
+if (!$client.Contains($envAnchor)) { throw 'Upstream changed: CLI Windows environment' }
+$client = $client.Replace($envAnchor,@'
+            if args.vez_preview {
+                Some(
+                    [("VEZ_OPEN_PREVIEW".to_owned(), "1".to_owned())]
+                        .into_iter()
+                        .collect(),
+                )
+            } else {
+                None
+            }
+'@)
+Write-IfDifferent 'crates/cli/src/main.rs' $client
+$listener = Read-Original 'crates/zed/src/zed/open_listener.rs'
+$listener = Add-At $listener '    let user_provided_paths = !workspace_paths.is_empty();' ($lf+@'
+    let mut open_options = open_options;
+    let preview = cfg!(windows)
+        && open_options.env.as_ref().is_some_and(|env| {
+            env.len() == 1
+                && env
+                    .get("VEZ_OPEN_PREVIEW")
+                    .is_some_and(|value| value == "1")
+        });
+    if preview {
+        open_options.env = None;
+    }
+'@)
+$listener = Add-At $listener '    let mut item_release_futures = Vec::new();' ($lf+@'
+    #[cfg(target_os = "windows")]
+    if preview {
+        // Use the exact item returned by this open, even if focus changes.
+        let accepted = workspace
+            .update(cx, |multi, window, cx| {
+                let [Some(Ok(item))] = items.as_slice() else {
+                    return false;
+                };
+                let Some(editor) = item.act_as::<Editor>(cx) else {
+                    return false;
+                };
+                if !crate::typst_preview::is_typst(&editor, cx) {
+                    return false;
+                }
+                multi.workspace().update(cx, |ws, cx| {
+                    crate::typst_preview::open(ws, editor, window, cx);
+                });
+                true
+            })
+            .unwrap_or(false);
+        if !accepted {
+            responses
+                .send(CliResponse::Stderr {
+                    message: "Cannot open a preview in this window.".into(),
+                })
+                .log_err();
+            errored = true;
+        }
+    }
+'@)
+Write-IfDifferent 'crates/zed/src/zed/open_listener.rs' $listener
 $manifest = Read-Original 'crates/zed/Cargo.toml'
 $deps = @'
 lsp.workspace = true
@@ -70,7 +134,7 @@ foreach ($entry in @(
     $body=Read-Original $entry[0]
     if(!$body.Contains($entry[1])){ throw "Upstream product name changed in $($entry[0])" }
     $body=$body.Replace($entry[1],$entry[2]).Replace('VALUE "CompanyName", "Zed Industries, Inc.\0"','VALUE "CompanyName", "Nevaseme\0"')
-    $body=$body.Replace('"ZedIndustries.Zed.Dev"','"Nevaseme.Vez"')
+    $body=$body.Replace('"ZedIndustries.Zed.Dev"','"Nevaseme.Vez"').Replace('"Zed-Editor-Dev"','"Nevaseme-Vez"')
     Write-IfDifferent $entry[0] $body
 }
 # GPUI tints these monochrome vectors. Use the same two pages and three lines

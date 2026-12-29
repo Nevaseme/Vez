@@ -11,10 +11,10 @@ class Manual(unittest.TestCase):
 
     def test_reference(self):
         result = manual.check(self.files.copy())
-        print(", ".join(f"{len(v)} {k}" for k, v in result.items()), "in English and Japanese")
+        print(manual.summary(result), "in English and Japanese")
 
     def test_omissions_and_stale_items(self):
-        for name, catalog in (("commands", manual.commands()), ("settings", manual.settings())):
+        for name, catalog in (("commands", manual.cli()), ("actions", manual.commands()), ("settings", manual.settings())):
             for lang in ("", ".ja"):
                 path = manual.ROOT / f"docs/{name}{lang}.md"
                 text = self.files[path]
@@ -27,7 +27,8 @@ class Manual(unittest.TestCase):
 
     def test_column_drift(self):
         for name, catalog, columns in (
-            ("commands", manual.commands(), [1, 2]),
+            ("commands", manual.cli(), [1, 2]),
+            ("actions", manual.commands(), [1, 2]),
             ("settings", manual.settings(), [1, 2, 3]),
         ):
             path = manual.ROOT / f"docs/{name}.md"
@@ -41,6 +42,14 @@ class Manual(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "expected"):
                         manual.table(edited, catalog, name)
                     self.assertEqual(manual.table(edited, catalog, name, write=True), text)
+
+    def test_cli_aliases_and_values(self):
+        for lang in ("", ".ja"):
+            page = manual.ROOT / f"docs/commands{lang}.md"
+            text = self.files[page]
+            for old, new in [("`-o`", "`-x`"), ("`KEY=VALUE` …", "`KEY`"), ("`--layout`, ", "")]:
+                with self.assertRaises(ValueError):
+                    manual.table(text.replace(old, new, 1), manual.cli(), page.name)
 
     def test_navigation(self):
         page = manual.ROOT / "docs/guide.ja.md"

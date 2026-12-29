@@ -17,7 +17,7 @@ python tests/test_core.py
 python tests/test_manual.py
 ```
 
-Add new command and setting rows in both languages. Run `python tests/manual.py --write` to refresh palette names, keys, types, defaults and choices. The last columns describe when and how to use each item.
+Add new command and setting rows in both languages. Run `python tests/manual.py --write` to refresh CLI arguments and options, palette names, keys, types, defaults and choices. The last columns describe when and how to use each item.
 
 ## Build a release
 

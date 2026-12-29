@@ -213,6 +213,12 @@ internal static partial class Manager {
         var plan=new Removal();
         plan.AddSlot(s.current);
         plan.AddSlot(s.previous);
+        string console=Path.Combine(Root,"console.json");
+        if(File.Exists(console)){
+            PlainPath(console);
+            var record=Feed.Read<Dictionary<string,string>>(console);
+            if(record["path"]==ShellPath)plan.Add(ShellPath,record["hash"]);
+        }
         foreach(var name in new[]{"editor.ico","manager.ico"}){
             using(var source=typeof(Manager).Assembly.GetManifestResourceStream(name))
             using(var sha=SHA256.Create())
@@ -228,7 +234,7 @@ internal static partial class Manager {
         if(File.Exists(Launcher)&&Identity(Controller).Equals(Identity(Launcher)))RemoveController(Launcher,s.current.manager);
         RemoveController(Controller,s.current.manager);
         UnregisterApp();
-        foreach(var file in new[]{"state.json","state.json.bak","shortcuts-v1","shortcuts-v2","shortcuts-vez","progress.json","checked","pending"})
+        foreach(var file in new[]{"state.json","state.json.bak","console.json","shortcuts-v1","shortcuts-v2","shortcuts-vez","progress.json","checked","pending"})
             File.Delete(Path.Combine(Root,file));
         if(plan.Kept)WriteLog("Uninstall: kept modified or unverified files.");
         return 0;

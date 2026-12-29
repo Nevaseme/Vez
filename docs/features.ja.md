@@ -1,6 +1,6 @@
 # 機能ガイド
 
-[English](features.md) · [基本操作](guide.ja.md) · [コマンド一覧](commands.ja.md) · [設定一覧](settings.ja.md)
+[English](features.md) · [基本操作](guide.ja.md) · [エディタの操作一覧](actions.ja.md) · [コマンドライン](commands.ja.md) · [設定一覧](settings.ja.md)
 
 [プレビュー](#preview) ・ [PDFを読む](#reader) ・ [画像・表・箇条書き](#writing) ・ [PDFの出力](#export) ・ [執筆ツール](#tools) ・ [フォント・テンプレート・Tinymist](#typst) ・ [インストールと更新](#install) ・ [公式 Zed に戻す](#restore)
 

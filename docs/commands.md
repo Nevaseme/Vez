@@ -1,124 +1,119 @@
-# Commands
+# Vez command line
 
-[日本語](commands.ja.md) · [Getting started](guide.md) · [Features](features.md) · [Settings](settings.md)
+[日本語](commands.ja.md) · [Getting started](guide.md) · [Features](features.md) · [Editor actions](actions.md) · [Settings](settings.md)
 
-Press **Ctrl+Shift+P** and type the palette name. Use the case-sensitive ID in `keymap.json`. A dash means Vez adds no default key for that action. `ctrl-k v` means **Ctrl+K**, release, then **V**. Shortcuts apply to the file types listed here. Your keymap can override them.
+Run `vez check report.typ` from your project folder to see errors and warnings without replacing a PDF. Add `--json` to give a script or an AI agent the file and line to fix.
 
-Use local files in a trusted folder. Save a new file at least once. Live operations need a running preview or a Typst source from which to open it. Writing tools that read text require one cursor or selection and at most 8 MiB. For the two Typst menu sections, start from a saved Typst source. Menu titles below refer to the full menu bar. See [mouse and toolbar controls](features.md#preview).
+<a id="setup"></a>
+## Start in PowerShell
 
-This `keymap.json` example adds a one-time jump.
+Vez 0.2.6 and later include `bin\vez.exe`. These commands find your installation and make `vez` available in the current terminal, including when you chose a custom folder.
 
-```json
-[
-  {
-    "context": "Editor && extension == typ",
-    "bindings": { "ctrl-alt-j": "typst::RevealInPreview" }
-  }
-]
+```powershell
+$dir = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Nevaseme.ZedTypst').InstallLocation
+$env:Path = "$dir\bin;$env:Path"
+vez --version
+vez --help
 ```
 
-<a id="preview"></a>
-## Preview and navigation
+For future sessions, add the expanded path of `$dir\bin` to your user `Path` in Windows Environment Variables and restart your terminal or AI tool. The default is `%LOCALAPPDATA%\Programs\Vez\bin`. Setup leaves `Path` unchanged. The `Vez.exe` one level above `bin` launches the editor.
 
-| Command ID | Palette name | Keys | Use | Where / when |
+<a id="commands"></a>
+## Commands
+
+Use `vez COMMAND ARGUMENT [OPTIONS]`. Each command takes one path. `SOURCE` is a saved `.typ` file, `PDF` is a `.pdf` file and `PATH` is an existing file or directory. Relative paths start in the working directory. Quote names with spaces, such as `"Chapter 1.typ"`.
+
+| Command | Argument | Available options | Purpose | Example |
 | --- | --- | --- | --- | --- |
-| `typst::OpenPreviewToTheSide` | `typst: open preview to the side` | `ctrl-k v`, `f8` | Open Live beside the source. | Typst file. File → Typst → Open preview. |
-| `typst::PreviewCurrentFile` | `typst: preview current file` | — | Preview just this file, even if it is a chapter. | Focus the Typst source. |
-| `typst::ChoosePreviewDocument` | `typst: choose preview document` | — | Choose and remember a parent for this chapter. | Typst source or … → Preview document. |
-| `typst::ReferenceList` | `typst: reference list` | — | List labeled items, find uses or insert a reference. | Writing panel enabled. … → Figures, tables & equations. |
-| `typst::CheckDocument` | `typst: check document` | — | Inspect diagnostics, references and page layout. | … → Check document. Refresh after edits. |
-| `typst::RevealInPreview` | `typst: reveal in preview` | — | Jump once without changing follow mode. | Live → … → Show cursor once. |
-| `typst::SavePreviewPdf` | `typst: save preview pdf` | — | Save the compiled document. Live includes unsaved edits. | Save PDF in Live, PDF or Edit PDF. |
-| `typst::TogglePreviewSync` | `typst: toggle preview sync` | — | Pause or resume cursor tracking. | Open Live. Use the crosshair. |
-| `typst::RefreshPreview` | `typst: refresh preview` | — | Restart the preview session. | Open preview → … → Refresh. |
-| `typst::TogglePreviewWindow` | `typst: toggle preview window` | — | Move the preview to another window or dock it again. | … → Open in separate window or Dock. |
-| `typst::PreviewPdf` | `typst: preview pdf` | — | Compile saved files for reading and search. | Save first. Mode menu → PDF. |
-| `typst::EditPdf` | `typst: edit pdf` | — | Edit matching source text via the PDF (Preview). | Enable Edit PDF, save the source, then use the mode menu. |
-| `typst::PreviewDraft` | `typst: preview draft` | — | Render a draft with placeholders for supported images. | Saved source. Mode menu → Draft. |
-| `typst::ToggleLowMemory` | `typst: toggle low memory` | — | Toggle single-page mode and pause or resume Tinymist. | Saved source. Mode menu → Low RAM. |
-| `typst::InsertTable` | `typst: insert table` | — | Insert a table from a grid, clipboard, CSV or TSV. | Typst source → … → Insert table. |
-| `typst::OptimizeImage` | `typst: optimize image` | — | Insert a reference to an optimized image copy. | Typst source → … → Insert image. |
-| `typst::DocumentOutline` | `typst: document outline` | — | Jump to a section, including in a saved chapter. | … → Outline. Save included files first. |
+| `open` | `PATH` | `--json` | Open a file or directory in Vez. | `vez open .` |
+| `preview` | `SOURCE` | `--json` | Open a source and request the same preview as F8. | `vez preview report.typ` |
+| `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--json` | Create or replace a PDF after compilation succeeds. | `vez compile report.typ -o draft.pdf` |
+| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--json` | Compile and report diagnostics without keeping a PDF. | `vez check report.typ --json` |
+| `inspect` | `PDF` | `--layout`, `--json` | Read page count and bookmarks from a PDF. | `vez inspect draft.pdf --layout` |
+| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--json` | Check which BibTeX entries appear in citations. | `vez refs report.typ --unused` |
+| `outline` | `SOURCE` | `--root`, `--json` | List headings with source files, lines and levels. | `vez outline report.typ` |
+| `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--json` | Count pages, characters and words in the typeset document. | `vez stats report.typ --json` |
 
-<a id="writing"></a>
-## Writing and reading
+`open` and `preview` require an active Vez installation. Success means the editor accepted the request. Rendering and compilation can still be in progress. Review any workspace trust prompt before proceeding.
 
-| Command ID | Palette name | Keys | Use | Where / when |
+The other six commands run without opening the editor. They use saved files and their own command-line options. Unsaved edits and editor settings have no effect. For a paper split into chapters, pass the file that builds the entire paper. `--root` sets the project boundary.
+
+<a id="options"></a>
+## Options
+
+Separate each value from its option with a space. For entries marked `…`, repeat the option with each value. Run `vez compile --help` for the options available to a single command.
+
+| Option | Short form | Value | Default | Effect |
 | --- | --- | --- | --- | --- |
-| `vez::WritingTools` | `vez: writing tools` | — | Choose a writing tool. | Local file. File → Typst or preview → … → Writing tools. |
-| `vez::NewDocument` | `vez: new document` | — | Create a new document from a built-in template or file. | Choose a destination. Also available under Writing tools. |
-| `vez::Cite` | `vez: cite` | — | Search a bibliography and insert citations. | Writing tools → Citations and bibliography or … → Citations. |
-| `vez::OpenReferencePdf` | `vez: open reference pdf` | — | Open the PDF associated with a citation. | Place the cursor on a citation. Writing tools → Open cited PDF. |
-| `vez::OpenPdf` | `vez: open pdf` | — | Pick a PDF and use the default view. | Also open a PDF with Ctrl+O or the project panel. |
-| `vez::OpenPdfAlternate` | `vez: open pdf alternate` | `ctrl-alt-o` | Open a PDF in the opposite view. | File → Open PDF in Separate Window or Open PDF in Tab. |
-| `vez::FixSelection` | `vez: fix selection` | — | Suggest fixes for names, delimiters and labels. | Place the cursor at the problem. Writing tools → Fix at cursor. |
-| `vez::ConvertLatexMath` | `vez: convert latex math` | — | Convert common LaTeX math to Typst. | Select the formula. Writing tools → Convert LaTeX math selection. |
-| `vez::EditTable` | `vez: edit table` | — | Create or reopen an editable table. | … → Edit table. Put the cursor in a table made by this tool. |
-| `vez::PasteFigure` | `vez: paste figure` | `ctrl-alt-v` | Save a clipboard image and insert a figure. | Copy an image, then use Paste image as figure. |
-| `vez::Review` | `vez: review` | — | Attach a comment or propose a replacement. | Select a passage. Writing tools → Review comments and suggestions. |
-| `vez::SpellCheck` | `vez: spell check` | — | Check spelling in a supported language. | Writing tools → Check spelling. Requires a Windows dictionary. |
-| `vez::ExportDocument` | `vez: export document` | — | Export PNG or SVG pages or a ZIP of selected files. | Save first. Writing tools → Export pages or source archive. |
-| `vez::Present` | `vez: present` | — | Present a saved document full screen. | Save first. Writing tools → Present saved document. |
-| `vez::PreviewSavedDocument` | `vez: preview saved document` | `f8` | Render a saved LaTeX or Quarto file. | Trusted .tex or .qmd file with the corresponding tools installed. |
-| `vez::MarkdownNotes` | `vez: markdown notes` | — | Edit a note with formatted headings and links. | Markdown. Choose Apply to return the text to the editor. |
-| `vez::LinksAndBacklinks` | `vez: links and backlinks` | — | Find links to and from a note, including missing targets. | Open a Markdown project folder. |
-| `vez::Recovery` | `vez: recovery` | — | Save, compare or restore a local draft. | Writing tools → Save or recover draft. Review before saving. |
+| `--output` | `-o` | `PDF` | PDF beside the source, with the same base name | Write a `.pdf` in an existing directory. Success replaces the destination without a prompt. |
+| `--root` | — | `DIR` | Source directory | Set the project root. Keep the source and bibliography files inside it. |
+| `--input` | — | `KEY=VALUE` … | None added | Pass a string in `sys.inputs`. Each key must be unique. |
+| `--font-path` | — | `DIR` … | None added | Add an existing directory to the font search path. |
+| `--ignore-system-fonts` | — | — | Search system fonts | Disable automatic system font discovery. |
+| `--layout` | — | — | No layout scan | Flag possible text overlaps, clipping, figures or tables near edges and headings near page ends. |
+| `--bib` | — | `BIB` … | Detect `#bibliography("…bib")` | Read only the supplied `.bib` files. |
+| `--unused` | — | — | All entries | Show entries with no recognized citation. |
+| `--json` | — | — | Plain text | Write one UTF-8 JSON object to stdout on success or failure. |
+| `--help` | `-h` | — | Run normally | Show `vez --help` or `vez COMMAND --help`. Use without other arguments. |
+| `--version` | `-V` | — | Run normally | Print the currently selected version with `vez --version`. |
+| `--` | — | — | Parse options | Treat the last argument as a path, as in `vez check -- -draft.typ`. |
 
-<a id="typst"></a>
-## File → Typst
+```powershell
+vez compile chapters/report.typ --root . --input mode=draft --input lang=ja --font-path fonts -o draft.pdf
+vez refs chapters/report.typ --root . --bib refs.bib --bib books.bib --unused
+```
 
-| Command ID | Palette name | Keys | Use | Where / when |
-| --- | --- | --- | --- | --- |
-| `vez::DocumentSummary` | `vez: document summary` | — | Inspect counts, fonts and the latest available timing. | Typst → Document summary. |
-| `vez::FontBrowser` | `vez: font browser` | — | Search fonts and insert a family name. | Typst → Font browser. |
-| `vez::AddFontDirectory` | `vez: add font directory` | — | Add a folder to the user font search path. | Typst → Add font folder. Choose a directory. |
-| `vez::InsertSymbol` | `vez: insert symbol` | — | Insert a glyph, a symbol reference or its math name. | Typst → Insert symbol. Choose the form for your context. |
-| `vez::DocumentLabels` | `vez: document labels` | — | Insert a reference to a workspace label. | Typst → Insert label reference. |
-| `vez::ExportWithTinymist` | `vez: export with tinymist` | — | Choose a format or query the document. | Typst → Export with Tinymist. Requires a running server. |
-| `vez::ShowPdf` | `vez: show pdf` | — | Export the current document as a PDF for viewing. | Typst → Show PDF. Requires Tinymist. |
-| `vez::TemplateGallery` | `vez: template gallery` | — | Create a project with template assets. | Typst → Template gallery. Choose a package and destination. |
-| `vez::InsertTemplate` | `vez: insert template` | — | Insert just the template’s main source. | Enable templates. Typst → Insert template. |
-| `vez::NewLocalPackage` | `vez: new local package` | — | Create a named local Typst package. | Typst → Packages → Create local package. |
-| `vez::OpenLocalPackage` | `vez: open local package` | — | Open an installed local package’s entry file. | Typst → Packages → Open local package. |
+<a id="automation"></a>
+## Check a draft with an agent or script
 
-<a id="server"></a>
-## File → Typst → Tinymist
+Save the source, then run `check`. On failure, use `file`, `line` and `column` from each diagnostic to fix the source and check again. Review layout warnings on the indicated pages. This example writes a separate `draft.pdf` to keep the submission copy intact.
 
-| Command ID | Palette name | Keys | Use | Where / when |
-| --- | --- | --- | --- | --- |
-| `vez::PinMain` | `vez: pin main` | — | Keep the current file as the compiler entry point. | Pin main file on the parent source. |
-| `vez::UnpinMain` | `vez: unpin main` | — | Release the explicit compiler entry point. | Unpin main file. |
-| `vez::ViewSyntaxTree` | `vez: view syntax tree` | — | Inspect syntax for a selection or the entire file. | View syntax tree. Use one selection. |
-| `vez::CopyAnsiHighlight` | `vez: copy ansi highlight` | — | Copy highlighted source with ANSI escapes. | Copy ANSI highlight. With no selection, copies the file. |
-| `vez::DebugTypst` | `vez: debug typst` | — | Start a Tinymist debugging session. | Save changes, then Debug Typst. |
-| `vez::ProfileDocument` | `vez: profile document` | — | Measure compilation time and inspect expensive steps. | Enable timing. Save first, then Profile document. |
-| `vez::ProfileServer` | `vez: profile server` | — | Record server requests while you edit. | Profile language server. Click OK to stop. |
-| `vez::ServerStatistics` | `vez: server statistics` | — | Inspect the project root, font paths and server metrics. | Server statistics. Requires Tinymist. |
-| `vez::FileCoverage` | `vez: file coverage` | — | Run Tinymist coverage on the document. | Save the file, then File coverage. |
-| `vez::TestCoverage` | `vez: test coverage` | — | Run Typst tests and show coverage. | Save a test document, then Test coverage. |
-| `vez::TinymistLog` | `vez: tinymist log` | — | Open Zed’s language server log viewer. | Language server logs. Select Tinymist. |
-| `vez::ClearTinymistCache` | `vez: clear tinymist cache` | — | Clear the server’s cached data. | Clear Tinymist cache on a Typst file. |
-| `vez::RestartTinymist` | `vez: restart tinymist` | — | Restart the language server for this buffer. | Restart Tinymist on a Typst file. |
+```powershell
+$report = vez check report.typ --layout --json | ConvertFrom-Json
+$code = $LASTEXITCODE
+$report.diagnostics | Format-Table severity, file, line, column, page, message
+if ($code -eq 0) {
+    vez compile report.typ -o draft.pdf --json
+}
+```
 
-<a id="app"></a>
-## Vez and Help
+**Exit codes** are `0` for success including warnings, `1` for a compilation, file or launch failure, and `2` for incorrect usage. In plain text mode diagnostics go to stderr.
 
-| Command ID | Palette name | Keys | Use | Where / when |
-| --- | --- | --- | --- | --- |
-| `vez::CheckForUpdates` | `vez: check for updates` | — | Check for a Vez release. | Installed editor. Help or ☰ → Check for Updates. |
-| `vez::RestartToUpdate` | `vez: restart to update` | — | Restart to apply a prepared update, or check if none is ready. | Installed editor. Click Update when available. |
-| `vez::RestoreOfficialZed` | `vez: restore official zed` | — | Restore the backed-up Zed installation. | Replacement installs only. Settings → Vez → Restore official Zed. |
-| `vez::OpenUserGuide` | `vez: open user guide` | — | Open the first-page walkthrough. | Help → Vez manual → Getting started. |
-| `vez::OpenFeatureGuide` | `vez: open feature guide` | — | Open feature instructions. | Help → Vez manual → Features. |
-| `vez::OpenCommandReference` | `vez: open command reference` | — | Open this command list. | Help → Vez manual → Commands. |
-| `vez::OpenSettingsReference` | `vez: open settings reference` | — | Look up JSON keys and options. | Help → Vez manual → Settings. |
+```json
+{
+  "command": "check",
+  "ok": false,
+  "file": "C:\\paper\\report.typ",
+  "result": null,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "message": "unknown variable: total",
+      "file": "C:\\paper\\results.typ",
+      "line": 12,
+      "column": 6,
+      "page": null
+    }
+  ]
+}
+```
 
-<a id="zed"></a>
-## Zed actions used by Vez
+The outer `file` is the supplied path. A diagnostic points to the file responsible. Its `severity` is `error`, `warning`, `help` or `hint`. Lines, Unicode character columns and PDF pages start at 1. Unknown locations are `null`. A layout warning refers to a typeset page.
 
-| Command ID | Palette name | Keys | Use | Where / when |
-| --- | --- | --- | --- | --- |
-| `markdown::OpenPreviewToTheSide` | `markdown: open preview to the side` | `ctrl-k v`, `f8` | Open Markdown and math beside the source. | Focus a .md, .markdown, .mdwn, .mdc or .mdx editor. |
-| `auto_update::Check` | `auto update: check` | — | Check the bundled Vez release. | Help → Check for Updates in an installed Vez. |
+| Command | `result` on success |
+| --- | --- |
+| open / preview | `requested` contains the operation name. |
+| compile | `output` gives the absolute PDF path. |
+| check | `null` by default, or `pages` with `--layout`. |
+| inspect | `pages` and a `bookmarks` array with `title` and `page`. Page `0` means no destination. |
+| refs | An `entries` array with `file`, `key`, `title` and `used`. |
+| outline | A `headings` array with `file`, `line`, `level` and `title`. |
+| stats | `pages`, non-whitespace `characters` and runs of letters or digits counted as `words`. |
 
-Existing keymaps can still use `zed_typst::CheckForUpdates`, `zed_typst::RestartToUpdate`, `zed_typst::RestoreOfficialZed`.
+<a id="limits"></a>
+## Interpreting results
+
+- `refs` and `outline` follow literal `include` and `import` paths. They read each file once. Dynamically built paths, headings and citations may be missed. `refs` recognizes `@key` and `#cite(<key>)`. Check the source before deleting any entry marked unused.
+- The source scan accepts less than 32 MiB across up to 1,500 files and reports up to 20,000 headings. BibTeX files are limited to 8 MiB each and 32 MiB total.
+- `stats` reads the first 100,000 PDF text characters per page, including page numbers and references. For languages without spaces between words, use `characters` to estimate length.
+- `--layout` looks at the first 60,000 text characters and up to 50,000 drawing objects per page. Equations or decoration can trigger a warning. Compilation times out after 120 seconds and editor requests after 60 seconds.

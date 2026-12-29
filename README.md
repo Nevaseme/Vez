@@ -6,7 +6,7 @@ Vez is an independent Windows editor based on [Zed](https://zed.dev) with live [
 
 **[Download for Windows x64](https://github.com/Nevaseme/Vez/releases/latest)**
 
-[Getting started](docs/guide.md) · [Features](docs/features.md) · [Commands](docs/commands.md) · [Settings](docs/settings.md)
+[Getting started](docs/guide.md) · [Features](docs/features.md) · [Editor actions](docs/actions.md) · [Command line](docs/commands.md) · [Settings](docs/settings.md)
 
 Zed Typst and Vez 0.2.0 or earlier can update in place. If you update manually, choose **Check for Updates** again after restarting with [0.2.1](https://github.com/Nevaseme/zed-typst/releases/latest).
 

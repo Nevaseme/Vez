@@ -305,6 +305,7 @@ if((Get-FileHash -LiteralPath $tool).Hash -ne (Get-FileHash -LiteralPath "$base\
     throw 'Installed Typst tools differ from packaged executable'
 }
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe")){throw 'Missing bundled compiler'}
+if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\bin\vez.exe")){throw 'Missing CLI'}
 Write-Output 'PASS installed preview tools and Tinymist'
 # Node is a test driver only. The installed preview talks to Tinymist in Rust.
 if((Get-Command node -ErrorAction SilentlyContinue) -and (node -p 'typeof WebSocket') -eq 'function'){
@@ -606,6 +607,7 @@ if((Test-Path "$env:ZTM_TEST_ROOT\state.json") -or (Get-FileHash $fixture).Hash 
 }
 Invoke-Client install-here 0 $destination $fixture
 Assert-Registration $destination
+if(!(Test-Path -LiteralPath "$destination\bin\vez.exe")){throw 'Missing CLI in custom installation'}
 $selected=Read-State
 $record="$($env:ZTM_TEST_ROOT)Recovery\integration.json"
 if((Get-Content $record -Raw|ConvertFrom-Json).executable -ne $fixture){throw 'Lost original editor path'}
@@ -754,7 +756,7 @@ if((Get-FileHash $fixture).Hash -ne $originalHash -or (Test-Path $record) -or (T
    (Get-Content -LiteralPath "$destination\my paper.typ") -ne 'keep' -or
    (Test-Path "$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk") -or
    (Test-Path "$env:ZTM_TEST_ROOT\state.json") -or (Test-Path "$destination\Zed-Typst-Manager.exe") -or
-   (Test-Path "$destination\versions") -or (Test-Path "$destination\runtime")){
+   (Test-Path "$destination\bin\vez.exe") -or (Test-Path "$destination\versions") -or (Test-Path "$destination\runtime")){
     throw 'Custom uninstall failed to restore original, preserve documents or remove owned files'
 }
 Write-Output 'PASS uninstall with custom path, cancellation, locked backup, busy editor and official restoration'

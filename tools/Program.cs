@@ -9,9 +9,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
 
+[assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(
+    System.Runtime.InteropServices.DllImportSearchPath.AssemblyDirectory |
+    System.Runtime.InteropServices.DllImportSearchPath.System32)]
+
 namespace TypstTools {
     static class Program {
         internal static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        internal static string ToolDir {get{return Path.GetDirectoryName(typeof(Program).Assembly.Location);}}
         internal static string Cache {
             get {
 #if TEST
@@ -44,8 +49,11 @@ namespace TypstTools {
             return s.Append('"').ToString();
         }
         internal static string QuoteArg(string value){
-            Check(!value.Contains("\""),"Invalid path");
-            return "\""+value+(value.EndsWith("\\")?"\\":"")+"\"";
+            if(!value.Contains("\"")&&!value.EndsWith("\\"))return "\""+value+"\"";
+            // Escape quotes and double only backslashes that precede a quote
+            // or the closing delimiter. No command interpreter is involved.
+            return "\""+System.Text.RegularExpressions.Regex.Replace(value,@"(\\*)(""|\z)",
+                m=>m.Groups[1].Value+m.Groups[1].Value+(m.Groups[2].Value==""?"":"\\\""))+"\"";
         }
         internal static string LocalPath(string value){
             if(value.StartsWith(@"\\?\") && value.Length>6 && value[5]==':')value=value.Substring(4);
