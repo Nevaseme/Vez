@@ -209,6 +209,14 @@ foreach($file in 'crates/project_panel/src/project_panel.rs','crates/workspace/s
     $body=Read-Original $file
     if($file -match 'project_panel') {
         $body += $lf + 'pub struct VezExport(pub fn(std::path::PathBuf, &mut Workspace, &mut Window, &mut gpui::Context<Workspace>)); impl gpui::Global for VezExport {}' + $lf
+        # Resolve the selection before ContextMenu::build borrows cx mutably.
+        $exportPath = @'
+            let vez_export_path = (is_local && !is_remote && !is_collab && !is_read_only && !is_dir
+                && file_name.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
+                && ui::vez_i18n::option("context-export"))
+                .then(|| worktree.absolutize(&entry.path));
+'@
+        $body = Add-At $body '            let context_menu = ContextMenu::build(window, cx, |menu, window, cx| {' ($exportPath+$lf) -Before
         $body = Add-At $body '                            .when(self.quick_look_entry(window, cx).is_some(), |menu| {' ((Get-Content "$PSScriptRoot/src/typst_export.rs.inc" -Raw)+$lf) -Before
     }
     $localized=[regex]::Replace($body,'(\.action\(\s*|ContextMenuEntry::new\(\s*|Tooltip::text\(\s*)("[A-Za-z][^"\r\n\\]*")','$1ui::vez_i18n::label($2)')
