@@ -4,7 +4,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Slot,
-    [string[]]$Only
+    [string[]]$Only,
+    [ValidateRange(900,4096)][int]$PreviewWidth=2200
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Scratch.ps1"
@@ -27,7 +28,7 @@ function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12)
     }while($timer.Elapsed.TotalSeconds -lt $Seconds)
     if($window){
         $labels=@(Get-PreviewElements | Where-Object {$_.Type -eq 'ControlType.MenuItem' -or $_.Type -eq 'ControlType.Button'} | ForEach-Object {$_.Name} | Where-Object { $_ })
-        Write-Host ("Controls: "+($labels -join ", "))
+        Write-Host ("Client: "+($app.ClientSize() -join 'x')+"; controls: "+($labels -join ", "))
     }
     if($log -and (Test-Path -LiteralPath $log)){
         Select-String -LiteralPath $log -Pattern 'tinymist|typst_preview|panic|failed to load extension' |
@@ -41,15 +42,12 @@ function Get-PreviewElements {
         try{$e=$node.Current;$r=$e.BoundingRectangle}
         catch [Windows.Automation.ElementNotAvailableException]{continue}
         if(!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0){
-            [pscustomobject]@{Enabled=$e.IsEnabled;Type=$e.ControlType.ProgrammaticName;Name=$e.Name;X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}
+            [pscustomobject]@{Enabled=$e.IsEnabled;Type=$e.ControlType.ProgrammaticName;Name=$e.Name;Height=[int]$r.Height;X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}
         }
     }
 }
 function Get-PreviewMenuEntry([string]$Name){
-    # A cached pane can disappear from UI Automation for a frame. Force
-    # layout on this private desktop, then use the current button bounds.
-    $state=@{round=0;clicked=$false;timer=[Diagnostics.Stopwatch]::StartNew()}
-    $app.Resize(2190,1050)
+    $state=@{clicked=$false;timer=[Diagnostics.Stopwatch]::StartNew()}
     Wait-PreviewControl "preview menu > $Name" {
         $items=@(Get-PreviewElements)
         $menu=@($items | Where-Object Type -eq 'ControlType.MenuItem')
@@ -57,24 +55,15 @@ function Get-PreviewMenuEntry([string]$Name){
             $menu | Where-Object Name -eq $Name | Select-Object -First 1
             return
         }
-        $buttons=@($items | Where-Object Type -eq 'ControlType.Button')
-        $live=$buttons | Where-Object Name -eq 'Live' | Select-Object -First 1
-        if(!$live){
+        $tools=$items | Where-Object {$_.Type -eq 'ControlType.Button' -and $_.Name -eq 'Tools'} | Select-Object -First 1
+        if(!$tools){
             if($state.timer.ElapsedMilliseconds -gt 850){
-                $state.round++
-                $app.Resize((2190+10*($state.round % 2)),1050)
-                $app.FocusPreview()
+                Restore-PreviewPane
                 $state.timer.Restart()
             }
             return
         }
-        $tools=$buttons | Where-Object Name -eq 'Tools' | Select-Object -First 1
-        if(!$tools){
-            # Earlier releases did not label the ellipsis.
-            $tools=$buttons | Where-Object {$_.Y -eq $live.Y -and $_.X -gt $live.X} | Sort-Object X | Select-Object -Last 1
-        }
-        if(!$tools){return}
-        if(!$state.clicked -or $state.timer.ElapsedMilliseconds -gt 650){
+        if(!$state.clicked -or $state.timer.ElapsedMilliseconds -gt 850){
             $app.Click($tools.X,$tools.Y)
             $state.clicked=$true
             $state.timer.Restart()
@@ -180,7 +169,10 @@ Invoke-VezFixture desktop {
             return
         }
         Wait-PreviewControl 'Typst language' { Get-EditorButton '^Language: Typst$' } 40 | Out-Null
-        $app.Resize(2200,1050)
+        $app.Resize($PreviewWidth,1050)
+        $size=$app.WindowSize()
+        $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
+        Write-Host "Preview client $($app.ClientSize() -join 'x')"
         Start-Sleep -Milliseconds 800
         $app.Key(119)
         Wait-PreviewReady -Source

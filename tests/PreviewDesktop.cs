@@ -36,7 +36,9 @@ public sealed class PreviewDesktop : IDisposable {
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr j,int type,IntPtr info,int size);
     [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h,uint code);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,[In,Out]int[] point);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h,[In,Out]int[] point);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,[Out]int[] rect);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,[Out]int[] rect);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle,uint timeout);
@@ -138,16 +140,22 @@ public sealed class PreviewDesktop : IDisposable {
         if(!PostMessage(window,0x100,code,scan|1)||!PostMessage(window,0x101,code,scan|-1073741823))
             throw new Win32Exception();
     }
-    public void FocusPreview(){
+    // Windows can constrain SetWindowPos to the desktop size. Measure
+    // the actual viewport before trying to force a fresh GPUI layout.
+    public int[] WindowSize(){
+        var r=new int[4];
+        if(!GetWindowRect(window,r))throw new Win32Exception();
+        return new[]{r[2]-r[0],r[3]-r[1]};
+    }
+    public int[] ClientSize(){
         var r=new int[4];
         if(!GetClientRect(window,r))throw new Win32Exception();
-        ClickClient(r[2]*3/4,r[3]/2);
+        return new[]{r[2],r[3]};
     }
-    public int ViewportY(int x,int y){
-        var pt=new[]{x,y};
-        var r=new int[4];
-        if(!GetClientRect(window,r)||!ScreenToClient(window,pt))throw new Win32Exception();
-        return pt[1]<145?-1:pt[1]>r[3]-55?1:0;
+    public int ScreenBottom(){
+        var pt=new[]{0,ClientSize()[1]};
+        if(!ClientToScreen(window,pt))throw new Win32Exception();
+        return pt[1];
     }
     public void Scroll(int x,int y,int direction){
         var pt=new[]{x,y};

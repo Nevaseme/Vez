@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check Vez's control inventory. This is not a substitute for clicking the UI."""
+import os
 import re
+import shutil
+import subprocess
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -82,6 +85,14 @@ def src(name):
 
 
 class Buttons(unittest.TestCase):
+    def test_desktop_layouts(self):
+        shell = shutil.which("pwsh")
+        if not shell and not os.environ.get("GITHUB_ACTIONS"):
+            self.skipTest("PowerShell 7 is required for the desktop test harness")
+        self.assertTrue(shell, "PowerShell 7 is missing from the CI runner")
+        subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
+                        str(ROOT / "tests/CheckLayout.ps1")], check=True, timeout=30)
+
     def test_inventory_and_handlers(self):
         files = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*")
                  if p.is_file() and p.name.endswith((".rs", ".rs.inc"))}

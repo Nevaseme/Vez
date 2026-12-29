@@ -7,15 +7,40 @@ function Get-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0){
     } | Sort-Object Y,X)
     if($Index -lt $buttons.Count){$buttons[$Index]}
 }
+function Restore-PreviewPane {
+    # Only switch focus. Clicking the document itself may navigate to a
+    # source location and put focus straight back in the left pane.
+    $app.Key(116) # F5, workspace::ActivatePaneRight in the test keymap
+    $layout.Shrink=!$layout.Shrink
+    # Keep the width stable so refreshing the pane cannot change zoom.
+    $app.Resize($layout.Width,($layout.Height-12*[int]$layout.Shrink))
+}
+function Get-SettingsScroll([int]$Y,[int]$Height,[int]$Top,[int]$Bottom){
+    if($Y -lt $Top){return -1}
+    if($Y -gt $Bottom-$Height){return 1}
+    return 0
+}
+function Get-PreviewLayout([string[]]$Buttons){
+    # Only classify complete toolbars. A cached pane can be absent for
+    # a frame. Never infer a compact layout from one missing button.
+    if('Live' -notin $Buttons -or 'Tools' -notin $Buttons -or !($Buttons -match '^\d+%$')){return}
+    if('Save PDF' -in $Buttons -and 'Zoom in' -in $Buttons -and 'Zoom out' -in $Buttons){return 'wide'}
+    if('Save PDF' -notin $Buttons -and 'Zoom in' -notin $Buttons -and 'Zoom out' -notin $Buttons){return 'compact'}
+}
+function Invoke-PreviewAction([string]$Placement,[string]$Name){
+    if($Placement -eq 'wide'){Invoke-EditorButton ('^'+$Name+'$')}
+    elseif($Placement -ne 'compact'){throw "Unknown toolbar: $Placement"}
+    elseif($Name -eq 'Save PDF'){Invoke-ToolsEntry $Name}
+    else{Test-Zoom $Name}
+}
 function Wait-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0){
-    $attempt=@{number=0}
     $retry=[Diagnostics.Stopwatch]::StartNew()
     Wait-PreviewControl "$Type $Label" {
         $item=Get-EditorButton $Label $Type $Index
         if($item){return $item}
-        if($retry.ElapsedMilliseconds -gt 900 -and !$inReader -and !$inSettings -and $Type -eq 'Button' -and !(Get-EditorButton '^(Live|Pages|Close|Configure Vez)$')){
-            $app.Key(116)
-            $app.Resize((2190+10*($attempt.number++ % 2)),1050)
+        if($layout -and !$inSettings -and $retry.ElapsedMilliseconds -gt 900 -and
+            $Type -eq 'Button' -and !(Get-EditorButton '^(Tools|Close|Configure Vez)$')){
+            Restore-PreviewPane
             $retry.Restart()
         }
     }
@@ -23,14 +48,17 @@ function Wait-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0){
 function Invoke-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0){
     $button=Wait-EditorButton $Label $Type $Index
     if($inSettings){
-        for($i=0;$i -lt 40;$i++){
-            $direction=$app.ViewportY($button.X,$button.Y)
+        $bottom=$app.ScreenBottom()
+        for($i=0;;$i++){
+            $direction=Get-SettingsScroll $button.Y $button.Height $scrollTop $bottom
             if(!$direction){break}
+            if($i -ge 40){
+                throw "Could not scroll to $Label at y=$($button.Y), viewport=$scrollTop..$bottom"
+            }
             $app.Scroll($scrollX,$scrollY,$direction)
             Start-Sleep -Milliseconds 120
             $button=Wait-EditorButton $Label $Type $Index
         }
-        if($direction){throw "Could not scroll to $Label"}
     }
     Invoke-ButtonClick $button
 }
@@ -61,7 +89,7 @@ function Wait-PreviewReady([switch]$Source) {
             }elseif(!(Get-EditorButton '^Live$')){
                 # On first launch the keymap can load after the editor.
                 $app.Key(119)
-                $app.FocusPreview()
+                Restore-PreviewPane
             }
             $focus.Restart()
         }
@@ -69,7 +97,18 @@ function Wait-PreviewReady([switch]$Source) {
 }
 function Test-PreviewButtons {
     Wait-EditorButton '^\d+ / 3$' | Out-Null
-    Invoke-EditorButton '^Save PDF$'
+    $retry=[Diagnostics.Stopwatch]::StartNew()
+    $placement=Wait-PreviewControl 'Live toolbar' {
+        $buttons=@(Get-PreviewElements | Where-Object Type -eq 'ControlType.Button')
+        $value=Get-PreviewLayout $buttons.Name
+        if($value){return $value}
+        if($retry.ElapsedMilliseconds -gt 900){
+            Restore-PreviewPane
+            $retry.Restart()
+        }
+    }
+    Write-Host "Live toolbar: $placement"
+    Invoke-PreviewAction $placement 'Save PDF'
     $picker=Wait-PreviewControl 'PDF picker' {
         $dialog=$app.Popup()
         if($dialog -ne [IntPtr]::Zero){$dialog}
@@ -79,25 +118,18 @@ function Test-PreviewButtons {
     if(Test-Path -LiteralPath "$test\paper\main.pdf"){throw 'PDF exported despite cancellation'}
     Test-Zoom 'Fit page'
     Test-Zoom '100%'
-    # Older builds don't give their icon-only controls accessible names.
-    $namedIcons=Get-EditorButton '^Zoom in$'
-    if(!$namedIcons -and $env:GITHUB_ACTIONS -eq 'true'){
-        $namedIcons=Wait-EditorButton '^Zoom in$'
-    }
-    if($namedIcons){
-        Invoke-EditorButton '^Zoom in$'
-        Wait-EditorButton '^1[12]\d%$' | Out-Null
-        Invoke-EditorButton '^Zoom out$'
-        Wait-EditorButton '^100%$' | Out-Null
-        Invoke-EditorButton '^Find \(Ctrl\+F\)$'
-        Wait-EditorButton '^Find next$' | Out-Null
-        Invoke-EditorButton '^Close$'
-        $follow=Wait-EditorButton '^(Pause following|Return to cursor and resume following)$'
-        Invoke-ButtonClick $follow
-        $other=if($follow.Name -eq 'Pause following'){'Return to cursor and resume following'}else{'Pause following'}
-        Invoke-EditorButton "^$other$"
-        Wait-EditorButton ('^'+$follow.Name+'$') | Out-Null
-    }else{Write-Warning 'No named zoom icons. Preview icon clicks were not exercised.'}
+    Invoke-PreviewAction $placement 'Zoom in'
+    Wait-EditorButton '^1[12]\d%$' | Out-Null
+    Invoke-PreviewAction $placement 'Zoom out'
+    Wait-EditorButton '^100%$' | Out-Null
+    Invoke-EditorButton '^Find \(Ctrl\+F\)$'
+    Wait-EditorButton '^Find next$' | Out-Null
+    Invoke-EditorButton '^Close$'
+    $follow=Wait-EditorButton '^(Pause following|Return to cursor and resume following)$'
+    Invoke-ButtonClick $follow
+    $other=if($follow.Name -eq 'Pause following'){'Return to cursor and resume following'}else{'Pause following'}
+    Invoke-EditorButton "^$other$"
+    Wait-EditorButton ('^'+$follow.Name+'$') | Out-Null
     Test-Zoom 'Fit width'
     Invoke-EditorButton '^1 / 3$'
     Wait-EditorButton '^Go to page$' | Out-Null
@@ -123,12 +155,10 @@ function Test-PreviewButtons {
     Invoke-ToolsEntry 'Keep current document'
     Invoke-ToolsEntry 'Slide view'
     Wait-EditorButton '^\d+ / 3$' | Out-Null
-    if($namedIcons){
-        Invoke-EditorButton '^Next slide$'
-        Wait-EditorButton '^2 / 3$' | Out-Null
-        Invoke-EditorButton '^Previous slide$'
-        Wait-EditorButton '^1 / 3$' | Out-Null
-    }
+    Invoke-EditorButton '^Next slide$'
+    Wait-EditorButton '^2 / 3$' | Out-Null
+    Invoke-EditorButton '^Previous slide$'
+    Wait-EditorButton '^1 / 3$' | Out-Null
     Invoke-ToolsEntry 'Document view'
     Wait-EditorButton '^\d+ / 3$' | Out-Null
     Invoke-ToolsEntry 'Refresh'
@@ -224,6 +254,8 @@ function Open-VezSettings {
 function Test-UpdateButtons {
     $inSettings=$true
     $window=Open-VezSettings
+    $first=Wait-EditorButton '^Check for Updates$'
+    $scrollTop=$first.Y-[int]($first.Height/2)
     $anchor=Wait-EditorButton '^Choose version…$'
     $scrollX=$anchor.X
     $scrollY=$anchor.Y
@@ -281,6 +313,8 @@ function Test-UpdateButtons {
 function Test-SettingsButtons {
     $inSettings=$true
     $window=Open-VezSettings
+    $first=Wait-EditorButton '^Edit settings\.json$'
+    $scrollTop=$first.Y-[int]($first.Height/2)
     $manual=Wait-EditorButton '^Manual$'
     $scrollX=$manual.X
     $scrollY=$manual.Y
