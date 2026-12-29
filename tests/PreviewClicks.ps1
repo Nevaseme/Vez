@@ -10,6 +10,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Scratch.ps1"
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/PreviewDesktop.cs"
+. "$PSScriptRoot/EditorButtons.ps1"
 $slotDir=(Resolve-Path -LiteralPath $Slot).Path
 $editor="$slotDir\app\Zed.exe"
 $server="$slotDir\runtime\tinymist.exe"
@@ -28,7 +29,11 @@ function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12)
         $labels=@(Get-PreviewElements | Where-Object {$_.Type -eq 'ControlType.MenuItem' -or $_.Type -eq 'ControlType.Button'} | ForEach-Object {$_.Name} | Where-Object { $_ })
         Write-Host ("Controls: "+($labels -join ", "))
     }
-    throw "Timed out waiting for $Step"
+    if($log -and (Test-Path -LiteralPath $log)){
+        Select-String -LiteralPath $log -Pattern 'tinymist|typst_preview|panic|failed to load extension' |
+            Select-Object -Last 8 | ForEach-Object {Write-Host $_.Line}
+    }
+    throw "Timed out waiting for $Step. Windows: $($app.Titles())"
 }
 function Get-PreviewElements {
     $nodes=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
@@ -36,15 +41,15 @@ function Get-PreviewElements {
         try{$e=$node.Current;$r=$e.BoundingRectangle}
         catch [Windows.Automation.ElementNotAvailableException]{continue}
         if(!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0){
-            [pscustomobject]@{Type=$e.ControlType.ProgrammaticName;Name=$e.Name;X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}
+            [pscustomobject]@{Enabled=$e.IsEnabled;Type=$e.ControlType.ProgrammaticName;Name=$e.Name;X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}
         }
     }
 }
 function Get-PreviewMenuEntry([string]$Name){
-    # GPUI can restore focus to the editor while creating the split. Wait
-    # for a stable layout and a visible menu before invoking a command.
-    $state=@{last='';timer=[Diagnostics.Stopwatch]::StartNew()}
-    $app.FocusPreview()
+    # A cached pane can disappear from UI Automation for a frame. Force
+    # layout on this private desktop, then use the current button bounds.
+    $state=@{round=0;clicked=$false;timer=[Diagnostics.Stopwatch]::StartNew()}
+    $app.Resize(2190,1050)
     Wait-PreviewControl "preview menu > $Name" {
         $items=@(Get-PreviewElements)
         $menu=@($items | Where-Object Type -eq 'ControlType.MenuItem')
@@ -56,10 +61,11 @@ function Get-PreviewMenuEntry([string]$Name){
         $live=$buttons | Where-Object Name -eq 'Live' | Select-Object -First 1
         if(!$live){
             if($state.timer.ElapsedMilliseconds -gt 850){
+                $state.round++
+                $app.Resize((2190+10*($state.round % 2)),1050)
                 $app.FocusPreview()
                 $state.timer.Restart()
             }
-            $state.last=''
             return
         }
         $tools=$buttons | Where-Object Name -eq 'Tools' | Select-Object -First 1
@@ -68,15 +74,36 @@ function Get-PreviewMenuEntry([string]$Name){
             $tools=$buttons | Where-Object {$_.Y -eq $live.Y -and $_.X -gt $live.X} | Sort-Object X | Select-Object -Last 1
         }
         if(!$tools){return}
-        $position="$($tools.X),$($tools.Y)"
-        if($state.last -eq $position -and $state.timer.ElapsedMilliseconds -gt 500){
+        if(!$state.clicked -or $state.timer.ElapsedMilliseconds -gt 650){
             $app.Click($tools.X,$tools.Y)
+            $state.clicked=$true
             $state.timer.Restart()
         }
-        $state.last=$position
     } 20
 }
-Invoke-VezFixture check {
+function Close-TestDialog([string]$name){
+    $dialog=Wait-PreviewControl "$name dialog" {
+        $handle=$app.Dialog($name)
+        if($handle -ne [IntPtr]::Zero){$handle}
+    }
+    $tool=$app.DialogProcess($dialog)
+    try{
+        if($name -eq '画像の最適化'){
+            $picker=Wait-PreviewControl 'image file picker' {
+                $popup=$app.FilePicker($dialog)
+                if($popup -ne [IntPtr]::Zero){$popup}
+            }
+            $app.CloseDialog($picker)
+            Wait-PreviewControl 'closing file picker' { $app.Enabled($dialog) } | Out-Null
+        }
+        $app.CloseDialog($dialog)
+        if(!$tool.WaitForExit(10000)){throw "$name did not close"}
+        if($tool.ExitCode){throw "$name exited with code $($tool.ExitCode)"}
+    }finally{
+        $tool.Dispose()
+    }
+}
+Invoke-VezFixture desktop {
     param($test)
     $cfg="$test\data\config"
     New-Item -ItemType Directory -Path $cfg,"$test\data\extensions\installed","$test\paper" | Out-Null
@@ -88,13 +115,48 @@ Invoke-VezFixture check {
     $env:ZED_STATELESS=$null
     $env:LOCALAPPDATA="$test\local"
     $env:ZED_LOG='info,zed::typst_preview=debug'
-    @{telemetry=@{diagnostics=$false;metrics=$false};disable_ai=$true;auto_update=$false
+    @{telemetry=@{diagnostics=$false;metrics=$false};disable_ai=$true;auto_update=$false;auto_install_extensions=@{html=$false};suggest_extensions=$false
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
-    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f5":"workspace::ActivatePaneRight"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
-    [IO.File]::WriteAllText($paper,"= Paper`n`nA short paragraph.")
+    [IO.File]::WriteAllText($paper,"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
+    $allTests=!$Only
+    $settings=$allTests -or $Only -contains 'Settings'
+    $preview=$allTests -or $Only -contains 'Preview'
+    if($allTests -or $Only -contains 'Reader'){
+        $pdf="$test\paper\reader.pdf"
+        & $server compile --root "$test\paper" $paper $pdf
+        if($LASTEXITCODE){throw 'Cannot create test PDF'}
+        New-Item -ItemType Directory -Path "$test\reader\config" | Out-Null
+        Copy-Item -LiteralPath "$cfg\settings.json" -Destination "$test\reader\config"
+        Test-ReaderButtons $pdf
+        if(!$allTests -and $Only.Count -eq 1){return}
+    }
+    $updates=$Only -contains 'Updates'
+    if($updates){
+        if($Only.Count -ne 1){throw 'Run the installation fixture separately'}
+        $install="$test\local\ZedTypst"
+        $appPath="$install\versions\0123456789abcdef\app"
+        New-Item -ItemType Directory -Path $appPath | Out-Null
+        # Never target a real installation. Use only the editor binary and
+        # read-only dependencies, with a recording helper in an empty root.
+        foreach($file in 'Zed.exe','pdfium.dll','conpty.dll'){
+            $original="$slotDir\app\$file"
+            if(!(Test-Path -LiteralPath $original)){continue}
+            if([IO.Path]::GetPathRoot($original) -eq [IO.Path]::GetPathRoot($appPath)){
+                New-Item -ItemType HardLink -Path "$appPath\$file" -Target $original | Out-Null
+            }else{ Copy-Item -LiteralPath $original -Destination $appPath }
+        }
+        $editor="$appPath\Zed.exe"
+        $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        & $compiler /nologo /platform:x64 "/out:$install\Zed-Typst-Manager.exe" "$PSScriptRoot\UpdateProbe.cs"
+        if($LASTEXITCODE){throw 'Cannot build update probe'}
+        New-Item -ItemType File -Path "$install\test-installation","$install\requests.txt" | Out-Null
+        '{"auto":true,"tabs":true,"current":{"directory":"0123456789abcdef","tag":"current","managerVersion":"0.1.0"},"previous":{"tag":"old","managerVersion":"3.0.0.1"}}' | Set-Content "$install\state.json" -Encoding utf8NoBOM
+        $env:ZED_TYPST_MANAGED='1'
+    }
     $before=(Get-FileHash -LiteralPath $paper).Hash
     $log="$test\data\logs\Zed.log"
     $arguments='--user-data-dir "'+$test+'\data" "'+$paper+'"'
@@ -102,16 +164,26 @@ Invoke-VezFixture check {
     try{
         $h=Wait-PreviewControl 'test window' { $hwnd=$app.Editor();if($hwnd -ne [IntPtr]::Zero){$hwnd} } 40
         $app.Resize(1450,820)
-        Wait-PreviewControl 'language server' {
-            if((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern 'starting language server process.*tinymist' -Quiet)){return $true}
-        } 45 | Out-Null
-        $app.Key(119)
-        Wait-PreviewControl 'preview' {
-            Select-String -LiteralPath $log -Pattern 'Typst preview tracking editor' -Quiet
-        } 25 | Out-Null
         $window=[Windows.Automation.AutomationElement]::FromHandle($h)
         $null=Get-PreviewElements
-        $app.Resize(1500,835)
+        Wait-EditorButton '^Project Search$' | Out-Null
+        if($updates){
+            Test-UpdateButtons
+            $app.CheckAlive('completing installation requests')
+            Test-EditorLog $log
+            return
+        }
+        if(!$allTests -and $settings -and $Only.Count -eq 1){
+            Test-SettingsButtons
+            $app.CheckAlive('completing settings clicks')
+            Test-EditorLog $log
+            return
+        }
+        Wait-PreviewControl 'Typst language' { Get-EditorButton '^Language: Typst$' } 40 | Out-Null
+        $app.Resize(2200,1050)
+        Start-Sleep -Milliseconds 800
+        $app.Key(119)
+        Wait-PreviewReady -Source
         $cases=[ordered]@{
             'Insert table'='表を挿入'
             'Writing tools…'='Writing tools'
@@ -120,42 +192,23 @@ Invoke-VezFixture check {
             'Outline'='原稿の見出し'
             'Insert image'='画像の最適化'
         }
-        if(!$Only){$Only=@($cases.Keys)}
+        if($allTests -or $Only -contains 'Tools'){$Only=@($cases.Keys)}
+        else{$Only=@($Only | Where-Object {$_ -notin 'Reader','Preview','Settings'})}
         foreach($name in $Only){
             if(!$cases.Contains($name)){throw "Unknown test case $name"}
             Write-Host "Testing preview > $name"
             $entry=Get-PreviewMenuEntry $name
             $app.Click($entry.X,$entry.Y)
-            $dialog=Wait-PreviewControl "$name dialog" {
-                $handle=$app.Dialog($cases[$name])
-                if($handle -ne [IntPtr]::Zero){$handle}
-            }
-            $tool=$app.DialogProcess($dialog)
-            try{
-                if($name -eq 'Insert image'){
-                    $picker=Wait-PreviewControl 'image file picker' {
-                        $popup=$app.FilePicker($dialog)
-                        if($popup -ne [IntPtr]::Zero){$popup}
-                    }
-                    $app.CloseDialog($picker)
-                    Wait-PreviewControl 'closing file picker' { $app.Enabled($dialog) } | Out-Null
-                }
-                $app.CloseDialog($dialog)
-                if(!$tool.WaitForExit(10000)){throw "$name did not close"}
-                if($tool.ExitCode){throw "$name exited with code $($tool.ExitCode)"}
-            }finally{
-                $tool.Dispose()
-            }
+            Close-TestDialog $cases[$name]
             $app.CheckAlive($name)
         }
-        Get-PreviewMenuEntry 'Refresh' | Out-Null
-        $app.Key(27)
         $app.CheckAlive('completing preview clicks')
-        if(Select-String -LiteralPath $log -Pattern 'panicked at|while it is already being updated|ERROR \[zed::typst_preview' -Quiet){
-            throw 'Preview error in Zed.log'
-        }
+        if($Only.Count){Write-Host "PASS $($Only.Count) preview menu clicks and dialog cancellations"}
+        if($preview){Test-PreviewButtons}
+        if($settings){Test-SettingsButtons}
+        $app.CheckAlive('completing preview tests')
+        Test-EditorLog $log
         if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'Cancelling a dialog changed the source'}
-        Write-Host "PASS $($Only.Count) preview menu clicks and dialog cancellations"
     }finally{
         $app.Dispose()
     }

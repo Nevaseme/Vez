@@ -258,6 +258,7 @@ namespace TypstTools {
             try{
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                 string input;using(var r=new StreamReader(Console.OpenStandardInput(),Program.Utf8))input=r.ReadToEnd();
+                Program.Check(!String.IsNullOrWhiteSpace(input),"No request was received from the editor.");
                 var w=Json.Deserialize<Writing>(input)??new Writing();
                 if(mode=="snapshot"){History.Save(Program.LocalPath(w.file),w.text);return 0;}
                 string result=w.Execute(mode);

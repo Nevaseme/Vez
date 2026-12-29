@@ -1,7 +1,10 @@
 # One disposable profile per run, including when an assertion fails.
 function Invoke-VezFixture {
-    param([ValidateSet('check','tools')][string]$Kind, [scriptblock]$Run)
+    param([ValidateSet('check','tools','desktop')][string]$Kind, [scriptblock]$Run)
     $root = [IO.Path]::GetFullPath((Join-Path (Split-Path $PSScriptRoot) '.build'))
+    # Keep UI fixtures out of the source worktree so the editor does not
+    # discover the build checkout's Git root or project configuration.
+    if ($Kind -eq 'desktop') { $root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) }
     $build = [IO.Directory]::CreateDirectory($root)
     if ($build.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked directory: $root" }
     $name = "$Kind-$([guid]::NewGuid().ToString('N'))"

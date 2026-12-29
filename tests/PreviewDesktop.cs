@@ -74,10 +74,12 @@ public sealed class PreviewDesktop : IDisposable {
     public void CheckAlive(string step){
         if(WaitForSingleObject(process,0)!=258)throw new Exception("Vez exited during "+step+" (PID "+pid+").");
     }
-    public IntPtr Editor(){
+    public IntPtr Editor(){return Editor("main.typ");}
+    public IntPtr Editor(string title){
+        window=IntPtr.Zero;
         EnumDesktopWindows(desktop,(h,a)=>{
             int found;GetWindowThreadProcessId(h,out found);
-            if(found==pid&&IsWindowVisible(h)&&Title(h).Contains("main.typ"))window=h;
+            if(found==pid&&IsWindowVisible(h)&&Title(h).Contains(title))window=h;
             return window==IntPtr.Zero;
         },IntPtr.Zero);
         return window;
@@ -85,11 +87,22 @@ public sealed class PreviewDesktop : IDisposable {
     static string Title(IntPtr h){
         var text=new StringBuilder(240);GetWindowText(h,text,text.Capacity);return text.ToString();
     }
+    public string Titles(){
+        var result=new StringBuilder();
+        EnumDesktopWindows(desktop,(h,a)=>{
+            if(IsWindowVisible(h))result.Append(Title(h)).Append(" | ");
+            return true;
+        },IntPtr.Zero);
+        return result.ToString();
+    }
     public IntPtr Dialog(string title){
         IntPtr dialog=IntPtr.Zero;
         EnumDesktopWindows(desktop,(h,a)=>{
             int found;GetWindowThreadProcessId(h,out found);
-            if(found!=pid&&IsWindowVisible(h)&&Title(h)==title+"  \u2014  Vez")dialog=h;
+            if(found!=pid&&IsWindowVisible(h)){
+                string actual=Title(h);
+                if(actual==title||actual==title+"  \u2014  Vez")dialog=h;
+            }
             return dialog==IntPtr.Zero;
         },IntPtr.Zero);
         return dialog;
@@ -106,7 +119,14 @@ public sealed class PreviewDesktop : IDisposable {
         var popup=GetLastActivePopup(owner);
         return !IsWindowEnabled(owner)&&popup!=owner&&IsWindowVisible(popup)?popup:IntPtr.Zero;
     }
+    public IntPtr Popup(){return FilePicker(window);}
     public bool Enabled(IntPtr h){return IsWindowEnabled(h);}
+    public void ClickPromptButton(IntPtr button){
+        int owner;
+        if(button==IntPtr.Zero||GetWindowThreadProcessId(button,out owner)==0||owner!=pid)
+            throw new Exception("Not a prompt from the test editor");
+        if(!PostMessage(button,0x00F5,0,0))throw new Win32Exception(); // BM_CLICK
+    }
     public void CloseDialog(IntPtr h){
         if(!PostMessage(h,0x10,0,0))throw new Win32Exception();
     }
@@ -122,6 +142,19 @@ public sealed class PreviewDesktop : IDisposable {
         var r=new int[4];
         if(!GetClientRect(window,r))throw new Win32Exception();
         ClickClient(r[2]*3/4,r[3]/2);
+    }
+    public int ViewportY(int x,int y){
+        var pt=new[]{x,y};
+        var r=new int[4];
+        if(!GetClientRect(window,r)||!ScreenToClient(window,pt))throw new Win32Exception();
+        return pt[1]<145?-1:pt[1]>r[3]-55?1:0;
+    }
+    public void Scroll(int x,int y,int direction){
+        var pt=new[]{x,y};
+        if(!ScreenToClient(window,pt))throw new Win32Exception();
+        if(!PostMessage(window,0x200,0,(pt[1]<<16)|(pt[0]&65535))||
+           !PostMessage(window,0x20A,(-3*direction*120)<<16,(y<<16)|(x&65535)))
+            throw new Win32Exception();
     }
     public void Click(int x,int y){
         var pt=new[]{x,y};

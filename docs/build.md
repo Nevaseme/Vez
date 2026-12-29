@@ -14,6 +14,7 @@ From the repository root, run the checks for the part you changed.
 ./builder/Build-Tools.ps1
 ./tests/Tools.ps1
 python tests/test_core.py
+python tests/test_buttons.py
 python tests/test_manual.py
 ```
 
@@ -32,7 +33,11 @@ python builder/core.py check-package
 ./tests/Install.ps1 -PreviewClicks
 ```
 
-`./tests/Tools.ps1` checks the writing tool picker and dialog buttons. `./tests/Install.ps1 -PreviewClicks` opens a sample document in the test installation, presses F8 and uses the preview menu to open writing tools, citations, both table dialogs, the outline and image insertion. The test fails if a dialog fails to open or close, the editor exits or the document changes on cancellation.
+- `python tests/test_buttons.py` checks Vez's GPUI buttons and checkboxes, event handlers, update operations and tool forms. Update the inventory and interaction tests when adding a control.
+- `./tests/Tools.ps1` opens the writing, reading and Setup forms and checks the results of button clicks. File pickers, the clipboard and installation changes use test doubles.
+- `./tests/Install.ps1 -PreviewClicks` exercises preview, PDF, settings and update controls in the packaged editor. A test helper records update requests. The test fails if cancelling a confirmation starts an installation change.
+
+To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <version-directory> -Only Reader` in a separate process. Point `-Slot` at the directory containing `app` and `runtime`. Choose `Tools`, `Reader`, `Preview`, `Settings` or `Updates` for `-Only`. Some controls, including external links, are checked only in source.
 
 The editor runs with a disposable profile on a private Windows desktop. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
 

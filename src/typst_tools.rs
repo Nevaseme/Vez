@@ -301,6 +301,9 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
         let encoded = serde_json::to_vec(&payload)?;
         drop(payload);
         input.write_all(&encoded).await?;
+        // On Windows the async pipe buffers writes on a worker thread.
+        // Drain it before closing stdin or the helper can see a truncated request.
+        input.flush().await?;
     }
     drop(input);
     let mut bytes = Vec::new();
@@ -811,14 +814,16 @@ impl Render for PrintedPage {
 
 fn follow_button(owner: WeakEntity<Preview>, following: bool) -> ui::IconButton {
     use ui::vez_i18n::label as tr;
+    let label = tr(if following {
+        "Pause following"
+    } else {
+        "Return to cursor and resume following"
+    });
     ui::IconButton::new("follow", ui::IconName::Crosshair)
+        .aria_label(label)
         .toggle_state(following)
         .selected_icon_color(Color::Accent)
-        .tooltip(ui::Tooltip::text(tr(if following {
-            "Pause following"
-        } else {
-            "Return to cursor and resume following"
-        })))
+        .tooltip(ui::Tooltip::text(label))
         .on_click(move |_, _, cx| {
             owner.update(cx, |p, cx| p.toggle(cx)).ok();
         })
@@ -1048,6 +1053,11 @@ impl Preview {
                 ] {
                     row = row.child(
                         IconButton::new(id, icon)
+                            .aria_label(tr(if id == "slide-prev" {
+                                "Previous slide"
+                            } else {
+                                "Next slide"
+                            }))
                             .disabled(number == 0 || number > total)
                             .on_click(cx.listener(move |p, _, _, cx| {
                                 if let Some(v) = &p.live {
@@ -1075,6 +1085,7 @@ impl Preview {
                 }
                 row = row.child(
                     IconButton::new(id, icon)
+                        .aria_label(tr(title))
                         .disabled(!enabled)
                         .tooltip(Tooltip::text(tr(title)))
                         .on_click(cx.listener(move |p, _, _, cx| {
@@ -1097,6 +1108,7 @@ impl Preview {
             if !compact {
                 row = row.child(
                     IconButton::new("out", IconName::Dash)
+                        .aria_label(tr("Zoom out"))
                         .tooltip(Tooltip::text(tr("Zoom out")))
                         .on_click(cx.listener(|p, _, _, cx| p.zoom(-1, cx))),
                 );
@@ -1129,6 +1141,7 @@ impl Preview {
             if !compact {
                 row = row.child(
                     IconButton::new("in", IconName::Plus)
+                        .aria_label(tr("Zoom in"))
                         .tooltip(Tooltip::text(tr("Zoom in")))
                         .on_click(cx.listener(|p, _, _, cx| p.zoom(1, cx))),
                 );
@@ -1138,6 +1151,7 @@ impl Preview {
             }
             row = row.child(
                 IconButton::new("find", IconName::MagnifyingGlass)
+                    .aria_label(tr("Find (Ctrl+F)"))
                     .tooltip(Tooltip::text(tr("Find (Ctrl+F)")))
                     .on_click(cx.listener(|p, _, _, cx| {
                         if let Some(live) = &p.live {

@@ -6,6 +6,7 @@
             let editor = editor.clone();
             return Some(
                 IconButton::new("typst-preview", IconName::Eye)
+                    .aria_label(ui::vez_i18n::label("Preview Typst to the Side (Ctrl+K V)"))
                     .icon_size(IconSize::Small)
                     .style(ButtonStyle::Subtle)
                     .tooltip(Tooltip::text(ui::vez_i18n::label("Preview Typst to the Side (Ctrl+K V)")))

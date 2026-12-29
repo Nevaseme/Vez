@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check Vez's control inventory. This is not a substitute for clicking the UI."""
+import re
+import unittest
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+BUTTON = re.compile(
+    r'\b(?:IconButton|Button|ButtonLike|Checkbox|UpdateButton)::new\(\s*'
+    r'\(?(?:"([^"]+)"|([^,\n]+))'
+)
+
+# Constructor IDs, including the keys of controls built in a loop. Count
+# duplicates as separate sites, e.g. the two independent "id" loops.
+SITES = {
+    "live_preview.rs": "typst-problem",
+    "native_pdf.rs": "edit-source prev-match commit close-field",
+    "pdf_reader.rs": "pdf-dock key",
+    "reference_view.rs": (
+        "check-library inspect-again dismiss-inspector typst-location empty-page "
+        "key find-entry reference-kind reference-uses reference-insert label"
+    ),
+    "tinymist_tools.rs": "vez-document-status",
+    "toolbar.rs.inc": "typst-preview",
+    "typst_features.rs": (
+        'id vez-edit-settings vez-ui-ja pdf-window ElementId::from(feature.marker()) '
+        'id format!("tm-{key}-{value}") ElementId::from(key) format!("open-{ext}-{id}") '
+        'choose-image-dir vez-project-json toggle-project-fonts remove-project-font '
+        'add-project-font project-output clear-project-output'
+    ),
+    "typst_tools.rs": (
+        "follow choose-mode id id typst-page-number out zoom in find export-pdf "
+        "prev-page next-page retry dock tools"
+    ),
+}
+
+# Verify the requested operation without launching an updater, opening a
+# browser or changing the developer's default application.
+INSTALLATION = {
+    "apply-vez-update": 'after_exit("restart",',
+    "IconName::Warning": "check(w,cx)",
+    "typst-update": "check(w,cx)",
+    "typst-auto": 'run(ifenabled{"pause"}else{"resume"}',
+    "typst-versions": 'run("versions1",',
+    "typst-previous": 'confirm("rollback",',
+    "typst-releases": 'cx.open_url(',
+    "release": "confirm(command.clone(),",
+    "older-page": "page.saturating_sub(1)",
+    "newer-page": "page+1",
+    "typst-integration": "after_exit(action,",
+    "import-profile": 'after_exit("import-profile",',
+    "typst-default": 'confirm("official",',
+    "typst-shortcut": 'run("shortcut",',
+    "typst-repair": 'confirm("repair",',
+    "typst-help": 'manual_url("guide",',
+    "typst-folder": "cx.open_with_system(&folder)",
+    "typst-log": "cx.open_with_system(iflog.exists()",
+    "typst-language": 'run("language",',
+    "typst-setup": "cx.open_url(SETUP)",
+}
+SITES["updates.rs"] = " ".join(INSTALLATION)
+
+
+def check_sites(test, name, source):
+    matches = list(BUTTON.finditer(source))
+    keys = [m[1] or m[2] for m in matches]
+    test.assertEqual(Counter(keys), Counter(SITES.get(name, "").split()), name)
+    for i, key in enumerate(keys):
+        end = matches[i+1].start() if i+1 < len(keys) else len(source)
+        body = re.sub(r"\s+", "", source[matches[i].end():end])
+        handler = ".menu(" if key in {"choose-mode", "zoom", "tools"} else ".on_click("
+        test.assertTrue(handler in body, f"Missing handler for {name}:{key}")
+        if name == "updates.rs":
+            test.assertTrue(INSTALLATION[key] in body, f"Unexpected operation for {key}")
+    return len(matches)
+
+
+def src(name):
+    return (SRC / name).read_text(encoding="utf8")
+
+
+class Buttons(unittest.TestCase):
+    def test_inventory_and_handlers(self):
+        files = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*")
+                 if p.is_file() and p.name.endswith((".rs", ".rs.inc"))}
+        self.assertFalse(SITES.keys() - files)
+        count = 0
+        for name in sorted(files):
+            with self.subTest(name=name):
+                count += check_sites(self, name, src(name))
+        print(f"{count} GPUI button and checkbox sites checked")
+
+    def test_dynamic_groups(self):
+        for name, loop, expected in [
+            ("pdf_reader.rs", "key, text, disabled",
+             "back forward browse prev goto next out actual in width page find "
+             "note copy-notes embed-notes reload window"),
+            ("typst_tools.rs", "kind, title",
+             "choose outline refs check table writing-grid image writing-cite writing-writing"),
+            ("typst_tools.rs", "id, icon, number", "slide-prev slide-next"),
+            ("typst_tools.rs", "id, icon, title, enabled, next", "back forward"),
+            ("reference_view.rs", "key, title, action", "citations symbols"),
+            ("reference_view.rs", "id, (label, kind)", "All Figures Tables Equations Headings"),
+            ("reference_view.rs", "label, next", "Previous Next"),
+        ]:
+            with self.subTest(loop=loop):
+                rows = src(name).split(f"for ({loop}) in [", 1)[1].split("]", 1)[0]
+                self.assertCountEqual(re.findall(r'\(\s*"([^"]+)"\s*,', rows), expected.split())
+
+    def test_tool_windows(self):
+        forms = []
+        for path in (ROOT / "tools").glob("*.cs"):
+            forms += re.findall(r"\bclass\s+(\w+)\s*:\s*(?:ToolForm|Form)\b",
+                                path.read_text(encoding="utf8"))
+        self.assertCountEqual(forms, (
+            "ToolForm FileList TableForm ImageForm OutlineForm PdfNavigation Library "
+            "Notes Reader Review Compare Fonts Picker"
+        ).split())
+
+    def test_incomplete_coverage_fails(self):
+        sample = 'Button::new("typst-problem", name).on_click(handler)'
+        check_sites(self, "live_preview.rs", sample)
+        for broken in (sample + 'Button::new("untested", name).on_click(handler)',
+                       sample.replace(".on_click(handler)", ""), ""):
+            with self.assertRaises(AssertionError):
+                check_sites(self, "live_preview.rs", broken)
+
+    def test_flush_before_dropping_tool_pipe(self):
+        code = src("typst_tools.rs").split("input.write_all(&encoded).await?", 1)[1]
+        self.assertIn("input.flush().await?", code.split("drop(input);", 1)[0])
+        self.assertLess(code.index("drop(input);"), code.index(".read_to_end("))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,7 @@ Windows x64、PowerShell 7、Git、Python 3.11 以降、Rustup、Visual Studio �
 ./builder/Build-Tools.ps1
 ./tests/Tools.ps1
 python tests/test_core.py
+python tests/test_buttons.py
 python tests/test_manual.py
 ```
 
@@ -32,7 +33,11 @@ python builder/core.py check-package
 ./tests/Install.ps1 -PreviewClicks
 ```
 
-`./tests/Tools.ps1` は執筆ツールの選択とキャンセルなどをテストします。`./tests/Install.ps1 -PreviewClicks` はテスト用にインストールした Vez で原稿を開き、F8 を押して、プレビューの「…」から執筆ツール、引用、表の挿入・編集、見出し、画像の挿入を順に確認します。ダイアログが開かない、閉じられない、Vez が終了する、原稿が書き換わるなどの問題があれば失敗します。
+- `python tests/test_buttons.py` は、Vez が追加した GPUI のボタンとチェックボックスの定義、イベント処理、更新操作の呼び出し先、執筆ツールの画面一覧を照合します。ボタンを増やしたらこの一覧と操作試験を更新してください。
+- `./tests/Tools.ps1` は執筆・閲覧ツールと Setup のフォームを開き、ボタンを押して結果を検査します。ファイルの選択、クリップボード、インストール先の変更にはテスト用の処理を使います。
+- `./tests/Install.ps1 -PreviewClicks` は配布版のプレビュー、PDF、設定、更新画面を操作します。更新プログラムは、渡された引数を記録するテスト用プログラムに置き換えます。更新や復元の確認画面で取り消した後に処理が始まると失敗します。
+
+特定の画面だけを再テストするには、別の PowerShell プロセスで `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <バージョンのフォルダー> -Only Reader` を実行します。`-Slot` には `app` と `runtime` を含むフォルダー、`-Only` には `Tools`、`Reader`、`Preview`、`Settings`、`Updates` のいずれかを指定します。外部サイトを開くボタンなどはコードの検査のみです。
 
 この操作には一時プロファイルと非表示のデスクトップを使います。Windows に対話型デスクトップがない場合は、エディタのクリック試験だけをスキップし、ログに警告を残します。
 

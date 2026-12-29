@@ -311,8 +311,12 @@ if($PreviewClicks){
     # GPUI checks whether the Windows session has an interactive window station.
     Add-Type -AssemblyName System.Windows.Forms
     if([Windows.Forms.SystemInformation]::UserInteractive){
-        & pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/PreviewClicks.ps1" -Slot "$env:ZTM_TEST_ROOT\versions\$first"
-        if($LASTEXITCODE){throw 'Packaged editor preview clicks failed'}
+        $failures=@()
+        foreach($group in 'Tools','Reader','Preview','Settings','Updates'){
+            & pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/PreviewClicks.ps1" -Slot "$env:ZTM_TEST_ROOT\versions\$first" -Only $group
+            if($LASTEXITCODE){$failures+=$group}
+        }
+        if($failures.Count){throw "Packaged editor clicks failed: $($failures -join ', ')"}
     }else{
         Write-Warning 'Skipping editor clicks: no interactive Windows desktop. Tool button tests run in Tools.ps1.'
     }

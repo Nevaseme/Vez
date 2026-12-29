@@ -29,7 +29,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Check build routing and release verification
-        run: python3 tests/test_core.py
+        run: |
+          python3 tests/test_core.py
+          python3 tests/test_buttons.py
       - name: Check the manual
         run: python3 tests/test_manual.py
       - id: stable
