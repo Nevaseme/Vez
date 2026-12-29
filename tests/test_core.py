@@ -18,6 +18,19 @@ COMMIT = "a" * 40
 TAG = "v1.33.0-r123"
 
 
+class PreviewDispatch(unittest.TestCase):
+    def test_workspace_tools_do_not_reenter_preview(self):
+        # Context<Preview>::defer_in leases Preview again, so a workspace
+        # command that reads or updates the current preview will panic.
+        source = (core.ROOT / "src/typst_tools.rs").read_text(encoding="utf-8")
+        dispatch = source.split("    fn tool(", 1)[1].split("    fn tools(", 1)[0]
+        self.assertNotIn(".defer_in(", dispatch, "workspace tools must run outside Preview::update")
+        self.assertIn("win.defer(cx,", dispatch)
+        deferred = dispatch.split("win.defer(cx,", 1)[1]
+        for call in ("writing_command(", "run_editor_tool(", "choose_document("):
+            self.assertIn(call, deferred)
+
+
 class SourceBundle(unittest.TestCase):
     def test_added_rust_sources_are_packaged(self):
         copied = subprocess.check_output(

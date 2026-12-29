@@ -1,6 +1,6 @@
 # Use only the test build, which supports a disposable data directory and a local test feed.
 [CmdletBinding()]
-param()
+param([switch]$PreviewClicks)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot
 $files="$base\out\release"
@@ -307,6 +307,16 @@ if((Get-FileHash -LiteralPath $tool).Hash -ne (Get-FileHash -LiteralPath "$base\
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe")){throw 'Missing bundled compiler'}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\bin\vez.exe")){throw 'Missing CLI'}
 Write-Output 'PASS installed preview tools and Tinymist'
+if($PreviewClicks){
+    # GPUI checks whether the Windows session has an interactive window station.
+    Add-Type -AssemblyName System.Windows.Forms
+    if([Windows.Forms.SystemInformation]::UserInteractive){
+        & pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/PreviewClicks.ps1" -Slot "$env:ZTM_TEST_ROOT\versions\$first"
+        if($LASTEXITCODE){throw 'Packaged editor preview clicks failed'}
+    }else{
+        Write-Warning 'Skipping editor clicks: no interactive Windows desktop. Tool button tests run in Tools.ps1.'
+    }
+}
 # Node is a test driver only. The installed preview talks to Tinymist in Rust.
 if((Get-Command node -ErrorAction SilentlyContinue) -and (node -p 'typeof WebSocket') -eq 'function'){
     node "$PSScriptRoot\Live.cjs" "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe" $tool

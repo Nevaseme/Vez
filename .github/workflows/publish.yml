@@ -108,7 +108,8 @@ jobs:
           if($p.ExitCode -ne 0){Get-Content feed-error.txt;throw 'Manager cannot verify the public release feed'}
       - name: Verify installation, validation failures and rollback
         shell: pwsh
-        run: ./tests/Install.ps1
+        timeout-minutes: 15
+        run: ./tests/Install.ps1 -PreviewClicks
       - id: release
         name: Check for an identical published build
         env:

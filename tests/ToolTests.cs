@@ -8,6 +8,18 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        // The hosted runner can create WinForms controls even when GPUI
+        // cannot open an editor window. Exercise the real Click handlers.
+        static void Click(ToolForm form,bool accept=false){
+            form.ShowInTaskbar=false;
+            form.Opacity=0;
+            form.Visible=true;
+            var button=accept?form.AcceptButton:form.CancelButton;
+            Assert(button!=null,"Missing button in "+form.Text);
+            button.PerformClick();
+            Assert(!form.Visible,"Button did not close "+form.Text);
+            Assert(accept?form.Result=="Citations":form.Result=="","Unexpected result from "+form.Text);
+        }
         static void WritingCases(string root,string file,string pdf){
             var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
             var profile=Writing.Json.Serialize(new{result=new{tracingData=Writing.Json.Serialize(new[]{
@@ -126,9 +138,13 @@ namespace TypstTools {
             Writing.Create(w.file,w.text);Writing.Create(Path.Combine(root,"second.md"),"[[first]]");
             var links=Notes.Links(w);
             Assert(links.Count==3&&links.Keys.Any(k=>k.StartsWith("Backlink")),"links and backlinks");
+            using(var picker=new Writing.Picker("Writing tools",new[]{"Citations","Check spelling"}))Click(picker,true);
+            using(var picker=new Writing.Picker("Writing tools",new[]{"Citations"}))Click(picker);
             using(var notes=new Notes(w))using(var review=new Review(w))using(var library=new Library(w))
             using(var table=new TableForm(root,grid))using(var viewer=new Reader(pdf,false)){
-                Assert(notes.Controls.Count>0&&review.Controls.Count>0&&library.Controls.Count>0&&table.Controls.Count>0&&viewer.Controls.Count>0,"writing forms");
+                Assert(notes.Controls.Count>0&&review.Controls.Count>0&&viewer.Controls.Count>0,"writing forms");
+                Click(library);
+                Click(table);
             }
             Console.WriteLine("PASS citations, tables, edits, math, templates, PDF, PNG, SVG, ZIP, review, drafts and notes");
         }
@@ -202,8 +218,11 @@ namespace TypstTools {
             bool failed=false;try{Manuscript.Compile(file,root,false,false);}catch(InvalidDataException){failed=true;}
             Assert(failed&&File.Exists(pdf),"Retain last successful PDF");
             using(var grid=new TableForm(root))using(var outline=new OutlineForm(file,root))using(var photo=new ImageForm(file,root)){
-                Assert(grid.Controls.Count>0&&photo.Controls.Count>0&&outline.Controls.Count>0,"UI");
+                Assert(photo.Controls.Count>0,"Image form");
+                Click(grid);
+                Click(outline);
             }
+            Console.WriteLine("PASS writing tool selection and cancellation, citations, tables and outline buttons");
             Console.WriteLine("PASS tables, escaping, PNG/JPEG scaling, outline, PDF, draft, cache, error retention");
         }
     }

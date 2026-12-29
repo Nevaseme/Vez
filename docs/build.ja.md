@@ -29,8 +29,12 @@ $b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json
 ./builder/Package.ps1 -Tag $b.tag -Builder $b.builderCommit
 python builder/core.py check-package
 ./tests/Tools.ps1
-./tests/Install.ps1
+./tests/Install.ps1 -PreviewClicks
 ```
+
+`./tests/Tools.ps1` は執筆ツールの選択とキャンセルなどをテストします。`./tests/Install.ps1 -PreviewClicks` はテスト用にインストールした Vez で原稿を開き、F8 を押して、プレビューの「…」から執筆ツール、引用、表の挿入・編集、見出し、画像の挿入を順に確認します。ダイアログが開かない、閉じられない、Vez が終了する、原稿が書き換わるなどの問題があれば失敗します。
+
+この操作には一時プロファイルと非表示のデスクトップを使います。Windows に対話型デスクトップがない場合は、エディタのクリック試験だけをスキップし、ログに警告を残します。
 
 出力先は `out/release` です。Setup と更新プログラムだけをビルドする場合は `./builder/Build-Manager.ps1` を実行します。旧版から更新できるように、更新プログラムのファイル名は `Zed-Typst-Manager.exe` のままにしてください。
 

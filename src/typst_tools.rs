@@ -952,33 +952,35 @@ impl Preview {
             self.research_open(kind == "check", cx);
             return;
         }
-        if kind == "choose" {
-            if let (Some(ws), Some(ed)) = (self.workspace.upgrade(), self.editor.upgrade())
-                && let Some(file) = source(&ed, cx)
-            {
-                cx.defer_in(win, move |_, win, cx| {
-                    ws.update(cx, |ws, cx| choose_document(ws, ed, file, win, cx))
-                });
-            }
-            return;
-        }
-        let editor = if matches!(kind, "outline" | "export-pdf") {
-            self.root_editor(cx).or_else(|| self.editor.upgrade())
-        } else {
-            self.editor.upgrade()
-        };
-        if let (Some(ws), Some(editor)) = (self.workspace.upgrade(), editor) {
-            win.focus(&editor.focus_handle(cx), cx);
-            cx.defer_in(win, move |_, win, cx| {
-                ws.update(cx, |ws, cx| {
-                    if let Some(mode) = kind.strip_prefix("writing-") {
-                        writing_command(ws, Some(editor), mode, win, cx);
-                    } else {
-                        run_editor_tool(ws, editor, kind, win, cx);
+        // Workspace commands can read or replace this very preview. A
+        // Context::defer_in callback would hold its update lease again.
+        let origin = cx.weak_entity();
+        win.defer(cx, move |win, cx| {
+            let Some(view) = origin.upgrade() else { return };
+            let preview = view.read(cx);
+            let editor = if matches!(kind, "outline" | "export-pdf") {
+                preview.root_editor(cx).or_else(|| preview.editor.upgrade())
+            } else {
+                preview.editor.upgrade()
+            };
+            let (Some(ws), Some(editor)) = (preview.workspace.upgrade(), editor) else {
+                return;
+            };
+            ws.update(cx, |ws, cx| {
+                if kind == "choose" {
+                    if let Some(file) = source(&editor, cx) {
+                        choose_document(ws, editor, file, win, cx);
                     }
-                })
+                    return;
+                }
+                win.focus(&editor.focus_handle(cx), cx);
+                if let Some(mode) = kind.strip_prefix("writing-") {
+                    writing_command(ws, Some(editor), mode, win, cx);
+                } else {
+                    run_editor_tool(ws, editor, kind, win, cx);
+                }
             });
-        }
+        });
     }
     fn tools(&self, cx: &Context<Self>) -> impl IntoElement {
         use ui::{ContextMenu, IconButton, IconName, PopoverMenu, Tooltip};
@@ -1199,7 +1201,7 @@ impl Preview {
         row.child(
             PopoverMenu::new("preview-tools")
                 .trigger_with_tooltip(
-                    IconButton::new("tools", IconName::Ellipsis),
+                    IconButton::new("tools", IconName::Ellipsis).aria_label(tr("Tools")),
                     Tooltip::text(tr("Tools")),
                 )
                 .anchor(gpui::Anchor::TopRight)

@@ -109,7 +109,7 @@ namespace TypstTools {
         internal static string Pick(string title,IEnumerable<string> items){
             using(var f=new Picker(title,items))return f.ShowDialog()==DialogResult.OK?f.Result:null;
         }
-        sealed class Picker:ToolForm {
+        internal sealed class Picker:ToolForm {
             readonly ListBox rows=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,HorizontalScrollbar=true};
             public Picker(string title,IEnumerable<string> items):base(title){
                 var all=items.ToArray();

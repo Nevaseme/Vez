@@ -29,8 +29,12 @@ $b = Get-Content ./BUILD.json -Raw | ConvertFrom-Json
 ./builder/Package.ps1 -Tag $b.tag -Builder $b.builderCommit
 python builder/core.py check-package
 ./tests/Tools.ps1
-./tests/Install.ps1
+./tests/Install.ps1 -PreviewClicks
 ```
+
+`./tests/Tools.ps1` checks the writing tool picker and dialog buttons. `./tests/Install.ps1 -PreviewClicks` opens a sample document in the test installation, presses F8 and uses the preview menu to open writing tools, citations, both table dialogs, the outline and image insertion. The test fails if a dialog fails to open or close, the editor exits or the document changes on cancellation.
+
+The editor runs with a disposable profile on a private Windows desktop. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
 
 The package is in `out/release`. To build Setup and the update helper, run `./builder/Build-Manager.ps1`. Keep the helper's filename `Zed-Typst-Manager.exe` for compatibility with existing installations.
 
