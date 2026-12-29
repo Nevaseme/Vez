@@ -186,6 +186,9 @@ pub struct PreviewDoubleClick(
 );
 impl gpui::Global for PreviewDoubleClick {}
 
+pub struct DoiPaste(pub fn(&crate::Editor, &str, &mut gpui::Window, &mut gpui::Context<crate::Editor>));
+impl gpui::Global for DoiPaste {}
+
 '@
 $hover = Add-At $hover ("#[derive(Default)]"+$lf+"pub struct HoverState {") ($bridge+$lf) -Before
 $hover = Add-At $hover 'pub struct HoverState {' ($lf+'    reference_preview: Option<gpui::AnyView>,')
@@ -213,6 +216,15 @@ Write-IfDifferent $dapClient (Add-At (Read-Original $dapClient) '        let ser
 $clipboardName = 'crates/editor/src/clipboard.rs'
 $clipboard = Read-Original $clipboardName
 $clipboard = Add-At $clipboard '            let is_markdown = {' ((Get-Content "$PSScriptRoot/src/typst_paste.rs.inc" -Raw) + $lf) -Before
+$doiHook = @'
+        // Keep normal paste and undo, including when lookup fails.
+        if let Some(entry) = &clipboard_string
+            && let Some(hook) = cx.try_global::<crate::hover_popover::DoiPaste>().map(|h| h.0)
+        {
+            hook(self, entry.text(), window, cx);
+        }
+'@
+$clipboard = Add-At $clipboard '        match clipboard_string {' ($doiHook+$lf) -Before
 $inputName = 'crates/editor/src/input.rs'
 $inputBody = Read-Original $inputName
 $inputBody = Add-At $inputBody '                            if let Some(comment_delimiter) = maybe!({' ((Get-Content "$PSScriptRoot/src/typst_enter.rs.inc" -Raw).TrimEnd()+$lf) -Before

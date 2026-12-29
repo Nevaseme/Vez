@@ -71,7 +71,7 @@ async function checkPdf(previousPdf) {
     assert.equal(pdf.subarray(0,5).toString(), "%PDF-");
     assert.ok(!fs.existsSync(path.join(root, "main.pdf")));
     if (!process.argv[3]) return;
-    const run = (args, input) => execFileSync(process.argv[3], args, {input, windowsHide:true, timeout:15000, stdio:"pipe"});
+    const run = (args, input) => execFileSync(process.argv[3], args, {input, maxBuffer:4*1024*1024, windowsHide:true, timeout:15000, stdio:"pipe"});
     function pack(bytes) {
         const size = Buffer.alloc(4);
         size.writeUInt32LE(bytes.length);
@@ -145,6 +145,27 @@ async function checkPdf(previousPdf) {
     assert.deepEqual(info.slice(0,5), JSON.parse(replies[0].subarray(4,normalEnd)));
     assert.deepEqual(info[5], []);
     assert.deepEqual(dark.subarray(darkEnd), replies[0].subarray(normalEnd));
+    // A windowed request must match the exact rows, including content
+    // crossing the cut. Links and text remain in whole-page coordinates.
+    function band(kind, page, width, start, end) {
+        const range = Buffer.alloc(8);
+        range.writeUInt32LE(start); range.writeUInt32LE(end, 4);
+        return Buffer.concat([packet(kind, page, width), range]);
+    }
+    for (const page of [0,1]) {
+        const width=384, stride=width*4;
+        const [whole, top, bottom] = frames(saved, [
+            packet(3,page,width), band(4,page,width,0,256), band(5,page,width,256,16384)]);
+        const split=b=>[JSON.parse(b.subarray(4,4+b.readUInt32LE(0))),b.subarray(4+b.readUInt32LE(0))];
+        const [fullMeta, pixels]=split(whole);
+        const [firstMeta, a]=split(top), [lastMeta, b]=split(bottom);
+        assert.deepEqual(firstMeta.slice(0,5),fullMeta.slice(0,5));
+        assert.deepEqual(lastMeta.slice(0,6),fullMeta);
+        assert.equal(a.length,256*stride);
+        assert.deepEqual(lastMeta.slice(6),[pixels.length/stride,256]);
+        assert.ok(Buffer.concat([a,b]).equals(pixels),"PDF strips differ from full page");
+    }
+    assert.throws(()=>frames(saved,[band(4,0,256,512,256)]));
     assert.deepEqual(JSON.parse(frames("-",[packet(2,0,0,pdf)])[0]),[]);
     // Query after a previous SVG export, including a chapter with unsaved changes.
     const query = path.join(root, ".zt-test.tmp");

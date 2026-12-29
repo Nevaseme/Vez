@@ -59,6 +59,8 @@ Use a relative path such as `figures/plots`. Use forward slashes and omit `..`.
 
 | JSON path | Type | Default | Choices | Effect |
 | --- | --- | --- | --- | --- |
+| `vez.writing.doi_paste` | string | `text` | `text`, `cite`, `references` | Keep a pasted DOI as text, cite it, or list it only in the bibliography. Conversion sends new DOIs to doi.org. |
+| `vez.writing.bibliography_style` | string | `ieee` | `ieee`, `apa`, `chicago`, `mla` | Style for new bibliographies. Existing style rules in the document take precedence. |
 | `vez.writing.image_folder` | string | `""` | — | Folder for pasted images, relative to the source or project root. An empty string uses the base folder itself. |
 | `vez.writing.template` | boolean | `true` | `true`, `false` | Offer templates when inserting a new Typst document. |
 | `vez.writing.paste_project` | boolean | `false` | `true`, `false` | Resolve the pasted image folder from the project root instead of the source folder. |

@@ -336,10 +336,69 @@ fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
         && b.clip_offset(end, language::Bias::Left) == end
 }
 
+fn doi_paste(editor: &Editor, text: &str, window: &mut Window, cx: &mut Context<Editor>) {
+    use settings::VezDoiPaste;
+    let mode = match cx.global::<Features>().doi_paste {
+        VezDoiPaste::Text => return,
+        VezDoiPaste::Cite => "doi-cite",
+        VezDoiPaste::References => "doi-only",
+    };
+    if !(9..=512).contains(&text.len()) || !text.is_ascii() || text.contains(['\r', '\n']) {
+        return;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    if ![
+        "10.",
+        "doi:",
+        "https://doi.org/10.",
+        "http://doi.org/10.",
+        "https://dx.doi.org/10.",
+        "http://dx.doi.org/10.",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(*p))
+        || !lower.contains('/')
+        || editor.selections.count() != 1
+        || editor.read_only(cx)
+    {
+        return;
+    }
+    let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
+        return;
+    };
+    if path_of(&buffer, cx).is_none() || buffer.read(cx).len() > 8 * 1024 * 1024 {
+        return;
+    }
+    let Some(ws) = editor.workspace() else { return };
+    let version = buffer.read(cx).version();
+    let ed = cx.weak_entity();
+    let pasted = text.to_string();
+    window.defer(cx, move |win, cx| {
+        let Some(ed) = ed.upgrade() else { return };
+        if buffer.read(cx).version() == version || source(&ed, cx) != Some(buffer) {
+            return;
+        }
+        ws.update(cx, |ws, cx| {
+            run_writing(ws, Some(ed), mode, Some(&pasted), win, cx)
+        });
+    });
+}
+
 fn writing_command(
     ws: &mut Workspace,
     ed: Option<Entity<Editor>>,
     mode: &'static str,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    run_writing(ws, ed, mode, None, win, cx);
+}
+
+fn run_writing(
+    ws: &mut Workspace,
+    ed: Option<Entity<Editor>>,
+    mode: &'static str,
+    pasted: Option<&str>,
     win: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -401,6 +460,12 @@ fn writing_command(
         let version = buffer.read(cx).version();
         let dirty = buffer.read(cx).is_dirty();
         payload = json!({"file":path,"root":root,"dirty":dirty,"japanese":ui::vez_i18n::enabled()});
+        if matches!(
+            mode,
+            "doi-cite" | "doi-only" | "writing" | "cite" | "uncited"
+        ) {
+            payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
+        }
         // Tinymist already has the live document. Only send source text to
         // helpers that inspect or edit it. AST and ANSI need positions only.
         let text = match mode {
@@ -431,9 +496,25 @@ fn writing_command(
                 return;
             }
             if text {
+                let contents = b.text();
+                let start = if let Some(raw) = pasted {
+                    let Some(from) = end.checked_sub(raw.len()) else {
+                        return;
+                    };
+                    if start != end
+                        || contents.get(from..end) != Some(raw)
+                        || b.has_conflict()
+                        || b.read_only()
+                    {
+                        return;
+                    }
+                    from
+                } else {
+                    start
+                };
                 payload["start"] = json!(b.offset_to_offset_utf16(start).0);
                 payload["end"] = json!(b.offset_to_offset_utf16(end).0);
-                payload["text"] = Value::String(b.text());
+                payload["text"] = Value::String(contents);
             } else {
                 let point = |offset| {
                     let p = b.offset_to_point_utf16(offset);

@@ -3,8 +3,8 @@ use crate::SettingsWindow;
 use gpui::ReadGlobal as _;
 use gpui::{ScrollHandle, prelude::*};
 use settings::{
-    MergeFromTrait as _, SettingsFile, SettingsStore, VezAfterImage, VezAfterPdf, VezDoubleClick,
-    VezSettings,
+    MergeFromTrait as _, SettingsFile, SettingsStore, VezAfterImage, VezAfterPdf,
+    VezBibliographyStyle, VezDoiPaste, VezDoubleClick, VezSettings,
 };
 use ui::{Checkbox, ToggleState, prelude::*};
 
@@ -22,6 +22,8 @@ pub struct Features {
     pub follow: bool,
     pub click_only: bool,
     pub pause_on_scroll: bool,
+    pub doi_paste: VezDoiPaste,
+    pub bibliography_style: VezBibliographyStyle,
     pub source_double_click: VezDoubleClick,
     pub cursor_ring: bool,
     pub save_only: bool,
@@ -78,6 +80,16 @@ impl Features {
         let pdf = settings.pdf.unwrap_or_default();
         let japanese_ui = settings.japanese_ui.unwrap_or(false);
         ui::vez_i18n::set_enabled(japanese_ui);
+        let doi_paste = settings
+            .writing
+            .as_ref()
+            .and_then(|w| w.doi_paste)
+            .unwrap_or_default();
+        let bibliography_style = settings
+            .writing
+            .as_ref()
+            .and_then(|w| w.bibliography_style)
+            .unwrap_or_default();
         ui::vez_i18n::set_image_folder(
             settings
                 .writing
@@ -101,6 +113,8 @@ impl Features {
         ];
         cx.set_global(Self {
             japanese_ui,
+            doi_paste,
+            bibliography_style,
             dark_preview: preview.dark.unwrap_or(false),
             edit_pdf: pdf.edit.unwrap_or(false),
             draft: preview.draft.unwrap_or(true),
@@ -698,6 +712,7 @@ pub(crate) fn render(
         .child(Label::new(tr("For project fonts and output folders, select a project in Settings.","プロジェクトごとのフォントと出力先は、設定で対象プロジェクトを選んで変更できます。")).size(LabelSize::Small).color(Color::Muted))
         .child(language_options(cx))
         .child(writing_settings(cx))
+        .child(citation_choices(flags.doi_paste, flags.bibliography_style))
         .child(Label::new(tr("Typst preview", "Typstプレビュー")))
         .child(double_click_choices(flags.source_double_click))
         .children(
@@ -744,6 +759,56 @@ pub(crate) fn render(
                 }),
         )
         .into_any_element()
+}
+
+fn citation_choices(paste: VezDoiPaste, style: VezBibliographyStyle) -> impl IntoElement {
+    let row = |label: &'static str, items: Vec<(&'static str, &'static str, bool)>| {
+        v_flex().gap_1().child(Label::new(label)).child(
+            h_flex().flex_wrap().gap_1().children(items.into_iter().map(|(id, title, active)| {
+                Button::new(id, title).toggle_state(active)
+                    .tooltip(move |_,cx| ui::Tooltip::with_meta(if id.starts_with("doi-") {"vez.writing.doi_paste"} else {"vez.writing.bibliography_style"}, None, if id.starts_with("doi-") {
+                        tr("Convert only a single DOI pasted in a local Typst document.", "ローカルのTypst原稿で DOI を単独で貼り付けたときに適用します。")
+                    } else {
+                        tr("Existing bibliographies keep their style.", "既存の参考文献の書式は変更しません。")
+                    },cx))
+                    .on_click(move |_,_,cx| update_vez(cx,move |data,parent| {
+                        let inherited = parent.writing.as_ref();
+                        let w = data.writing.get_or_insert_default();
+                        if id.starts_with("doi-") {
+                            let choice = match id {
+                                "doi-cite" => VezDoiPaste::Cite,
+                                "doi-refs" => VezDoiPaste::References,
+                                _ => VezDoiPaste::Text,
+                            };
+                            let default = inherited.and_then(|w| w.doi_paste).unwrap_or_default();
+                            w.doi_paste = (choice != default).then_some(choice);
+                        } else {
+                            let choice = match id {
+                                "bib-apa" => VezBibliographyStyle::Apa,
+                                "bib-chicago" => VezBibliographyStyle::Chicago,
+                                "bib-mla" => VezBibliographyStyle::Mla,
+                                _ => VezBibliographyStyle::Ieee,
+                            };
+                            let default = inherited.and_then(|w| w.bibliography_style).unwrap_or_default();
+                            w.bibliography_style = (choice != default).then_some(choice);
+                        }
+                    }))
+            }))
+        )
+    };
+    v_flex().gap_1()
+        .child(row(tr("Paste a DOI", "DOIを貼り付けたとき"), vec![
+            ("doi-text",tr("Keep text","そのまま"),paste==VezDoiPaste::Text),
+            ("doi-cite",tr("Cite in text","本文に引用"),paste==VezDoiPaste::Cite),
+            ("doi-refs",tr("References only","参考文献だけ"),paste==VezDoiPaste::References),
+        ]))
+        .child(Label::new(tr("Citation modes send new DOIs to doi.org and save the result in a .bib file.", "引用・参考文献への変換では、新しいDOIをdoi.orgに送信し、書誌情報を.bibに保存します。")).size(LabelSize::Small).color(Color::Muted))
+        .child(row(tr("New bibliography style","新規参考文献の書式"),vec![
+            ("bib-ieee","IEEE",style==VezBibliographyStyle::Ieee),
+            ("bib-apa","APA",style==VezBibliographyStyle::Apa),
+            ("bib-chicago","Chicago",style==VezBibliographyStyle::Chicago),
+            ("bib-mla","MLA",style==VezBibliographyStyle::Mla),
+        ]))
 }
 
 fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {

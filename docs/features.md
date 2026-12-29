@@ -151,6 +151,19 @@ For `.tex` and `.qmd`, save and press **F8**. Install LaTeX or Quarto separately
 
 In **Citations and bibliography**, choose the bibliography if prompted. Use **Import .bib**, look up an identifier or search Zotero. Select the entries and click **Cite**. For example, a key named `survey` inserts `@survey`. Use **Insert bibliography** once in the main Typst file if it has no bibliography. Choose **Open PDF** on an entry with an associated PDF.
 
+<a id="doi"></a>
+#### Paste a DOI
+
+Open **Ctrl+, → General → Vez → Paste a DOI**. In a local Typst file, paste a single identifier or a URL such as `https://doi.org/10.1093/mind/lix.236.433`.
+
+- **Keep text** (default) leaves the text alone and makes no request.
+- **Cite in text** inserts an in-text citation and adds a bibliography at the end if needed.
+- **References only** adds the work to the list without a visible citation. Paste on a blank line to insert `#cite(<key>, form: none)`.
+
+**New bibliography style** offers IEEE, APA, Chicago (author-date), and MLA. To change an existing bibliography, edit its style in the source, for example `#bibliography("refs.bib", style: "apa")`.
+
+Conversion sends new DOIs to doi.org and saves the metadata in the document’s `.bib` file (initially `refs.bib`). A failed lookup leaves the pasted text intact. If there are multiple bibliographies, use **Citations** to select one. Undoing a source edit leaves the entry in the library.
+
 <a id="review"></a>
 ### Review a change or recover a draft
 

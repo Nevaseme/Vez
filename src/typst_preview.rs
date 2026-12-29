@@ -120,6 +120,7 @@ pub fn init(cx: &mut App) {
         .on_action(|_: &OpenSettingsReference, cx| updates::open_manual("settings", cx));
     Features::init(cx);
     let features = *cx.global::<Features>();
+    cx.set_global(editor::hover_popover::DoiPaste(doi_paste));
     cx.set_global(editor::hover_popover::PreviewDoubleClick(
         source_double_click,
     ));

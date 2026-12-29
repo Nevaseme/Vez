@@ -37,6 +37,7 @@ struct SavedSource {
 }
 
 struct RenderJob {
+    pdf_rows: Option<std::ops::Range<usize>>,
     saved_source: Option<SavedSource>,
     target: Target,
     path: PathBuf,
@@ -66,6 +67,7 @@ impl RenderJob {
             sheet,
             verify,
             saved_pdf,
+            pdf_rows,
             server,
             path,
         } = self;
@@ -92,6 +94,7 @@ impl RenderJob {
                 index,
                 width,
                 dark,
+                pdf_rows,
             )
             .await;
         }
@@ -102,6 +105,7 @@ impl RenderJob {
                 index,
                 width,
                 dark,
+                pdf_rows,
             )
             .await;
         };
@@ -896,6 +900,31 @@ impl Live {
             .clamp(32, 3072)
             .next_multiple_of(32)
     }
+    // Live and save-only Tinymist sessions rely on full-page ink for
+    // inverse search. Standalone and compiled PDFs keep page coordinates
+    // for text and links but only rasterize the viewport.
+    fn pdf_rows(&self, rect: pages::SlotRect, width: u32) -> Option<std::ops::Range<usize>> {
+        let current = self.pages.get(&rect.index).filter(|p| {
+            p.resolution == width && p.dark == self.dark && p.revision == self.revision
+        });
+        let height = current
+            .and_then(|p| p.paper.as_ref())
+            .map_or(0, |p| p.raster_height);
+        let (scale, limit) = if height == 0 {
+            (width as f32 / self.layout.width(), 16384)
+        } else {
+            (height as f32 / rect.height, height)
+        };
+        let rows = super::pdf_source::view_rows(rect.top, self.layout.height, scale, limit);
+        super::pdf_source::missing_rows(
+            rows,
+            limit,
+            current
+                .into_iter()
+                .flat_map(|p| p.image.iter().map(|strip| strip.rows.clone())),
+        )
+    }
+
     fn next(&self, prepare: bool) -> Option<Target> {
         if !self.visible
             || self.paused()
@@ -914,6 +943,7 @@ impl Live {
                     && let Some(page) = old
                     && page.resolution == width
                     && page.dark == self.dark
+                    && (self.session.is_some() || self.pdf_rows(p, width).is_none())
                     && (!page.provisional || self.confirm.is_some())
                     && (page.revision == self.revision
                         || self
@@ -966,7 +996,14 @@ impl Live {
             .get(&target.index)
             .filter(|p| p.resolution == target.width && p.dark == target.dark)
             .map(|p| (p.hash, p.scene.clone(), p.image.clone()));
+        let pdf_rows = if self.session.is_none() {
+            let rect = self.layout.visible().find(|r| r.index == target.index)?;
+            Some(self.pdf_rows(rect, target.width)?)
+        } else {
+            None
+        };
         Some(RenderJob {
+            pdf_rows,
             saved_source: self.saved_source.clone(),
             target,
             server: self.session.as_ref().map(|s| Arc::downgrade(&s.server)),
@@ -1007,6 +1044,7 @@ impl Live {
             return None;
         }
         Some(RenderJob {
+            pdf_rows: None,
             saved_source: None,
             target: Target { index, ..first },
             server: Some(server),
@@ -1333,7 +1371,29 @@ impl Live {
                         if v.failure.take().is_some() {
                             cx.notify();
                         }
-                        if let Some((size, image)) = image {
+                        if let Some((size, mut image)) = image {
+                            if let Some(sheet) = paper.as_ref()
+                                && sheet.raster_height > 0
+                                && let Some(old) = v.pages.get(&index)
+                                && old.revision == revision
+                                && old.resolution == width
+                                && old.dark == dark
+                                && old.paper.as_ref().is_some_and(|p| {
+                                    p.raster_height == sheet.raster_height
+                                        && sheet.file_stamp.is_some()
+                                        && p.file_stamp == sheet.file_stamp
+                                })
+                            {
+                                let first = image.first().unwrap().rows.start;
+                                let end = image.last().unwrap().rows.end;
+                                image.extend(
+                                    old.image
+                                        .iter()
+                                        .filter(|s| s.rows.end <= first || s.rows.start >= end)
+                                        .cloned(),
+                                );
+                                image.sort_unstable_by_key(|s| s.rows.start);
+                            }
                             // While reading independently of the editor, keep a
                             // surviving line at its screen height across reflow.
                             if !v.follow
@@ -1418,6 +1478,35 @@ impl Live {
     fn evict(&mut self, cx: &mut Context<Self>) {
         let (first, end) = self.layout.cache_span(&self.pages);
         let mut retained = 0;
+        if self.session.is_none() {
+            for rect in self.layout.visible() {
+                let Some(page) = self.pages.get_mut(&rect.index) else {
+                    continue;
+                };
+                let Some(height) = page
+                    .paper
+                    .as_ref()
+                    .map(|p| p.raster_height)
+                    .filter(|h| *h > 0)
+                else {
+                    continue;
+                };
+                let view = super::pdf_source::view_rows(
+                    rect.top,
+                    self.layout.height,
+                    height as f32 / rect.height,
+                    height,
+                );
+                // Keep a strip behind the viewport for short reverse scrolls.
+                page.image.retain(|s| {
+                    let keep = s.rows.end + 256 > view.start && s.rows.start < view.end + 256;
+                    if !keep {
+                        cx.drop_image(s.image.clone(), None);
+                    }
+                    keep
+                });
+            }
+        }
         self.pages.retain(|&index, p| {
             let keep =
                 index < self.layout.total && index >= first.saturating_sub(1) && index <= end + 1;
@@ -1433,7 +1522,12 @@ impl Live {
             }
             keep
         });
-        if retained > MAX_CACHE {
+        let budget = if self.session.is_none() {
+            12 * 1024 * 1024
+        } else {
+            MAX_CACHE
+        };
+        if retained > budget {
             self.pages.retain(|&index, p| {
                 if index < first || index > end {
                     p.release(None, cx);
@@ -1542,6 +1636,7 @@ impl Live {
                     return None;
                 }
                 Some(RenderJob {
+                    pdf_rows: None,
                     saved_source: None,
                     target: Target {
                         dark: v.dark,
@@ -1791,8 +1886,14 @@ impl Live {
             let area = Bounds::new(origin, size(px(l.width()), px(rect.height)));
             if let Some(p) = self.pages.get(&rect.index) {
                 let Some(last) = p.image.last() else { continue };
+                let total_rows = p
+                    .paper
+                    .as_ref()
+                    .map(|sheet| sheet.raster_height)
+                    .filter(|h| *h > 0)
+                    .unwrap_or(last.rows.end);
                 let to_y =
-                    |row: usize| origin.y + px(rect.height * (row as f32 / last.rows.end as f32));
+                    |row: usize| origin.y + px(rect.height * (row as f32 / total_rows as f32));
                 let mut ok = true;
                 for strip in &p.image {
                     let y = to_y(strip.rows.start);

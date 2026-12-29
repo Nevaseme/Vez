@@ -1500,6 +1500,16 @@ fn dark_ink<const RGBA: bool>(bytes: &mut [u8]) {
 }
 
 pub fn darken(bytes: &mut [u8], width: u32, size: PageSize, images: &[[f32; 4]]) {
+    darken_at(bytes, width, size, images, 0)
+}
+
+pub fn darken_at(
+    bytes: &mut [u8],
+    width: u32,
+    size: PageSize,
+    images: &[[f32; 4]],
+    top_row: usize,
+) {
     if images.is_empty() {
         return dark_pixels::<false>(bytes);
     }
@@ -1520,6 +1530,7 @@ pub fn darken(bytes: &mut [u8], width: u32, size: PageSize, images: &[[f32; 4]])
         .collect::<Vec<_>>();
     spans.sort_unstable();
     for (y, row) in bytes.chunks_exact_mut(stride).enumerate() {
+        let y = y + top_row;
         let mut start = 0;
         for &(left, right, top, bottom) in &spans {
             if y < top || y >= bottom || left >= right {

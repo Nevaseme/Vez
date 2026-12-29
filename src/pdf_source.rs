@@ -345,6 +345,37 @@ fn validate_replacement(target: Target, replacement: Option<&str>) -> Result<Tar
 }
 
 // Each page frame contains a metadata length, JSON and optional BGRA rows.
+// Cache aligned horizontal strips in physical pixels. Fetch one extra
+// margin in the scroll direction; never request a cached strip again.
+pub(super) const STRIP_ROWS: usize = 256;
+
+pub(super) fn view_rows(top: f32, viewport: f32, scale: f32, height: usize) -> Range<usize> {
+    let first = ((-top * scale).floor() as usize).min(height.saturating_sub(1));
+    let end = (((viewport - top) * scale).ceil() as usize).clamp(first + 1, height);
+    first..end
+}
+
+pub(super) fn missing_rows(
+    visible: Range<usize>,
+    height: usize,
+    cached: impl Iterator<Item = Range<usize>>,
+) -> Option<Range<usize>> {
+    let start = visible.start.saturating_sub(96) / STRIP_ROWS * STRIP_ROWS;
+    let end = (visible.end + 96).next_multiple_of(STRIP_ROWS).min(height);
+    let mut missing = start..end;
+    for present in cached {
+        if present.end <= missing.start {
+            continue;
+        }
+        if present.start > missing.start {
+            missing.end = missing.end.min(present.start);
+            break;
+        }
+        missing.start = present.end;
+    }
+    (!missing.is_empty()).then_some(missing)
+}
+
 pub(super) fn bitmap_len(total: usize, metadata: usize, width: u32) -> Result<usize> {
     ensure!(
         (1..=16 * 1024 * 1024).contains(&metadata) && total >= 4 + metadata,
@@ -497,6 +528,31 @@ pub(super) fn locate_equation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pdf_window_reuses_rows_and_clamps_to_page() {
+        let top = view_rows(0., 800., 1., 2000);
+        assert_eq!(
+            missing_rows(top.clone(), 2000, std::iter::empty()),
+            Some(0..1024)
+        );
+        assert_eq!(missing_rows(top, 2000, [0..1024].into_iter()), None);
+        let mid = view_rows(-200., 800., 1., 2000);
+        assert_eq!(
+            missing_rows(mid.clone(), 2000, [0..1024].into_iter()),
+            Some(1024..1280)
+        );
+        assert_eq!(
+            missing_rows(mid, 2000, [512..1280].into_iter()),
+            Some(0..512)
+        );
+        let end = view_rows(-800., 700., 2., 2000);
+        assert_eq!(
+            missing_rows(end, 2000, [0..1024].into_iter()),
+            Some(1280..2000)
+        );
+        assert_eq!(view_rows(-500., 600., 2., 19), 18..19);
+    }
 
     #[test]
     fn page_frame_checks_lengths_before_allocating_pixels() {

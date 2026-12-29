@@ -29,7 +29,7 @@ SITES = {
     "toolbar.rs.inc": "typst-preview",
     "typst_features.rs": (
         'id vez-edit-settings vez-ui-ja pdf-window ElementId::from(feature.marker()) '
-        'id format!("tm-{key}-{value}") ElementId::from(key) format!("open-{ext}-{id}") '
+        'id id format!("tm-{key}-{value}") ElementId::from(key) format!("open-{ext}-{id}") '
         'choose-image-dir vez-project-json toggle-project-fonts remove-project-font '
         'add-project-font project-output clear-project-output'
     ),

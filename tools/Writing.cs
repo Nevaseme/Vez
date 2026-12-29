@@ -41,6 +41,7 @@ namespace TypstTools {
     // All positions on this side are UTF-16. The editor consumes UTF-8 byte ranges.
     internal sealed class Writing {
         public string file,root,main;
+        public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
         public int[] diagnostics {get;set;}
         public long? elapsed {get;set;}
@@ -238,6 +239,7 @@ namespace TypstTools {
             if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
+            if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
             if(mode=="saved-export"){
                 if(dirty&&!Confirm(japanese?"未保存の変更は含まれません。保存済みの原稿を書き出しますか？":"Export the saved document without unsaved changes?"))return null;
                 using(var d=new SaveFileDialog{FileName=Path.GetFileNameWithoutExtension(file)+".pdf",Filter="PDF|*.pdf",InitialDirectory=Dir,RestoreDirectory=true,OverwritePrompt=true}){

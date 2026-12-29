@@ -7,6 +7,29 @@ use settings_macros::MergeFrom;
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, MergeFrom, Default,
 )]
 #[serde(rename_all = "snake_case")]
+pub enum VezDoiPaste {
+    #[default]
+    Text,
+    Cite,
+    References,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, MergeFrom, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VezBibliographyStyle {
+    #[default]
+    Ieee,
+    Apa,
+    Chicago,
+    Mla,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, MergeFrom, Default,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum VezDoubleClick {
     #[default]
     SelectWord,
@@ -161,6 +184,8 @@ section!(VezStatusSettings, "vez.status", {
 });
 
 section!(VezWritingSettings, "vez.writing", {
+    doi_paste: VezDoiPaste => "Paste a DOI as text (default), a citation, or a bibliography entry only. The last two options send new identifiers to doi.org.",
+    bibliography_style: VezBibliographyStyle => "Style for new Typst bibliographies. Existing styles in the document take priority.",
     image_folder: String => "Folder for pasted images, relative to the source or project root. Use forward slashes, for example figures/plots.",
     template: bool => "Offer templates when inserting a new Typst document.",
     paste_project: bool => "Resolve the pasted image folder from the project root instead of the source folder.",

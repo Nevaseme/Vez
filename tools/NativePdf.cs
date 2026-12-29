@@ -79,7 +79,7 @@ namespace TypstTools {
             }
             return images;
         }
-        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed,bool dark){
+        static void Frame(IntPtr doc,int index,int width,BinaryWriter output,bool framed,bool dark,int top,int end){
             int total=FPDF_GetPageCount(doc);
             Require(total>0&&total<=100000&&index>=0&&index<total);
             IntPtr pg=FPDF_LoadPage(doc,index);
@@ -87,33 +87,44 @@ namespace TypstTools {
             try{
                 float w=FPDF_GetPageWidthF(pg),h=FPDF_GetPageHeightF(pg);
                 Require(w>0&&h>0&&w<1e6&&h<1e6);
+                int height=checked((int)Math.Ceiling(width*(double)h/w));
+                bool band=end!=0;
+                Require(width==0||(width>0&&width<=3072&&height>0&&height<=16384));
+                if(band){
+                    Require(width>0&&top>=0&&top<end&&end<=16384);
+                    // A page can have a different aspect ratio from the previous
+                    // page. Return actual bounds so the reader can reflow it.
+                    if(top>=height)top=(height-1)/256*256;
+                    end=Math.Min(height,end);
+                }else end=height;
+                int rows=end-top;
+                Require((long)width*rows<=16777216);
                 var chars=new List<double[]>();
                 var text=FPDFText_LoadPage(pg);
                 if(text!=IntPtr.Zero)try{
                     int count=Math.Min(100000,FPDFText_CountChars(text));
                     for(int i=0;i<count;i++){
                         uint c=FPDFText_GetUnicode(text,i);
-                        double left,right,bottom,top;
-                        if(c==0||c==13||FPDFText_GetCharBox(text,i,out left,out right,out bottom,out top)==0)continue;
-                        chars.Add(new double[]{c,Math.Round(left,2),Math.Round(h-top,2),Math.Round(right,2),Math.Round(h-bottom,2)});
+                        double left,right,bottom,glyphTop;
+                        if(c==0||c==13||FPDFText_GetCharBox(text,i,out left,out right,out bottom,out glyphTop)==0)continue;
+                        chars.Add(new double[]{c,Math.Round(left,2),Math.Round(h-glyphTop,2),Math.Round(right,2),Math.Round(h-bottom,2)});
                     }
                 }finally{FPDFText_ClosePage(text);}
                 var links=Links(doc,pg,h);
-                var meta=dark ? new object[]{total,w,h,chars,links,Images(pg,h)}
+                var meta=band ? new object[]{total,w,h,chars,links,dark?Images(pg,h):new List<float[]>(),height,top}
+                    : dark ? new object[]{total,w,h,chars,links,Images(pg,h)}
                               : new object[]{total,w,h,chars,links};
                 byte[] header=Program.Utf8.GetBytes(new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Serialize(meta));
-                int height=(int)Math.Ceiling(width*(double)h/w);
-                Require(width==0||(width>0&&width<=3072&&height>0&&height<=16384&&(long)width*height<=16777216));
-                if(framed)output.Write(checked(4+header.Length+width*height*4));
+                if(framed)output.Write(checked(4+header.Length+width*rows*4));
                 output.Write(header.Length);output.Write(header);
                 if(width==0)return;
-                var data=new byte[width*height*4];
+                var data=new byte[width*rows*4];
                 for(int i=0;i<data.Length;i++)data[i]=255;
                 var handle=GCHandle.Alloc(data,GCHandleType.Pinned);
                 try{
-                    var bmp=FPDFBitmap_CreateEx(width,height,4,handle.AddrOfPinnedObject(),width*4);
+                    var bmp=FPDFBitmap_CreateEx(width,rows,4,handle.AddrOfPinnedObject(),width*4);
                     Require(bmp!=IntPtr.Zero);
-                    try{FPDF_RenderPageBitmap(bmp,pg,0,0,width,height,0,1);}
+                    try{FPDF_RenderPageBitmap(bmp,pg,0,-top,width,height,0,1);}
                     finally{FPDFBitmap_Destroy(bmp);}
                     output.Write(data);
                 }finally{handle.Free();}
@@ -248,7 +259,11 @@ namespace TypstTools {
         static void Dispatch(IntPtr doc,int index,int width,int kind,BinaryReader input,BinaryWriter output,bool framed){
             if(kind==2)BlankPages(doc,output);
             else if(kind==1)Search(doc,input,output,framed);
-            else Frame(doc,index,width,output,framed,kind==3);
+            else if(kind==4||kind==5){
+                int top=input.ReadInt32(),end=input.ReadInt32();
+                Require(end>0);
+                Frame(doc,index,width,output,framed,kind==5,top,end);
+            }else Frame(doc,index,width,output,framed,kind==3,0,0);
         }
         internal static void Run(string path,int index,int width,bool search){
             Require(File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Dll)));
@@ -264,7 +279,7 @@ namespace TypstTools {
                 // requests is valid. A truncated payload terminates the stream.
                 int kind;
                 while((kind=input.BaseStream.ReadByte())!=-1){
-                    Require(kind==0||kind==1||kind==2||kind==3);
+                    Require(kind<=3||(path!="-"&&(kind==4||kind==5)));
                     int index=input.ReadInt32(),width=input.ReadInt32();
                     ProcessRequest(path,index,width,kind,input,output,true);
                     output.Flush();

@@ -81,8 +81,65 @@ namespace TypstTools {
             while(b<w.text.Length&&valid(w.text[b]))b++;
             return w.text.Substring(a,b-a).TrimStart('@').TrimEnd('.');
         }
-        internal Library(Writing context):base("Citations"){
-            w=context;chapters=w.Chapters();
+        static string Bibliography(Writing source,string path,bool heading){
+            string style="";
+            // A document-wide set rule takes precedence over the editor's default.
+            if(!Regex.IsMatch(source.text,@"(?m)^\s*#set\s+bibliography\s*\(")){
+                switch(source.bibliographyStyle){
+                    case "apa":style=", style: \"apa\"";break;
+                    case "mla":style=", style: \"mla\"";break;
+                    case "chicago":style=", style: \"chicago-author-date\"";break;
+                }
+            }
+            return "#bibliography("+Program.Literal(source.Relative(path))+style+(heading?", title: none":"")+")";
+        }
+        internal static string FetchDoi(string doi){
+            return Request(DoiUrl(doi),false).GetAwaiter().GetResult();
+        }
+        static string DoiUrl(string doi){
+            return "https://doi.org/"+String.Join("/",doi.Split('/').Select(Uri.EscapeDataString));
+        }
+        // Only handle the exact text just pasted. Leave URLs in code and
+        // comments alone. Never guess which library to modify.
+        internal static string PasteDoi(Writing source,bool only,Func<string,string> fetch){
+            string raw=source.Selected.Trim(),doi=Doi(raw);
+            if(raw.Length>512||!Regex.IsMatch(doi,@"^10\.\d{4,9}/[-a-z0-9._;()/+:]+$")||
+                doi.Split('/').Any(p=>p=="."||p==".."||p==""))return null;
+            string prefix=source.text.Substring(0,source.start);
+            string line=prefix.Substring(prefix.LastIndexOf('\n')+1);
+            if(line.Contains("//")||line.Contains("\"")||line.Contains("`")||
+               Regex.Matches(prefix,@"(?m)^\s*```").Count%2!=0)return null;
+            var chapters=source.Chapters();
+            var declarations=chapters.Values.SelectMany(s=>Regex.Matches(s,@"(?m)^\s*#bibliography\s*\(").Cast<Match>()).Count();
+            var paths=Bibliographies(source,chapters);
+            Program.Check(declarations<=1&&paths.Count<=1&&(declarations==0||paths.Count==1),
+                "Choose the bibliography in Citations. The pasted DOI was kept.");
+            bool create=declarations==0;
+            Program.Check(!create||source.main==null||String.Equals(source.main,source.file,StringComparison.OrdinalIgnoreCase),
+                "Insert the bibliography in the main document first.");
+            string file=paths.FirstOrDefault()??Path.Combine(source.Dir,"refs.bib");
+            Program.CheckPath(source.root,file);
+            Program.Check(!source.IsDirty(file),"Save the bibliography before pasting a DOI.");
+            var existing=File.Exists(file)?Parse(Writing.Read(file)).FirstOrDefault(x=>x.Doi==doi):null;
+            string key;
+            if(existing!=null)key=existing.Key;
+            else{
+                var records=Parse(fetch(doi)).Where(x=>x.Doi==doi).ToArray();
+                Program.Check(records.Length==1,"No matching BibTeX record. The pasted DOI was kept.");
+                Program.CheckPath(source.root,file);
+                key=Append(file,records[0]);
+            }
+            string label=Regex.IsMatch(key,@"^[\w:-][\w.:-]*(?<!\.)$")?"<"+key+">":"label("+Program.Literal(key)+")";
+            string cite=only?"#cite("+label+", form: none)":(label[0]=='<'?"@"+key:"#cite("+label+")");
+            int from=source.start;
+            if(from>0&&source.text[from-1]=='@')from--;
+            if(!create)return source.Edit(from,source.end,cite);
+            bool heading=Regex.IsMatch(prefix,@"(?im)^=+\s*(参考文献|references|bibliography)\s*\z");
+            string appendix=Bibliography(source,file,heading);
+            if(only&&heading)return source.Edit(from,source.end,cite+"\n"+appendix);
+            return source.Edit(from,source.text.Length,cite+source.text.Substring(source.end)+"\n\n"+appendix+"\n");
+        }
+        static List<string> Bibliographies(Writing w,Dictionary<string,string> chapters){
             var targets=new List<string>();
             foreach(var pair in chapters){
                 foreach(Match m in Regex.Matches(pair.Value,@"(?m)^\s*#bibliography\s*\(\s*""([^""]+\.bib)""")){
@@ -90,6 +147,11 @@ namespace TypstTools {
                     if(!targets.Contains(path))targets.Add(path);
                 }
             }
+            return targets;
+        }
+        internal Library(Writing context):base("Citations"){
+            w=context;chapters=w.Chapters();
+            var targets=Bibliographies(w,chapters);
             if(targets.Count==0)targets.AddRange(Directory.EnumerateFiles(w.Dir,"*.bib").Take(64));
             bib=targets.Count>1?Writing.Pick("Choose bibliography",targets):targets.FirstOrDefault()??Path.Combine(Path.GetDirectoryName(w.main??w.file),"refs.bib");
             Program.Check(!String.IsNullOrEmpty(bib),"No bibliography selected.");
@@ -99,7 +161,7 @@ namespace TypstTools {
             Add(TopBar,"Import .bib",Import);Body.Controls.Add(list);
             AcceptButton=Add(Footer,"Cite",Insert,true);
             Add(Footer,"Open PDF",()=>Pdf(list.SelectedItem as Citation));
-            if(w.Extension==".typ")Add(Footer,"Insert bibliography",()=>Done(w.Insert("#bibliography("+Program.Literal(w.Relative(bib))+")")));
+            if(w.Extension==".typ")Add(Footer,"Insert bibliography",()=>Done(w.Insert(Bibliography(w,bib,false))));
             list.SelectionMode=SelectionMode.MultiExtended;list.DoubleClick+=(s,e)=>Safe(Insert);
             query.TextChanged+=(s,e)=>Filter();unused.CheckedChanged+=(s,e)=>Filter();
             Shown+=(s,e)=>query.Focus();LoadEntries();
@@ -126,7 +188,7 @@ namespace TypstTools {
             int from=w.start>0&&w.text[w.start-1]=='@'?w.start-1:w.start;
             bool declared=chapters.Values.Any(s=>Regex.IsMatch(s,@"(?m)^\s*#bibliography\s*\("));
             if(!declared&&w.Extension==".typ"&&(w.main==null||w.main==w.file)&&Writing.Confirm("Also add the bibliography at the end of this file?")){
-                Done(w.Edit(from,w.text.Length,value+w.text.Substring(w.end)+"\n\n#bibliography("+Program.Literal(w.Relative(bib))+")\n"));return;
+                Done(w.Edit(from,w.text.Length,value+w.text.Substring(w.end)+"\n\n"+Bibliography(w,bib,false)+"\n"));return;
             }
             if(w.Extension!=".typ"){
                 Program.Check(keys.All(k=>Regex.IsMatch(k,@"^[\w.:-]+$")),"Choose a citation key without special characters.");
@@ -198,7 +260,7 @@ namespace TypstTools {
                 http.Timeout=TimeSpan.FromSeconds(local?5:15);http.MaxResponseContentBufferSize=2097152;
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("Vez/0.2");
                 if(!local)http.DefaultRequestHeaders.Accept.ParseAdd("application/x-bibtex");
-                return await http.GetStringAsync(url);
+                return await http.GetStringAsync(url).ConfigureAwait(false);
             }
         }
         static async Task<Citation> LookupZotero(string s){
@@ -244,7 +306,7 @@ namespace TypstTools {
                     string doi=Doi(s);Program.Check(doi.Length>0,"Enter a DOI or an arXiv identifier.");
                     var existing=entries.Find(x=>x.Doi==doi);
                     if(existing!=null){query.Clear();unused.Checked=false;list.ClearSelected();list.SelectedItem=existing;Status.Text="Already in library";return;}
-                    string body=await Request("https://doi.org/"+String.Join("/",doi.Split('/').Select(Uri.EscapeDataString)),false);
+                    string body=await Request(DoiUrl(doi),false);
                     if(!IsDisposed)Choose(Parse(body).ToList());
                 }
             }catch(Exception e){if(!IsDisposed)Status.Text=(local?"Enable the Zotero local API. ":"")+e.GetBaseException().Message;}

@@ -8,7 +8,41 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        static void DoiCases(string dir){
+            string root=Directory.CreateDirectory(Path.Combine(dir,"doi-paste")).FullName;
+            var path=Path.Combine(root,"refs.bib");
+            var w=new Writing{root=root,file=Path.Combine(root,"sample.typ"),bibliographyStyle="apa"};
+            const string doi="https://doi.org/10.1234/EXAMPLE";
+            int requests=0;
+            Func<string,string> fetch=q=>{
+                requests++;Assert(q=="10.1234/example","only normalized DOI sent");
+                return "@article{Demo, title={Example}, doi={10.1234/example}, year=2026}";
+            };
+            Func<string,bool,string> paste=(source,only)=>{
+                w.text=source;w.start=source.IndexOf(doi,StringComparison.Ordinal);w.end=w.start+doi.Length;
+                var reply=Library.PasteDoi(w,only,fetch);
+                if(reply==null)return source;
+                var change=Writing.Json.Deserialize<Dictionary<string,object>>(reply);
+                var bytes=Program.Utf8.GetBytes(source);
+                int from=(int)change["start"],to=(int)change["end"];
+                return Program.Utf8.GetString(bytes,0,from)+(string)change["text"]+Program.Utf8.GetString(bytes,to,bytes.Length-to);
+            };
+            Assert(paste("// "+doi,false)=="// "+doi&&requests==0,"no lookup inside comment");
+            string text=paste("文献🧪 "+doi,false);
+            Assert(text=="文献🧪 @Demo\n\n#bibliography(\"refs.bib\", style: \"apa\")\n","citation and style");
+            string entry=paste("= 参考文献\n"+doi,true);
+            Assert(entry=="= 参考文献\n#cite(<Demo>, form: none)\n#bibliography(\"refs.bib\", style: \"apa\", title: none)","no duplicate heading");
+            string existing="\n#bibliography(\"refs.bib\", style: \"mla\")";
+            Assert(paste(doi+existing,true)=="#cite(<Demo>, form: none)"+existing,"preserve existing bibliography");
+            Assert(!paste("#set bibliography(style: \"mla\")\n"+doi,false).Contains("apa"),"document style");
+            Assert(requests==1&&Library.Parse(Writing.Read(path)).Count()==1,"reuse DOI offline");
+            w.dirtyFiles=new[]{path};
+            bool blocked=false;
+            try{paste(doi,false);}catch(Exception){blocked=true;}
+            Assert(blocked&&requests==1,"dirty bibliography");
+        }
         static void WritingCases(string root,string file,string pdf){
+            DoiCases(root);
             var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
             var profile=Writing.Json.Serialize(new{result=new{tracingData=Writing.Json.Serialize(new[]{
                 new{ph="B",name="compile",ts=0,tid=1},new{ph="B",name="layout",ts=60,tid=2},

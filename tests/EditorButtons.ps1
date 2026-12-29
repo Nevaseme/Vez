@@ -348,7 +348,7 @@ function Test-SettingsButtons {
     }
     # Select an alternative before restoring the default of each option.
     # Only button groups in the Vez page of the disposable profile qualify.
-    $allowed='^(Manual|With title|On save|As you type|Next to source|Project target folder|Save only|Open in Vez|Default app|Ask|typstyle|typstfmt|Off|On|80|100|120|160|2|4|8|None|Fill|Sentence|step|stepless|paged|html|bundle|singleFile|lockDatabase|auto|onPowerSaving)$'
+    $allowed='^(Keep text|Cite in text|References only|IEEE|APA|Chicago|MLA|Manual|With title|On save|As you type|Next to source|Project target folder|Save only|Open in Vez|Default app|Ask|typstyle|typstfmt|Off|On|80|100|120|160|2|4|8|None|Fill|Sentence|step|stepless|paged|html|bundle|singleFile|lockDatabase|auto|onPowerSaving)$'
     $buttons=@(Get-PreviewElements | Where-Object {$_.Type -eq 'ControlType.Button' -and $_.Name})
     $unknown=@($buttons.Name | Where-Object {
         $_ -notmatch $allowed -and $_ -notmatch '^(Expand|Collapse|Edit settings\.json|\./|Select word|Show once|Resume following)$'
@@ -356,7 +356,7 @@ function Test-SettingsButtons {
     if($unknown){throw "Unclassified settings buttons: $($unknown -join ', ')"}
     $rows=@($buttons | Where-Object {$_.Name -match $allowed} | Sort-Object Y,X)
     $groups=($rows | Group-Object Y).Count
-    if($groups -lt 24){throw "Missing settings groups, found $groups"}
+    if($groups -lt 26){throw "Missing settings groups, found $groups"}
     $indices=@{}
     $targets=foreach($button in $rows){
         $name=$button.Name
