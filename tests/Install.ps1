@@ -4,7 +4,9 @@ param()
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot
 $files="$base\out\release"
-$test=(New-Item -ItemType Directory -Path "$base\.build\check-$([DateTime]::UtcNow.Ticks)").FullName
+. "$PSScriptRoot/Scratch.ps1"
+Invoke-VezFixture check {
+param($test)
 $env:ZTM_TEST_ROOT="$test\profile"
 $env:ZTM_TEST_UNINSTALL=$null
 $env:ZTM_TEST_REGISTRY=[guid]::NewGuid().ToString('N')
@@ -897,3 +899,4 @@ Assert-SingleManager
 if((Read-State).current.tag -ne $tag -or (Read-State).previous.tag -ne $firstTag){throw 'Old Manager restored'}
 Invoke-Client uninstall
 Write-Output 'PASS upgrade from the first Manager through Setup'
+}

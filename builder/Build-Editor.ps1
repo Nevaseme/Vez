@@ -79,14 +79,8 @@ $pr=Start-Process -FilePath "$stage\app\Zed.exe" -ArgumentList '--foreground','-
 if(!$pr.WaitForExit(90000)){throw 'Action validation timed out'}
 $pr.WaitForExit()
 if($pr.ExitCode){throw 'Cannot launch editor'}
-$actions=Get-Content "$build\actions.json" -Raw
-foreach($a in 'OpenPreviewToTheSide','PreviewCurrentFile','RevealInPreview','SavePreviewPdf','TogglePreviewSync','RefreshPreview','TogglePreviewWindow','PreviewPdf','EditPdf','PreviewDraft','ToggleLowMemory','InsertTable','OptimizeImage','DocumentOutline'){
-    if(!$actions.Contains("typst::$a")){throw "Missing preview action $a"}
-}
-if($actions.Contains('typst::TogglePreviewRenderer')){throw 'Unexpected legacy WebView2 renderer switch'}
-foreach($action in 'CheckForUpdates','RestartToUpdate','RestoreOfficialZed','WritingTools','Cite','NewDocument','OpenReferencePdf','OpenPdf','FixSelection','ConvertLatexMath','EditTable','PasteFigure','Review','SpellCheck','ExportDocument','Present','PreviewSavedDocument','MarkdownNotes','LinksAndBacklinks','Recovery'){
-    if(!$actions.Contains("vez::$action")){throw "Missing Vez action $action"}
-}
+python "$root\tests\manual.py" --actions "$build\actions.json"
+if($LASTEXITCODE){throw 'Check command names against the built editor'}
 & "$root\tests\Preview.ps1"
 Write-Host "Verification took $([Math]::Round($elapsed.Elapsed.TotalSeconds,1)) seconds"
 $elapsed.Restart()

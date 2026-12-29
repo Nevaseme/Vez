@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - name: Check build routing and release verification
         run: python3 tests/test_core.py
+      - name: Check the manual
+        run: python3 tests/test_manual.py
       - id: stable
         env:
           GH_TOKEN: ${{ github.token }}

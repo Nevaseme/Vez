@@ -71,7 +71,10 @@ class Routing(unittest.TestCase):
         self.assertFalse(pending(path=".github/workflows/publish.yml", status="completed"))
 
     def test_skip(self):
-        (self.root / "README.md").write_text("docs")
+        for name in ["README.md", "docs/features.ja.md", "tests/manual.py"]:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("docs")
         self.assertEqual(self.route(), "skip")
 
     def test_changes(self):

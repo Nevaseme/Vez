@@ -28,6 +28,16 @@ pub(super) fn handoff() -> bool {
 }
 
 const HOME: &str = "https://github.com/Nevaseme/Vez";
+
+pub(super) fn open_manual(page: &str, cx: &mut App) {
+    cx.open_url(&manual_url(page, ui::vez_i18n::enabled()));
+}
+
+fn manual_url(page: &str, japanese: bool) -> String {
+    let suffix = if japanese { ".ja" } else { "" };
+    format!("{HOME}/blob/main/docs/{page}{suffix}.md")
+}
+
 const SETUP: &str = "https://github.com/Nevaseme/Vez/releases/latest/download/Vez-Setup.exe";
 
 struct Installation {
@@ -732,11 +742,7 @@ fn controls(cx: &mut App) -> AnyElement {
     }
     let folder = i.helper.parent().unwrap_or(&i.root).to_path_buf();
     let log = i.root.join("manager.log");
-    let help = if i.japanese || ui::vez_i18n::enabled() {
-        format!("{HOME}/blob/main/README.ja.md")
-    } else {
-        format!("{HOME}#readme")
-    };
+    let help_ja = i.japanese || ui::vez_i18n::enabled();
     let action = if i.integrated {
         "official"
     } else {
@@ -809,7 +815,7 @@ fn controls(cx: &mut App) -> AnyElement {
         .gap_2()
         .child(
             Button::new("typst-help", t("Help", "使い方"))
-                .on_click(move |_, _, cx| cx.open_url(&help)),
+                .on_click(move |_, _, cx| cx.open_url(&manual_url("guide", help_ja))),
         )
         .child(
             Button::new("typst-folder", t("Install folder", "インストール先"))

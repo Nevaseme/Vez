@@ -14,7 +14,10 @@ Windows x64、PowerShell 7、Git、Python 3.11 以降、Rustup、Visual Studio �
 ./builder/Build-Tools.ps1
 ./tests/Tools.ps1
 python tests/test_core.py
+python tests/test_manual.py
 ```
+
+コマンドや設定を追加したら、日英両方の表に行を追加します。`python tests/manual.py --write` でパレット名、キー割り当て、型、初期値、選択肢を更新できます。使い方や条件は最後の列に記入します。
 
 ## 配布版のビルド
 

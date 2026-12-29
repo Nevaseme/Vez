@@ -1969,14 +1969,18 @@ impl Render for Live {
                 )
                 .size_full(),
             );
-        if self.issue.is_none() && self.failure.is_none() && self.revision != 0 {
+        let floating = self.origin.as_ref().filter(|(_, host)| {
+            self.session.is_some() && host.window_id() != Window::window_handle(window).window_id()
+        });
+        if floating.is_none()
+            && self.issue.is_none()
+            && self.failure.is_none()
+            && self.revision != 0
+        {
             return self.with_controls(container, window, cx).into_any_element();
         }
         let mut body = v_flex().flex_1().min_h_0().w_full();
-        if self.session.is_some()
-            && let Some((owner, host)) = &self.origin
-            && host.window_id() != window.window_handle().window_id()
-        {
+        if let Some((owner, _)) = floating {
             body = body.child(
                 h_flex()
                     .justify_end()

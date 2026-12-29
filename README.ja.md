@@ -4,7 +4,9 @@
 
 Vez は [Zed](https://zed.dev) をベースにした Windows 向けエディタです。[Typst](https://typst.app) の原稿と組版結果を並べて編集できます。プレビューの文字をクリックすると、原稿の該当箇所に戻れます。
 
-**[Windows x64 版をダウンロード](https://github.com/Nevaseme/Vez/releases/latest)** ・ [使い方](docs/guide.ja.md)
+**[Windows x64 版をダウンロード](https://github.com/Nevaseme/Vez/releases/latest)**
+
+[基本操作](docs/guide.ja.md) ・ [機能ガイド](docs/features.ja.md) ・ [コマンド一覧](docs/commands.ja.md) ・ [設定一覧](docs/settings.ja.md)
 
 Zed Typst と Vez 0.2.0 以前からは、設定を引き継いで自動で更新できます。手動更新の場合は [0.2.1](https://github.com/Nevaseme/zed-typst/releases/latest) で再起動した後、もう一度 **Check for Updates** を選んでください。
 
@@ -18,6 +20,6 @@ Zed Typst と Vez 0.2.0 以前からは、設定を引き継いで自動で更�
 
 Markdown でも **F8** で LaTeX 記法の数式をプレビューできます。
 
-更新は **☰ → Check for Updates** または **Help → Check for Updates** で確認できます。[公式 Zed に戻す](docs/guide.ja.md#公式-zed-に戻す)には、設定（**Ctrl+,**）で **Vez** を開きます。
+更新は **☰ → Check for Updates** または **Help → Check for Updates** で確認できます。[公式 Zed に戻す](docs/features.ja.md#restore)には、設定（**Ctrl+,**）で **Vez** を開きます。
 
 [ビルド手順](docs/build.ja.md) ・ [GPL-3.0-or-later](LICENSE)

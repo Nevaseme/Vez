@@ -801,7 +801,6 @@ fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
 include!("setting_help.rs");
 
 fn language_options(cx: &App) -> AnyElement {
-    use serde_json::Value;
     let project = &SettingsStore::global(cx).merged_settings().project;
     let options = project
         .lsp

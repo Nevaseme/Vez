@@ -303,6 +303,8 @@ $help=@'
 '@
 $check='                MenuItem::action("Check for Updates", auto_update::Check),'
 if (($body.Split([string[]]@($check),[StringSplitOptions]::None)).Length -ne 2) { throw 'Review upstream update menu items' }
-Write-IfDifferent $menus (Add-At $body ($help.Replace([string][char]13,'')) ($lf+$check))
+$manual = '                #[cfg(target_os = "windows")]' + $lf + '                crate::typst_preview::manual_menu(),'
+$body=Add-At $body $check ($lf+$manual)
+Write-IfDifferent $menus (Add-At $body ($help.Replace([string][char]13,'')) ($lf+$manual+$lf+$check))
 Write-Host "Applied Typst and Markdown previews to $Source"
 & "$PSScriptRoot\builder\DrawIcon.ps1" -IconPath "$Source\crates\zed\resources\windows\app-icon-dev.ico" -PngPath "$Source\crates\zed\resources\app-icon-dev.png"
