@@ -7,10 +7,16 @@ function Get-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0){
     } | Sort-Object Y,X)
     if($Index -lt $buttons.Count){$buttons[$Index]}
 }
+function Expand-PreviewPane {
+    # A background split can be cached and absent from the accessibility
+    # tree. Focus and expand it without clicking a link in the document.
+    $app.Key(116) # F5, workspace::ActivatePaneRight
+    Start-Sleep -Milliseconds 150
+    $app.Key(115) # F4, workspace::ZoomIn (idempotent, not a toggle)
+    Start-Sleep -Milliseconds 200
+}
 function Restore-PreviewPane {
-    # Only switch focus. Clicking the document itself may navigate to a
-    # source location and put focus straight back in the left pane.
-    $app.Key(116) # F5, workspace::ActivatePaneRight in the test keymap
+    Expand-PreviewPane
     $layout.Shrink=!$layout.Shrink
     # Keep the width stable so refreshing the pane cannot change zoom.
     $app.Resize($layout.Width,($layout.Height-12*[int]$layout.Shrink))
@@ -80,6 +86,21 @@ function Test-Zoom([string]$name){
 }
 function Wait-PreviewReady([switch]$Source) {
     $focus=[Diagnostics.Stopwatch]::StartNew()
+    if($Source){
+        # Wait for the split before zooming, or we could zoom the editor.
+        # On a small desktop neither pane may expose its controls yet.
+        Wait-PreviewControl 'preview split' {
+            if(Get-EditorButton '^Live$'){return $true}
+            if((Test-Path -LiteralPath $log) -and
+                (Select-String -LiteralPath $log -SimpleMatch 'Typst preview tracking editor' -Quiet)){return $true}
+            if($focus.ElapsedMilliseconds -gt 3000){
+                $app.Key(119)
+                $focus.Restart()
+            }
+        } 40 | Out-Null
+        Expand-PreviewPane
+        $focus.Restart()
+    }
     Wait-PreviewControl 'three-page document' {
         $ready=Get-EditorButton '^\d+ / 3$'
         if($ready){return $ready}
@@ -87,8 +108,6 @@ function Wait-PreviewReady([switch]$Source) {
             if(Get-EditorButton '^Retry$'){
                 Invoke-EditorButton '^Retry$'
             }elseif(!(Get-EditorButton '^Live$')){
-                # On first launch the keymap can load after the editor.
-                $app.Key(119)
                 Restore-PreviewPane
             }
             $focus.Restart()

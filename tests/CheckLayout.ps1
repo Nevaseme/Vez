@@ -35,4 +35,25 @@ foreach($scale in 1,1.25,1.5,2){
         }
     }
 }
-Write-Host 'PASS compact and wide toolbars, incomplete frames and settings viewport'
+# Replay a split that was created but has no accessible controls until
+# the test focuses it. Check the actual test keymap, in order.
+$driver=Get-Content "$PSScriptRoot/PreviewClicks.ps1" -Raw
+$bindings=($driver -split "'" | Where-Object { $_.StartsWith('[{"bindings":') } | ConvertFrom-Json).bindings
+$app=[pscustomobject]@{actions=[Collections.Generic.List[string]]::new()}
+$app | Add-Member ScriptMethod Key {
+    param($code)
+    $key='f'+($code-111)
+    $this.actions.Add($bindings.$key)
+}
+function Wait-PreviewControl($step,$probe,$seconds){
+    if(!(& $probe)){throw "Unexpected wait for $step"}
+}
+function Get-EditorButton($label){
+    if($app.actions.Count -eq 2 -and '1 / 3' -match $label){return $true}
+}
+$log="$PSScriptRoot/../src/typst_preview.rs" # includes the real startup signal
+Wait-PreviewReady -Source
+if(($app.actions -join ',') -ne 'workspace::ActivatePaneRight,workspace::ZoomIn'){
+    throw "Wrong preview focus sequence: $($app.actions)"
+}
+Write-Host 'PASS compact and wide toolbars, incomplete frames, settings viewport and cached preview pane'

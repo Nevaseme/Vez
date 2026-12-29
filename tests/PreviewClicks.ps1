@@ -5,7 +5,8 @@
 param(
     [Parameter(Mandatory)][string]$Slot,
     [string[]]$Only,
-    [ValidateRange(900,4096)][int]$PreviewWidth=2200
+    [ValidateRange(900,4096)][int]$PreviewWidth=2200,
+    [ValidateRange(760,4096)][int]$PreviewHeight=1050
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Scratch.ps1"
@@ -108,7 +109,7 @@ Invoke-VezFixture desktop {
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
-    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f5":"workspace::ActivatePaneRight"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
     [IO.File]::WriteAllText($paper,"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
     $allTests=!$Only
@@ -169,7 +170,7 @@ Invoke-VezFixture desktop {
             return
         }
         Wait-PreviewControl 'Typst language' { Get-EditorButton '^Language: Typst$' } 40 | Out-Null
-        $app.Resize($PreviewWidth,1050)
+        $app.Resize($PreviewWidth,$PreviewHeight)
         $size=$app.WindowSize()
         $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
         Write-Host "Preview client $($app.ClientSize() -join 'x')"
@@ -193,6 +194,8 @@ Invoke-VezFixture desktop {
             $app.Click($entry.X,$entry.Y)
             Close-TestDialog $cases[$name]
             $app.CheckAlive($name)
+            # Closing a writing tool can put focus back in the source.
+            Expand-PreviewPane
         }
         $app.CheckAlive('completing preview clicks')
         if($Only.Count){Write-Host "PASS $($Only.Count) preview menu clicks and dialog cancellations"}
