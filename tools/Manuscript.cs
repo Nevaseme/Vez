@@ -292,7 +292,8 @@ namespace TypstTools {
             string runtime=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"..\runtime\tinymist.exe"));
             Program.Check(File.Exists(runtime),"同梱の Tinymist が見つかりません。");
             string version=new FileInfo(runtime).LastWriteTimeUtc.Ticks.ToString();
-            string prefix=Program.Hash(root+"\n"+file+"\n"+version+"\n"+draft+"\n"+page+"\n"+stamp)+"-";
+            string options=Compilation.Arguments(root);
+            string prefix=Program.Hash(options+"\n"+root+"\n"+file+"\n"+version+"\n"+draft+"\n"+page+"\n"+stamp)+"-";
             string store=Directory.CreateDirectory(Program.Cache).FullName;
             try{Cleanup(store);}catch(IOException){}catch(UnauthorizedAccessException){}
             if(!force&&safeCache){
@@ -310,7 +311,7 @@ namespace TypstTools {
                     root=work;file=Mirror(file,work);
                 }
                 string pages=page>0?"--ppi 132 --pages "+page+" ":"";
-                var cmd=new ProcessStartInfo(runtime,"compile "+pages+"--root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+Program.QuoteArg(part)){
+                var cmd=new ProcessStartInfo(runtime,"compile"+options+" "+pages+"--root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+Program.QuoteArg(part)){
                     WorkingDirectory=Path.GetDirectoryName(runtime),UseShellExecute=false,CreateNoWindow=true,
                     RedirectStandardError=true,RedirectStandardOutput=true,StandardErrorEncoding=Encoding.UTF8};
                 using(var child=Process.Start(cmd)){

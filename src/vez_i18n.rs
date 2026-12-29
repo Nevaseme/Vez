@@ -33,6 +33,8 @@ pub fn japanese(text: &str) -> Option<&'static str> {
         "Open preview" => "プレビューを開く",
         "Show PDF" => "PDFを表示",
         "Export with Tinymist…" => "Tinymistで書き出す…",
+        "Insert template…" => "テンプレートを挿入…",
+        "Export saved file as PDF…" => "保存済みの原稿を PDF に書き出す…",
         "Document summary" => "原稿の統計",
         "Insert symbol…" => "記号を挿入…",
         "Insert label reference…" => "ラベルの参照を挿入…",
@@ -64,6 +66,10 @@ pub fn japanese(text: &str) -> Option<&'static str> {
         "Compile error" => "組版エラー",
         "Pages" => "ページ一覧",
         "Return to tab" => "タブに戻す",
+        "Save annotated copy…" => "注釈付きで別名保存…",
+        "Save notes to PDF…" => "元のPDFに注釈を保存…",
+        "Annotations saved" => "注釈を保存しました",
+        "Add a highlight first" => "先にハイライトを追加してください",
         "Highlight" => "ハイライト",
         "Select PDF text first" => "先にPDFの文字を選択してください",
         "Open in browser" => "ブラウザで開く",
@@ -440,5 +446,326 @@ mod tests {
         assert_eq!(translate("Open Settings", true), "設定を開く");
         assert_eq!(translate("Save PDF", true), "PDFを保存");
         assert_eq!(translate("New document.typ", true), "New document.typ");
+    }
+}
+
+// Editor, project panel and settings live in separate crates. File I/O is
+// confined to initialization and explicit changes in Settings.
+pub const SWITCHES: &[(&str, &str, &str, &str, &str, bool)] = &[
+    (
+        "Preview",
+        "プレビュー",
+        "auto-root",
+        "Detect the main document",
+        "親原稿を自動判定",
+        true,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "status",
+        "Show Typst status",
+        "Typst の情報を表示",
+        true,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "compile-state",
+        "Compilation status",
+        "組版状態",
+        true,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "characters",
+        "Characters",
+        "文字数",
+        false,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "words",
+        "Words",
+        "単語数",
+        false,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "pages",
+        "Pages",
+        "ページ数",
+        false,
+    ),
+    (
+        "Status bar",
+        "ステータスバー",
+        "source-name",
+        "Document name",
+        "原稿名",
+        false,
+    ),
+    (
+        "Writing panel",
+        "執筆パネル",
+        "panel",
+        "Show writing panel",
+        "執筆パネルを使う",
+        true,
+    ),
+    (
+        "Writing panel",
+        "執筆パネル",
+        "headings",
+        "Headings",
+        "見出し",
+        true,
+    ),
+    (
+        "Writing panel",
+        "執筆パネル",
+        "labels",
+        "Figures, tables and equations",
+        "図表と数式",
+        true,
+    ),
+    (
+        "Writing panel",
+        "執筆パネル",
+        "citations",
+        "Citations",
+        "文献",
+        true,
+    ),
+    (
+        "Writing panel",
+        "執筆パネル",
+        "symbols",
+        "Symbols",
+        "記号",
+        true,
+    ),
+    (
+        "Fonts",
+        "フォント",
+        "missing-fonts",
+        "Check requested fonts in document summary",
+        "原稿の統計で不足フォントを確認",
+        true,
+    ),
+    (
+        "Typing",
+        "入力",
+        "template",
+        "Insert a template",
+        "テンプレートを挿入",
+        true,
+    ),
+    (
+        "Typing",
+        "入力",
+        "paste-project",
+        "Save pasted images relative to project root",
+        "貼り付け先をプロジェクト基準にする",
+        false,
+    ),
+    (
+        "Typing",
+        "入力",
+        "paste",
+        "Paste images",
+        "画像の貼り付け",
+        true,
+    ),
+    (
+        "Typing",
+        "入力",
+        "drop",
+        "Insert dropped files",
+        "ファイルのドロップで挿入",
+        true,
+    ),
+    (
+        "Typing",
+        "入力",
+        "comments",
+        "Continue line comments",
+        "行コメントを継続",
+        true,
+    ),
+    (
+        "Typing",
+        "入力",
+        "lists",
+        "Continue lists",
+        "箇条書きを継続",
+        true,
+    ),
+    (
+        "Export",
+        "書き出し",
+        "context-export",
+        "Export saved files from the project panel",
+        "ファイル一覧から保存済みの原稿を書き出す",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "unused",
+        "Unused labels",
+        "未参照のラベル",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "uncited",
+        "Uncited works",
+        "未引用の文献",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "broken",
+        "Broken references",
+        "参照切れ",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "todos",
+        "Unfinished work",
+        "TODO と書きかけの箇所",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "units",
+        "Inconsistent unit spacing",
+        "数値と単位の間隔の不統一",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "layout",
+        "PDF layout",
+        "PDF のレイアウト",
+        true,
+    ),
+    (
+        "Document checks",
+        "原稿のチェック",
+        "profile",
+        "Compilation timing",
+        "組版時間の分析",
+        true,
+    ),
+];
+
+static ENABLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn load_options(dir: Option<&std::path::Path>, legacy_counts: bool) {
+    let mut bits = 0;
+    for (i, &(_, _, key, _, _, default)) in SWITCHES.iter().enumerate() {
+        let on = dir
+            .and_then(|d| std::fs::read(d.join(key)).ok())
+            .and_then(|v| match v.as_slice() {
+                b"on" => Some(true),
+                b"off" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(default || legacy_counts && matches!(key, "characters" | "words" | "pages"));
+        if on {
+            bits |= 1u64 << i;
+        }
+    }
+    ENABLED.store(bits, Ordering::Relaxed);
+}
+
+pub fn option(key: &str) -> bool {
+    SWITCHES
+        .iter()
+        .position(|s| s.2 == key)
+        .is_some_and(|i| ENABLED.load(Ordering::Relaxed) & (1u64 << i) != 0)
+}
+
+pub fn newline_prefix(line: &str, comments: bool, lists: bool) -> Option<&'static str> {
+    let trimmed = line.trim_start();
+    let markers: &[&str] = if comments && trimmed.starts_with("//") {
+        &["/// ", "// "]
+    } else if lists {
+        &["- ", "+ "]
+    } else {
+        return None;
+    };
+    markers.iter().copied().find(|p| trimmed.starts_with(p))
+}
+#[test]
+fn input_switches_and_legacy_counts() {
+    assert_eq!(newline_prefix("  - 本文", true, true), Some("- "));
+    assert_eq!(newline_prefix(" + item", true, false), None);
+    assert_eq!(newline_prefix(" // hello", false, true), None);
+    assert_eq!(newline_prefix("  /// ", true, true), Some("/// "));
+    assert_eq!(newline_prefix("-32", true, true), None);
+    let dir = std::env::temp_dir().join(format!("vez-flags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    load_options(Some(&dir), false);
+    assert!(option("paste") && option("drop") && !option("words"));
+    for on in [false, true] {
+        std::fs::write(dir.join("paste"), if on { "on" } else { "off" }).unwrap();
+        load_options(Some(&dir), true);
+        assert!(option("words") && option("drop"));
+        assert_eq!(option("paste"), on);
+    }
+    std::fs::remove_file(dir.join("paste")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+pub fn valid_folder(name: &str) -> bool {
+    name.len() < 256
+        && (name.is_empty()
+            || name.split('/').all(|s| {
+                !s.is_empty()
+                    && s == s.trim()
+                    && !s.ends_with('.')
+                    && !s.contains([':', '\\', '"', '<', '>', '|', '*', '?', '$'])
+                    && !s.chars().any(char::is_control)
+            }))
+}
+pub fn image_folder() -> String {
+    std::env::var_os("LOCALAPPDATA")
+        .and_then(|d| {
+            std::fs::read_to_string(
+                std::path::PathBuf::from(d).join("ZedTypst/features/image-folder"),
+            )
+            .ok()
+        })
+        .filter(|s| valid_folder(s))
+        .unwrap_or_default()
+}
+#[test]
+fn folder_rules() {
+    for x in ["", "assets", "図と写真/画像 2"] {
+        assert!(valid_folder(x));
+    }
+    for x in [
+        "..",
+        "/temp",
+        "a/../b",
+        "a//b",
+        r"C:\tmp",
+        "bad\"file",
+        "a/.",
+        "$home",
+    ] {
+        assert!(!valid_folder(x));
     }
 }

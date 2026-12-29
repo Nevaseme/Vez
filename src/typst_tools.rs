@@ -35,16 +35,45 @@ fn workspace_root(
     }
 }
 
+fn compiler_options(project: &Entity<Project>, file: &std::path::Path, cx: &App) -> Value {
+    let Some((tree, relative)) = project.read(cx).find_worktree(file, cx) else {
+        return Value::Null;
+    };
+    let at = settings::SettingsLocation {
+        worktree_id: tree.read(cx).id(),
+        path: relative.as_ref(),
+    };
+    let Some(options) = project::lsp_store::language_server_settings_for(
+        at,
+        &LanguageServerName::new_static("tinymist"),
+        cx,
+    )
+    .and_then(|lsp| lsp.settings.as_ref()) else {
+        return Value::Null;
+    };
+    json!({"fonts":options["fontPaths"],"system":options["systemFonts"],"inputs":options["inputs"]})
+}
+
 async fn run_tool(
     kind: &str,
     file: &std::path::Path,
     root: &std::path::Path,
     force: bool,
 ) -> Result<String> {
+    run_configured(kind, file, root, force, &Value::Null).await
+}
+async fn run_configured(
+    kind: &str,
+    file: &std::path::Path,
+    root: &std::path::Path,
+    force: bool,
+    compiler: &Value,
+) -> Result<String> {
     let exe = application_dir()?.join("TypstTools.exe");
     ensure!(exe.is_file(), "TypstTools.exe is missing. Reinstall Vez.");
     let output = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)
+        .env("VEZ_COMPILE_OPTIONS", compiler.to_string())
         .arg(kind)
         .arg(file)
         .arg(root)
@@ -93,8 +122,9 @@ fn run_editor_tool(
     let selection = editor.read(cx).selections.newest_anchor().clone();
     let version = buffer.read(cx).version();
     let editor = editor.downgrade();
+    let compiler = compiler_options(ws.project(), &path, cx);
     cx.spawn_in(window, async move |ws, cx| {
-        let result = run_tool(kind, &path, &root, false).await;
+        let result = run_configured(kind, &path, &root, false, &compiler).await;
         let text = match result {
             Err(err) => {
                 ws.update(cx, |ws, cx| ws.show_error(err, cx)).ok();
@@ -163,13 +193,26 @@ fn run_editor_tool(
 }
 
 fn update_edit_command(cx: &mut App) {
-    let action = [std::any::TypeId::of::<EditPdf>()];
+    use std::any::TypeId;
     let enabled = cx.global::<Features>().edit_pdf;
     let filter = command_palette_hooks::CommandPaletteFilter::global_mut(cx);
-    if enabled {
-        filter.show_action_types(&action);
-    } else {
-        filter.hide_action_types(&action);
+    for (action, show) in [
+        (TypeId::of::<EditPdf>(), enabled),
+        (
+            TypeId::of::<InsertTemplate>(),
+            ui::vez_i18n::option("template"),
+        ),
+        (TypeId::of::<ReferenceList>(), ui::vez_i18n::option("panel")),
+        (
+            TypeId::of::<ProfileDocument>(),
+            ui::vez_i18n::option("profile"),
+        ),
+    ] {
+        if show {
+            filter.show_action_types(&[action]);
+        } else {
+            filter.hide_action_types(&[action]);
+        }
     }
 }
 
@@ -197,6 +240,7 @@ actions!(
         ExportWithTinymist,
         ShowPdf,
         TemplateGallery,
+        InsertTemplate,
         NewLocalPackage,
         OpenLocalPackage,
         Cite,
@@ -257,6 +301,7 @@ macro_rules! writing_actions {
         bind!(ExportWithTinymist, "tm-export");
         bind!(ShowPdf, "tm-show");
         bind!(TemplateGallery, "tm-gallery");
+        bind!(InsertTemplate, "tm-insert");
         bind!(NewLocalPackage, "tm-create-package");
         bind!(OpenLocalPackage, "tm-package");
         bind!(Cite, "cite");
@@ -323,6 +368,17 @@ fn writing_command(
     win: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    if matches!(mode, "tm-insert" | "tm-profile" | "uncited")
+        && !ui::vez_i18n::option(match mode {
+            "tm-insert" => "template",
+            "tm-profile" => "profile",
+            _ => "uncited",
+        })
+    {
+        return;
+    }
+    let mut discovery = None;
+    let mut preferred = None;
     let detached = matches!(mode, "new" | "reader" | "reader-alternate" | "font-dir");
     let mut payload = Value::Null;
     let mut guard = None;
@@ -372,23 +428,27 @@ fn writing_command(
         if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             return;
         }
-        let main = ws
-            .items_of_type::<Preview>(cx)
-            .next()
-            .and_then(|p| {
-                let p = p.read(cx);
-                if p.root == buffer
-                    || p.research
-                        .catalog
-                        .as_ref()
-                        .is_some_and(|c| c.index.contains(&path))
-                {
-                    path_of(&p.root, cx)
-                } else {
-                    None
-                }
-            })
+        let pinned = pinned_document(cx)
+            .and_then(|b| path_of(&b, cx))
             .filter(|p| p.starts_with(&root));
+        let main = pinned.or_else(|| {
+            ws.items_of_type::<Preview>(cx)
+                .next()
+                .and_then(|p| {
+                    let p = p.read(cx);
+                    if p.root == buffer
+                        || p.research
+                            .catalog
+                            .as_ref()
+                            .is_some_and(|c| c.index.contains(&path))
+                    {
+                        path_of(&p.root, cx)
+                    } else {
+                        None
+                    }
+                })
+                .filter(|p| p.starts_with(&root))
+        });
         let dirty_files: Vec<_> = ws
             .project()
             .read(cx)
@@ -404,7 +464,64 @@ fn writing_command(
             .collect();
         payload = json!({"file":path,"root":root,"text":text,"start":text[..start].encode_utf16().count(),
             "end":text[..end].encode_utf16().count(),"dirty":dirty,"dirtyFiles":dirty_files,"main":main});
+        if matches!(mode, "tm-profile" | "export" | "present" | "writing") {
+            payload["compiler"] =
+                compiler_options(ws.project(), main.as_deref().unwrap_or(&path), cx);
+        }
         if mode.starts_with("tm-") {
+            if mode == "tm-summary" {
+                let elapsed = ws.items_of_type::<Preview>(cx).next().and_then(|v| {
+                    let p = v.read(cx);
+                    (path_of(&p.root, cx).as_ref() == Some(main.as_ref().unwrap_or(&path)))
+                        .then_some(p.compilation.elapsed)
+                        .flatten()
+                });
+                payload["elapsed"] = json!(elapsed);
+                payload["checkFonts"] = json!(ui::vez_i18n::option("missing-fonts"));
+            }
+            if main.is_none()
+                && ui::vez_i18n::option("auto-root")
+                && matches!(
+                    mode,
+                    "tm-show" | "tm-export" | "tm-summary" | "tm-font" | "tm-profile"
+                )
+                && ws
+                    .project()
+                    .read(cx)
+                    .find_worktree(&path, cx)
+                    .is_some_and(|(t, _)| !t.read(cx).is_single_file())
+            {
+                let mut edits = std::collections::BTreeMap::new();
+                let mut budget = 4 * 1024 * 1024usize;
+                for b in ws.project().read(cx).opened_buffers(cx) {
+                    if b.read(cx).is_dirty()
+                        && let Some(f) = path_of(&b, cx).filter(|f| f.starts_with(&root))
+                    {
+                        let Some(left) = budget.checked_sub(b.read(cx).len()) else {
+                            ws.show_error(
+                                anyhow::anyhow!(
+                                    "Save the open chapters or select a main document first."
+                                ),
+                                cx,
+                            );
+                            return;
+                        };
+                        budget = left;
+                        edits.insert(f, b.read(cx).text());
+                    }
+                }
+                preferred = ws.database_id().and_then(|id| {
+                    preview_db::PreviewDb::global(cx)
+                        .preferred_document(id, path.clone())
+                        .log_err()
+                        .flatten()
+                });
+                let current = path.clone();
+                let base = root.clone();
+                discovery = Some(cx.background_spawn(async move {
+                    preview_root::discover(&base, &current, edits).unwrap_or_default()
+                }));
+            }
             if source(&ed, cx).is_none() {
                 ws.show_error(anyhow::anyhow!("Open a Typst document first."), cx);
                 return;
@@ -427,11 +544,44 @@ fn writing_command(
                     cx,
                 )
                 .and_then(|id| project.lsp_store().read(cx).language_server_for_id(id));
+            if mode == "tm-summary"
+                && let Some(server) = &language_server
+            {
+                let mut errors = 0usize;
+                let mut warnings = 0usize;
+                for item in buffer.read(cx).buffer_diagnostics(Some(server.server_id())) {
+                    match item.diagnostic.severity {
+                        lsp::DiagnosticSeverity::ERROR => errors += 1,
+                        lsp::DiagnosticSeverity::WARNING => warnings += 1,
+                        _ => {}
+                    }
+                }
+                payload["diagnostics"] = json!([errors, warnings]);
+            }
             payload["japanese"] = json!(ui::vez_i18n::enabled());
         }
         guard = Some((ed.downgrade(), buffer, version, path));
     }
     cx.spawn_in(win, async move |ws, cx| {
+        if let Some(scan) = discovery {
+            let candidates = scan.await;
+            if let Some(chosen) =
+                preferred.filter(|p| candidates.contains(p) || json!(p) == payload["file"])
+            {
+                payload["main"] = json!(chosen);
+            } else if candidates.len() == 1 {
+                payload["main"] = json!(candidates[0]);
+            } else if candidates.len() > 1 {
+                ws.update(cx, |ws, cx| {
+                    ws.show_error(
+                        anyhow::anyhow!("Choose a preview document before exporting this chapter."),
+                        cx,
+                    )
+                })
+                .ok();
+                return;
+            }
+        }
         let res = if mode.starts_with("tm-") {
             tinymist_tool(mode, payload, language_server).await
         } else {
@@ -447,6 +597,27 @@ fn writing_command(
         };
         let result: Result<()> = async {
             let reply = res?;
+            if matches!(mode, "tm-pin" | "tm-unpin")
+                && let Some((_, buffer, _, path)) = &guard
+            {
+                ws.update_in(cx, |ws, win, cx| {
+                    let pin = mode == "tm-pin";
+                    let owner = cx.weak_entity();
+                    let pins = &mut cx.global_mut::<DocumentPins>().0;
+                    pins.retain(|(id, _)| {
+                        id.entity_id() != owner.entity_id() && id.upgrade().is_some()
+                    });
+                    if pin && path_of(buffer, cx).as_ref() == Some(path) {
+                        cx.global_mut::<DocumentPins>()
+                            .0
+                            .push((owner, buffer.downgrade()));
+                        let current = ws.items_of_type::<Preview>(cx).next();
+                        if let Some(view) = current {
+                            view.update(cx, |v, cx| v.set_document(buffer.clone(), win, cx));
+                        }
+                    }
+                })?;
+            }
             if reply.is_null() {
                 return anyhow::Ok(());
             }
@@ -483,7 +654,7 @@ fn writing_command(
                     path.is_absolute()
                         && path.extension().is_some_and(|e| matches!(
                             e.to_str(),
-                            Some("typ" | "md" | "tex" | "qmd" | "markdown")
+                            Some("typ" | "md" | "tex" | "qmd" | "markdown" | "png" | "svg")
                         )),
                     "Invalid document"
                 );
@@ -566,6 +737,7 @@ fn tools_init(cx: &mut App) {
         macro_rules! preview_action {
             ($name:ty,$call:expr $(,$feature:ident)?) => {
                 ws.register_action(|ws, _: &$name, win, cx| {
+                    if stringify!($name)=="ReferenceList" && !ui::vez_i18n::option("panel") {return;}
                     $(if !cx.global::<Features>().$feature { return; })?
                     if ws.items_of_type::<Preview>(cx).next().is_none()
                         && let Some(editor) = ws
@@ -1139,6 +1311,9 @@ impl Preview {
                             ("writing-cite", "Citations…"),
                             ("writing-writing", "Writing tools…"),
                         ] {
+                            if kind == "refs" && !ui::vez_i18n::option("panel") {
+                                continue;
+                            }
                             let target = owner.clone();
                             menu = menu.entry(tr(title), None, move |w, c| {
                                 target.update(c, |p, c| p.tool(kind, w, c)).ok();
@@ -1333,8 +1508,9 @@ impl Preview {
         };
         self.pdf_note = Some("Compiling saved files…".into());
         let owner = Window::window_handle(win);
+        let compiler = compiler_options(&self.project, &path, cx);
         self.pdf_job = Some(cx.spawn_in(win, async move |this, cx| {
-            let result = run_tool(&kind, &path, &root, force).await;
+            let result = run_configured(&kind, &path, &root, force, &compiler).await;
             let skip = this
                 .update_in(cx, |p, win, cx| {
                     if p.mode == Mode::Live {
@@ -1513,4 +1689,46 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
         }
     });
     cx.global_mut::<DraftTimers>().0.insert(path, task);
+}
+
+fn export_saved_file(
+    file: PathBuf,
+    ws: &mut Workspace,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    if !ui::vez_i18n::option("context-export") {
+        return;
+    }
+    let root = match workspace_root(ws.project(), &file, cx) {
+        Ok(root) => root,
+        Err(err) => {
+            ws.show_error(err, cx);
+            return;
+        }
+    };
+    let dirty = ws
+        .project()
+        .read(cx)
+        .opened_buffers(cx)
+        .into_iter()
+        .any(|b| b.read(cx).is_dirty() && path_of(&b, cx).is_some_and(|p| p.starts_with(&root)));
+    let data = json!({"file":file,"root":root,"dirty":dirty,"text":"","japanese":ui::vez_i18n::enabled(),"compiler":compiler_options(ws.project(),&file,cx)});
+    cx.spawn_in(win, async move |ws, cx| {
+        match writing_request("saved-export", data).await {
+            Ok(reply) => {
+                if let Some(pdf) = reply["pdf"].as_str() {
+                    ws.update_in(cx, |ws, win, cx| {
+                        let separate = cx.global::<Features>().pdf_window;
+                        ReadingTab::open(ws, PathBuf::from(pdf), separate, win, cx)
+                    })
+                    .ok();
+                }
+            }
+            Err(e) => {
+                ws.update(cx, |ws, cx| ws.show_error(e, cx)).ok();
+            }
+        }
+    })
+    .detach();
 }

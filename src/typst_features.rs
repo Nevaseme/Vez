@@ -21,7 +21,7 @@ pub struct Features {
     pub cursor_ring: bool,
     pub save_only: bool,
     pub partial: bool,
-    pub statistics: bool,
+
     pub pdf_window: bool,
 }
 impl gpui::Global for Features {}
@@ -43,6 +43,7 @@ impl Features {
     }
     pub fn load() -> Self {
         let dir = directory();
+        ui::vez_i18n::load_options(dir.as_deref(), Feature::Statistics.enabled(dir.as_deref()));
         Self {
             japanese_ui: Feature::JapaneseUi.enabled(dir.as_deref()),
             dark_preview: Feature::DarkPreview.enabled(dir.as_deref()),
@@ -54,7 +55,7 @@ impl Features {
             cursor_ring: Feature::CursorRing.enabled(dir.as_deref()),
             save_only: Feature::SaveOnly.enabled(dir.as_deref()),
             partial: Feature::Partial.enabled(dir.as_deref()),
-            statistics: Feature::Statistics.enabled(dir.as_deref()),
+
             pdf_window: Feature::PdfWindow.enabled(dir.as_deref()),
         }
     }
@@ -195,11 +196,14 @@ fn tr(en: &'static str, ja: &'static str) -> &'static str {
 }
 
 pub(crate) fn render(
-    _: &SettingsWindow,
+    page: &SettingsWindow,
     scroll: &ScrollHandle,
     _: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
+    if matches!(page.current_file, crate::SettingsUiFile::Project(_)) {
+        return project_settings(page.current_file.clone(), scroll, cx);
+    }
     let flags = *cx.global::<Features>();
     let options = [
         (
@@ -248,15 +252,6 @@ pub(crate) fn render(
             tr(
                 "Request visible pages first.",
                 "表示中のページを優先します。",
-            ),
-        ),
-        (
-            Feature::Statistics,
-            flags.statistics,
-            tr("Show document counts", "文字数と単語数を表示"),
-            tr(
-                "Show counts from the compiled document in Live.",
-                "組版後の文字数・単語数をライブプレビューに表示します。",
             ),
         ),
         (
@@ -372,7 +367,10 @@ pub(crate) fn render(
             .color(Color::Muted),
         )
         .child(export_settings(cx))
+        .child(folder_options(cx))
+        .child(Label::new(tr("For project fonts and output folders, select a project in Settings.","プロジェクトごとのフォントと出力先は、設定で対象プロジェクトを選んで変更できます。")).size(LabelSize::Small).color(Color::Muted))
         .child(language_options(cx))
+        .child(writing_settings(cx))
         .child(Label::new(tr("Typst preview", "Typstプレビュー")))
         .children(
             options
@@ -629,4 +627,379 @@ pub fn add_font_directory(path: String, cx: &mut App) {
             pdf_export::set_preference(&mut server.settings, "fontPaths", paths);
         }
     });
+}
+
+fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
+    let mut panel = v_flex().gap_2();
+    let mut group = "";
+    for &(en, ja, key, title, translated, _) in ui::vez_i18n::SWITCHES {
+        if group != en {
+            group = en;
+            panel = panel.child(Label::new(tr(en, ja)));
+        }
+        let state = if ui::vez_i18n::option(key) {
+            ToggleState::Selected
+        } else {
+            ToggleState::Unselected
+        };
+        panel = panel.child(
+            Checkbox::new(ElementId::from(key), state)
+                .label(tr(title, translated))
+                .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
+                    let Some(dir) = directory() else { return };
+                    let value = if *next == ToggleState::Selected {
+                        "on"
+                    } else {
+                        "off"
+                    };
+                    if let Err(err) = std::fs::create_dir_all(&dir)
+                        .and_then(|_| std::fs::write(dir.join(key), value))
+                    {
+                        eprintln!("Could not save {key}: {err}");
+                        return;
+                    }
+                    cx.set_global(Features::load());
+                    cx.refresh_windows();
+                    cx.notify();
+                })),
+        );
+    }
+    panel.into_any_element()
+}
+
+pub struct FolderPrompt(pub fn(String, &mut App) -> gpui::Task<Option<String>>);
+impl gpui::Global for FolderPrompt {}
+
+fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
+    let mut rows = v_flex()
+        .gap_2()
+        .child(Label::new(tr("After manual export", "手動の書き出し後")));
+    let Some(dir) = directory() else {
+        return rows.into_any_element();
+    };
+    for ext in ["pdf", "png", "svg"] {
+        let path = dir.join(format!("open-{ext}"));
+        let value = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| if ext == "pdf" { "ask" } else { "save" }.to_string());
+        let mut row = h_flex()
+            .flex_wrap()
+            .gap_1()
+            .child(Label::new(ext.to_uppercase()));
+        for (id, title) in [
+            ("save", tr("Save only", "保存のみ")),
+            ("vez", tr("Open in Vez", "Vez で開く")),
+            ("system", tr("Default app", "既定のアプリ")),
+            ("ask", tr("Ask", "毎回確認")),
+        ] {
+            if ext != "pdf" && id == "ask" {
+                continue;
+            }
+            let path = path.clone();
+            row = row.child(
+                Button::new(format!("open-{ext}-{id}"), title)
+                    .toggle_state(value == id)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(parent) = path.parent()
+                            && std::fs::create_dir_all(parent).is_ok()
+                        {
+                            if id == "ask" {
+                                let _ = std::fs::remove_file(&path);
+                            } else {
+                                let _ = std::fs::write(&path, id);
+                            }
+                        }
+                        cx.notify()
+                    })),
+            );
+        }
+        rows = rows.child(row);
+    }
+    let images = ui::vez_i18n::image_folder();
+    rows.child(
+        h_flex()
+            .gap_2()
+            .child(Label::new(tr("Pasted images", "画像の貼り付け先")))
+            .child(
+                Button::new(
+                    "choose-image-dir",
+                    if images.is_empty() {
+                        "./".to_owned()
+                    } else {
+                        images.clone()
+                    },
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let Some(prompt) = cx.try_global::<FolderPrompt>().map(|p| p.0) else {
+                        return;
+                    };
+                    let request = prompt(images.clone(), cx);
+                    let dir = dir.clone();
+                    cx.spawn(async move |this, cx| {
+                        if let Some(name) = request.await
+                            && ui::vez_i18n::valid_folder(&name)
+                            && std::fs::create_dir_all(&dir)
+                                .and_then(|_| std::fs::write(dir.join("image-folder"), name))
+                                .is_ok()
+                        {
+                            this.update(cx, |_, cx| cx.notify()).ok();
+                        }
+                    })
+                    .detach();
+                })),
+            ),
+    )
+    .into_any_element()
+}
+
+fn project_settings(
+    file: crate::SettingsUiFile,
+    scroll: &ScrollHandle,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let store = SettingsStore::global(cx);
+    let options = store
+        .get_content_for_file(file.to_settings())
+        .and_then(|s| s.project.lsp.0.get("tinymist"))
+        .and_then(|s| s.settings.as_ref());
+    let global = store
+        .merged_settings()
+        .project
+        .lsp
+        .0
+        .get("tinymist")
+        .and_then(|s| s.settings.as_ref());
+    let mut rows = v_flex()
+        .id("vez-project")
+        .size_full()
+        .px_8()
+        .py_4()
+        .gap_2()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(Label::new(tr(
+            "Project · Tinymist",
+            "プロジェクト · Tinymist",
+        )));
+    if store.error_for_file(file.to_settings()).is_some()
+        || options.is_some_and(|v| !v.is_object() && !v.is_null())
+    {
+        return rows.child("Check .zed/settings.json").into_any_element();
+    }
+    for field in [
+        "exportPdf",
+        "outputPath",
+        "fontPaths",
+        "formatterMode",
+        "lint",
+        "completion",
+        "inputs",
+        "rootPath",
+    ] {
+        if let Some(setting) = options
+            .and_then(|s| s.get(field))
+            .or_else(|| global.and_then(|s| s.get(field)))
+        {
+            let source = if options.and_then(|s| s.get(field)).is_some() {
+                tr("Project", "プロジェクト")
+            } else {
+                tr("User", "ユーザー")
+            };
+            let value = if field == "inputs" {
+                format!("{} inputs", setting.as_object().map_or(0, |v| v.len()))
+            } else {
+                setting.to_string()
+            };
+            rows = rows
+                .child(Label::new(format!("{source} · {field} = {value}")).size(LabelSize::Small));
+        }
+    }
+    let current = options.and_then(|s| s.get("fontPaths"));
+    let saved = options.and_then(|s| s.get("vezDisabledFonts"));
+    let paused = saved.is_some();
+    let fonts = saved.or(current);
+    if fonts.is_some_and(|v| {
+        v.as_array()
+            .is_none_or(|list| list.iter().any(|p| !p.is_string()))
+    }) || paused && current.is_some()
+    {
+        rows = rows.child("Check fontPaths in .zed/settings.json");
+    } else {
+        let list: Vec<String> = fonts
+            .and_then(|s| s.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        let target = file.clone();
+        if !list.is_empty() {
+            rows = rows.child(
+                Button::new(
+                    "toggle-project-fonts",
+                    if paused {
+                        tr("Enable project fonts", "プロジェクトのフォントを有効化")
+                    } else {
+                        tr("Disable project fonts", "プロジェクトのフォントを無効化")
+                    },
+                )
+                .on_click(move |_, win, cx| {
+                    edit_project(target.clone(), win, cx, move |opts| {
+                        let (from, to) = if paused {
+                            ("vezDisabledFonts", "fontPaths")
+                        } else {
+                            ("fontPaths", "vezDisabledFonts")
+                        };
+                        if !opts.contains_key(to)
+                            && let Some(v) = opts.remove(from)
+                        {
+                            opts.insert(to.into(), v);
+                        }
+                    });
+                }),
+            );
+        }
+        for (i, path) in list.into_iter().enumerate() {
+            let target = file.clone();
+            rows = rows.child(h_flex().gap_1().child(Label::new(path.clone())).child(
+                Button::new(("remove-project-font", i), tr("Remove", "解除")).on_click(
+                    move |_, win, cx| {
+                        let path = path.clone();
+                        edit_project(target.clone(), win, cx, move |opts| {
+                            let key = if paused {
+                                "vezDisabledFonts"
+                            } else {
+                                "fontPaths"
+                            };
+                            if let Some(list) = opts.get_mut(key).and_then(|v| v.as_array_mut()) {
+                                list.retain(|v| v.as_str() != Some(path.as_str()));
+                                if list.is_empty() {
+                                    opts.remove(key);
+                                }
+                            }
+                        });
+                    },
+                ),
+            ));
+        }
+        let target = file.clone();
+        rows = rows.child(
+            Button::new(
+                "add-project-font",
+                tr(
+                    "Add project font folder…",
+                    "プロジェクトにフォントフォルダーを追加…",
+                ),
+            )
+            .disabled(paused)
+            .on_click(cx.listener(move |_, _, win, cx| {
+                let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                });
+                let file = target.clone();
+                cx.spawn_in(win, async move |_, cx| {
+                    if let Ok(Ok(Some(paths))) = prompt.await
+                        && let Some(path) = paths.first().and_then(|p| p.to_str())
+                    {
+                        let path = path.to_owned();
+                        cx.update(|win, cx| {
+                            edit_project(file, win, cx, move |opts| {
+                                if opts.contains_key("vezDisabledFonts") {
+                                    return;
+                                }
+                                let value =
+                                    opts.entry("fontPaths").or_insert(serde_json::json!([]));
+                                if let Some(list) = value.as_array_mut()
+                                    && !list.iter().any(|v| v.as_str() == Some(&path))
+                                {
+                                    list.push(path.into());
+                                }
+                            })
+                        })
+                        .ok();
+                    }
+                })
+                .detach();
+            })),
+        );
+    }
+    let initial = options
+        .and_then(|s| s.get("outputPath"))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.strip_prefix("$root/")?.strip_suffix("/$name"))
+        .unwrap_or_default()
+        .to_owned();
+    let invalid = options
+        .and_then(|s| s.get("outputPath"))
+        .is_some_and(|v| !v.is_string());
+    if invalid {
+        rows = rows.child("Check outputPath in .zed/settings.json");
+    }
+    let clear = file.clone();
+    rows.child(
+        Button::new(
+            "project-output",
+            tr("Automatic PDF folder…", "PDF の自動出力先…"),
+        )
+        .disabled(invalid)
+        .on_click(cx.listener(move |_, _, win, cx| {
+            let Some(prompt) = cx.try_global::<FolderPrompt>().map(|p| p.0) else {
+                return;
+            };
+            let request = prompt(initial.clone(), cx);
+            let file = file.clone();
+            cx.spawn_in(win, async move |_, cx| {
+                if let Some(name) = request.await
+                    && ui::vez_i18n::valid_folder(&name)
+                {
+                    let path = if name.is_empty() {
+                        "$root/$name".to_string()
+                    } else {
+                        format!("$root/{name}/$name")
+                    };
+                    cx.update(|win, cx| {
+                        edit_project(file, win, cx, move |opts| {
+                            opts.insert("outputPath".into(), path.into());
+                        })
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        })),
+    )
+    .child(
+        Button::new(
+            "clear-project-output",
+            tr("Use user export location", "ユーザーの出力先を使用"),
+        )
+        .disabled(invalid)
+        .on_click(move |_, win, cx| {
+            edit_project(clear.clone(), win, cx, |opts| {
+                opts.remove("outputPath");
+            })
+        }),
+    )
+    .into_any_element()
+}
+
+fn edit_project(
+    file: crate::SettingsUiFile,
+    win: &mut Window,
+    cx: &mut App,
+    edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) + Send + 'static,
+) {
+    if !matches!(file, crate::SettingsUiFile::Project(_)) {
+        return;
+    }
+    if let Err(err) = crate::update_settings_file(file, None, win, cx, move |settings, _| {
+        let server = settings.project.lsp.0.entry("tinymist".into()).or_default();
+        let value = server.settings.get_or_insert_with(|| serde_json::json!({}));
+        if let Some(opts) = value.as_object_mut() {
+            edit(opts);
+        }
+    }) {
+        eprintln!("Could not update project settings: {err}");
+    }
 }

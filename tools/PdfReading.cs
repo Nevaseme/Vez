@@ -154,6 +154,24 @@ namespace TypstTools {
                     if(!cells.TryGetValue(y*4096+x,out group))cells[y*4096+x]=group=new List<Box>();
                     if(group.Count<48)group.Add(new Box{Left=l,Right=r,Bottom=b,Top=t});
                 }
+                // Only flag substantial objects near a physical edge. Full-bleed
+                // backgrounds and isolated decorative strokes are common.
+                bool image=false;int rules=0;
+                int objects=Math.Min(50000,FPDFPage_CountObjects(page));
+                for(int i=0;i<objects;i++){
+                    var obj=FPDFPage_GetObject(page,i);
+                    if(obj==IntPtr.Zero)continue;
+                    int kind=FPDFPageObj_GetType(obj);
+                    if(kind!=2&&kind!=3&&kind!=5)continue;
+                    float l,b,r,t;
+                    if(FPDFPageObj_GetBounds(obj,out l,out b,out r,out t)==0)continue;
+                    if(r-l>=w*.99&&t-b>=h*.99)continue;
+                    if(l>=w*.03&&r<=w*.97&&b>=h*.03&&t<=h*.97)continue;
+                    if(kind==2&&r-l>w*.25&&t-b<3)rules++;
+                    if(kind!=2&&r-l>w*.08&&t-b>h*.03)image=true;
+                }
+                if(image)labels.Add("check image near page edge");
+                if(rules>=2)labels.Add("check table rules near page edge");
                 if(clip)labels.Add("text outside page");
                 if(overlap)labels.Add("possible text overlap");
                 if(below>=3&&lines>2){

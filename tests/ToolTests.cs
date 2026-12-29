@@ -59,6 +59,38 @@ namespace TypstTools {
             var geometry=Path.Combine(root,"layout-test.typ");
             Writing.Create(geometry,"= A useful heading\n#place(top+left,dy:25pt)[First line]\n#place(top+left,dy:30pt)[Two lines overlap]\n#pagebreak()\n= Another page\nA regular paragraph.");
             string proof=Manuscript.Compile(geometry,root,false,true);
+            string param=Path.Combine(root,"compiler-input.typ");
+            Writing.Create(param,"#sys.inputs.at(\"project\")");
+            Compilation.Current=new Compilation{inputs=new Dictionary<string,string>{{"project","A"}}};
+            var firstPdf=Manuscript.Compile(param,root,false,false);
+            Compilation.Current=new Compilation{inputs=new Dictionary<string,string>{{"project","B"}}};
+            var secondPdf=Manuscript.Compile(param,root,false,false);
+            Assert(firstPdf!=secondPdf&&File.Exists(firstPdf)&&File.Exists(secondPdf),"project inputs participate in cache key");
+            Compilation.Current=null;
+            var marked=Path.Combine(root,"copy-annotated.pdf");
+            var owner=Guid.NewGuid().ToString("N");
+            var sourceBytes=File.ReadAllBytes(proof);
+            var marks=new[]{new NativePdf.Mark{page=0,from=0,to=4,note="Review 日本語"},new NativePdf.Mark{page=1,from=2,to=7,note=""}};
+            NativePdf.Annotate(proof,marked,NativePdf.Stamp(proof),owner,marks,new int[0],false);
+            Assert(sourceBytes.SequenceEqual(File.ReadAllBytes(proof)),"source intact");
+            var snapInput=new Writing{rows=new object[]{new Dictionary<string,object>{{"data",Convert.ToBase64String(sourceBytes)},{"path","obsolete.pdf"}}}};
+            var snap=Writing.Json.Deserialize<Dictionary<string,string>>(Tinymist.Snapshot(snapInput));
+            Assert(File.ReadAllBytes(snap["pdf"]).SequenceEqual(sourceBytes),"preview uses in-memory bytes");
+            bool blockedOutput=false;
+            try{NativePdf.Annotate(proof,proof,NativePdf.Stamp(proof),owner,marks,new int[0],true);}catch(InvalidDataException){blockedOutput=true;}
+            Assert(blockedOutput&&File.ReadAllBytes(proof).SequenceEqual(sourceBytes),"generated original protected");
+            var old=NativePdf.Stamp(marked);
+            var backup=NativePdf.Annotate(marked,marked,old,owner,marks.Take(1).ToArray(),new[]{0,1},true);
+            Assert(File.Exists(backup),"recoverable direct save");
+            bool stale=false;
+            try{NativePdf.Annotate(marked,marked,"stale",owner,marks,new int[0],true);}catch(InvalidDataException){stale=true;}
+            Assert(stale,"stale PDF protected");
+            var supplied=Path.Combine(root,"insertion");
+            Directory.CreateDirectory(supplied);
+            var entry=Path.Combine(supplied,"entry.typ");Writing.Create(entry,"= Example");
+            var inserted=Writing.Json.Deserialize<Dictionary<string,object>>(new Writing{file=geometry,root=root,text="日本語",start=2,end=2,packageDir=supplied,output=entry}.Execute("tm-insert"));
+            Assert((string)inserted["text"]=="= Example"&&(int)inserted["start"]==6,"insert template at UTF-8 offset");
+            Console.WriteLine("PASS annotation copy, Unicode, remove, resave, backup, conflict");
             using(var layout=new NativePdf.Book(proof)){
                 Assert(layout.Outline().Any(mark=>mark.Page==2 && mark.Title=="Another page"),"PDF bookmarks");
                 Assert(layout.Inspect(0).Contains("overlap")&&!layout.Inspect(1).Contains("overlap"),"layout and ordinary text");

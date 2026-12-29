@@ -75,7 +75,7 @@ namespace TypstTools {
             string stage=dest+".tmp-"+Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(stage);
             try{
-                Compile(tinymist,"compile --root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+
+                Compile(tinymist,"compile"+Compilation.Arguments(root)+" --root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+
                     Program.QuoteArg(Path.Combine(stage,"page-{0p}."+type)),root);
                 Program.Check(Directory.GetFiles(stage,"*."+type).Length>0,"No pages produced.");
                 Directory.Move(stage,dest);

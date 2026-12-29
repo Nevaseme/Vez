@@ -10,9 +10,41 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace TypstTools {
+    // Helpers serve one request per process. Reuse the same font and input
+    // choices for saved PDFs, image export, drafts and timing reports.
+    internal sealed class Compilation {
+        public string[] fonts {get;set;}
+        public bool? system {get;set;}
+        public Dictionary<string,string> inputs {get;set;}
+        internal static Compilation Current;
+        internal static string Arguments(string root){
+            if(Current==null){
+                var raw=Environment.GetEnvironmentVariable("VEZ_COMPILE_OPTIONS");
+                Current=String.IsNullOrEmpty(raw)?new Compilation():Writing.Json.Deserialize<Compilation>(raw)??new Compilation();
+            }
+            var cmd=new StringBuilder();
+            if(Current.system==false)cmd.Append(" --ignore-system-fonts");
+            foreach(string entry in Current.fonts??new string[0]){
+                if(String.IsNullOrWhiteSpace(entry))continue;
+                var folder=entry.Replace("$root",root);
+                if(!Path.IsPathRooted(folder))folder=Path.GetFullPath(Path.Combine(root,folder));
+                cmd.Append(" --font-path ").Append(Program.QuoteArg(Program.LocalPath(folder)));
+            }
+            if(Current.inputs!=null)foreach(var item in Current.inputs){
+                Program.Check(!item.Key.Contains("="),"Invalid input");
+                cmd.Append(" --input ").Append(Program.QuoteArg(item.Key+"="+item.Value));
+            }
+            return cmd.ToString();
+        }
+    }
+
     // All positions on this side are UTF-16. The editor consumes UTF-8 byte ranges.
     internal sealed class Writing {
         public string file,root,main;
+        public Compilation compiler {get;set;}
+        public int[] diagnostics {get;set;}
+        public long? elapsed {get;set;}
+        public bool? checkFonts {get;set;}
         public object[] rows {get;set;}
         public object[] families {get;set;}
         public object[] used {get;set;}
@@ -21,6 +53,11 @@ namespace TypstTools {
         public string encoded {get;set;}
         public string output {get;set;}
         public int page {get;set;}
+        public string fileStamp {get;set;}
+        public string owner {get;set;}
+        public bool generated {get;set;}
+        public NativePdf.Mark[] marks {get;set;}
+        public int[] previous {get;set;}
         public string[] notes {get;set;}
         public int[] pages {get;set;}
         public bool japanese {get;set;}
@@ -151,6 +188,12 @@ namespace TypstTools {
             {"Preview saved LaTeX or Quarto","external"}
         };
         internal string Execute(string mode){
+            if(compiler!=null)Compilation.Current=compiler;
+            if(mode=="after-pdf"){
+                var path=Program.LocalPath(file);
+                Program.Check(Path.GetExtension(path).Equals(".pdf",StringComparison.OrdinalIgnoreCase)&&File.Exists(path),"Missing PDF");
+                return Tinymist.AfterExport("pdf",path,false);
+            }
             if(mode=="writing"){
                 var selected=Pick("Writing tools",Menu.Keys);
                 if(selected==null)return null;mode=Menu[selected];
@@ -160,7 +203,19 @@ namespace TypstTools {
                 Info(japanese?"計測中です。原稿に戻って編集し、計測を終えたら OK を押してください。":"Recording Tinymist activity. Edit the document, then click OK to stop.");
                 return null;
             }
+            if(mode=="find-entry"){
+                string q=Ask(japanese?"見出し・ラベルを検索（空欄で解除）":"Find heading or label (empty to clear)",text??"");
+                return q==null?null:Json.Serialize(new{query=q});
+            }
+            if(mode=="folder-rule"){
+                string value=Ask(japanese?"相対フォルダー（例　図/画像、空欄で直下）":"Relative folder (e.g. figures/images, blank for root)",text??"");
+                if(value==null)return null;
+                value=value.Replace('\\','/');
+                Program.Check(value.Length<256&&(value==""||value.Split('/').All(s=>s!=""&&s.Trim()==s&&!s.EndsWith(".")&&!s.Contains("$")&&s.IndexOfAny(Path.GetInvalidFileNameChars())<0)),"Invalid folder");
+                return Json.Serialize(new{folder=value});
+            }
             if(mode=="tm-format")return Tinymist.Format();
+            if(mode=="pdf-copy"||mode=="pdf-embed")return NativePdf.SaveAnnotations(this,mode=="pdf-embed");
             if(mode=="pdf-navigate")return PdfNavigation.Run(this);
             if(mode=="pdf-note"){
                 string note=Ask(japanese?"ハイライトにメモを追加":"Highlight note", "");
@@ -182,6 +237,15 @@ namespace TypstTools {
             if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
+            if(mode=="saved-export"){
+                if(dirty&&!Confirm(japanese?"未保存の変更は含まれません。保存済みの原稿を書き出しますか？":"Export the saved document without unsaved changes?"))return null;
+                using(var d=new SaveFileDialog{FileName=Path.GetFileNameWithoutExtension(file)+".pdf",Filter="PDF|*.pdf",InitialDirectory=Dir,RestoreDirectory=true,OverwritePrompt=true}){
+                    if(d.ShowDialog()!=DialogResult.OK)return null;
+                    string target=Program.LocalPath(d.FileName);
+                    Program.ExportPdf(Manuscript.Compile(file,root,false,true),target);
+                    return Tinymist.AfterExport("pdf",target,false);
+                }
+            }
             if(mode=="present"){Documents.Present(this);return null;}
             if(mode.StartsWith("tm-",StringComparison.Ordinal))return Tinymist.Run(this,mode);
             if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);

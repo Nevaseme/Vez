@@ -148,9 +148,9 @@ impl Preview {
             self.export_when_ready = true;
             return;
         }
-        self.save_live(cx);
+        self.save_live(Window::window_handle(win), cx);
     }
-    fn save_live(&mut self, cx: &mut Context<Self>) {
+    fn save_live(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(path) = path_of(&self.root, cx) else {
             return;
         };
@@ -162,6 +162,7 @@ impl Preview {
             return;
         };
         let serial = self.generation;
+        let workspace = self.workspace.clone();
         let dialog = cx.prompt_for_new_path(
             folder,
             path.with_extension("pdf")
@@ -197,8 +198,22 @@ impl Preview {
                     owner.update(cx, |p, cx| current(p, cx))?,
                     "Document changed. Try saving again."
                 );
-                cx.background_spawn(async move { preview_root::write_pdf(&dest, &bytes) })
+                let target = dest.clone();
+                cx.background_spawn(async move { preview_root::write_pdf(&target, &bytes) })
                     .await?;
+                let answer = writing_request("after-pdf", json!({"file":dest})).await?;
+                if answer["pdf"].is_string() {
+                    window
+                        .update(cx, |_, win, cx| {
+                            workspace
+                                .update(cx, |ws, cx| {
+                                    let separate = cx.global::<Features>().pdf_window;
+                                    ReadingTab::open(ws, dest, separate, win, cx);
+                                })
+                                .ok();
+                        })
+                        .ok();
+                }
                 anyhow::Ok(())
             }
             .await;

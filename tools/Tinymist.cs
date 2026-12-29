@@ -25,7 +25,7 @@ namespace TypstTools {
             }
         }
         internal static string Format(){
-            string format=Writing.Pick("Export with Tinymist",new[]{"PDF","PNG","SVG","Text","HTML","Markdown","LaTeX","Query","Bundle"});
+            string format=Writing.Pick("Export with Tinymist",new[]{"PDF","PNG","SVG","Text","HTML","Markdown","LaTeX","Query"});
             if(format==null)return null;
             var options=new Dictionary<string,object>();
             if(format=="Query"){
@@ -72,9 +72,29 @@ namespace TypstTools {
                 }
                 case "tm-create-package":case "tm-package":return Package(w,mode=="tm-create-package");
                 case "tm-gallery":return Gallery(w);
+                case "tm-insert":{
+                    string dir=Program.LocalPath(w.packageDir),file=Program.LocalPath(w.output);
+                    Program.Check(Program.Inside(dir,file)&&file.EndsWith(".typ",StringComparison.OrdinalIgnoreCase),"Invalid entry.");
+                    string body=Writing.Read(file,1048576);
+                    string[] extra=Directory.EnumerateFileSystemEntries(dir).Where(p=>!String.Equals(p,file,StringComparison.OrdinalIgnoreCase)).Take(10).Select(p=>Path.GetFileName(p)).ToArray();
+                    if(extra.Length!=0&&!Writing.Confirm("Insert only the template source? Check relative paths to these files before compiling.\n"+String.Join("\n",extra)+"\n"+dir))return null;
+                    return w.Insert(body);
+                }
                 case "tm-export":return SaveOutputs(w);
+                case "tm-snapshot":return Snapshot(w);
             }
             return null;
+        }
+        internal static string AfterExport(string ext,string target,bool multiple){
+            if(ext!="pdf"&&ext!="png"&&ext!="svg")return null;
+            string key=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZedTypst","features","open-"+ext);
+            string action=File.Exists(key)?File.ReadAllText(key):"";
+            if(action==""&&ext=="pdf"&&!multiple)action=Writing.Confirm("Open the exported PDF in Vez?")?"vez":"save";
+            if(action=="system"||multiple&&action=="vez"){
+                Process.Start(new ProcessStartInfo(target){UseShellExecute=true});return null;
+            }
+            if(action!="vez")return null;
+            return ext=="pdf"?Writing.Json.Serialize(new{pdf=target}):Writing.Open(target);
         }
         internal static string SaveOutputs(Writing w){
             var rows=w.rows??new object[0];
@@ -97,8 +117,7 @@ namespace TypstTools {
                     WriteBytes(rows[0],part);
                     if(File.Exists(target))File.Replace(part,target,null);else File.Move(part,target);
                 }finally{if(File.Exists(part))File.Delete(part);}
-                if(ext=="pdf"&&Writing.Confirm("Open the exported PDF in Vez?"))return Writing.Json.Serialize(new{pdf=target});
-                return null;
+                return AfterExport(ext,target,false);
             }
             using(var folder=new FolderBrowserDialog{Description="Choose a folder for "+rows.Length+" pages",SelectedPath=w.Dir}){
                 if(folder.ShowDialog()!=DialogResult.OK)return null;
@@ -117,9 +136,30 @@ namespace TypstTools {
                         Directory.Delete(stage);
                     }
                 }
-                Writing.Info(dest);
+                return AfterExport(ext,dest,true);
             }
-            return null;
+        }
+        internal static string Snapshot(Writing w){
+            Program.Check(w.rows!=null&&w.rows.Length==1,"No compiled PDF.");
+            string dir=Directory.CreateDirectory(Path.Combine(Program.Cache,"view")).FullName;
+            string bytes=Str(w.rows[0],"data");
+            Program.Check(bytes.StartsWith("JVBERi0",StringComparison.Ordinal),"The current PDF is unavailable.");
+            byte[] decoded=Convert.FromBase64String(bytes);
+            string name;
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+                name=BitConverter.ToString(hash.ComputeHash(decoded)).Replace("-","")+".pdf";
+            string target=Path.Combine(dir,name);
+            if(!File.Exists(target)){
+                string tmp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    using(var stream=new FileStream(tmp,FileMode.CreateNew))stream.Write(decoded,0,decoded.Length);
+                    try{File.Move(tmp,target);}catch(IOException){if(!File.Exists(target))throw;}
+                }finally{if(File.Exists(tmp))File.Delete(tmp);}
+            }
+            foreach(var old in new DirectoryInfo(dir).EnumerateFiles("*.pdf").Where(f=>f.Name!=name&&Regex.IsMatch(f.Name,@"^[a-fA-F0-9]{64}\.pdf$")&&f.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-7)).Take(12)){
+                try{old.Delete();}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+            return Writing.Json.Serialize(new{pdf=target});
         }
         static void WriteBytes(object row,string path){
             var raw=Str(row,"data");
@@ -129,6 +169,8 @@ namespace TypstTools {
         }
         internal static string Summary(Writing w){
             var report=new StringBuilder();
+            if(w.diagnostics!=null&&w.diagnostics.Length==2)report.AppendLine("Active file   "+w.diagnostics[0]+" errors   "+w.diagnostics[1]+" warnings");
+            if(w.elapsed.HasValue)report.AppendLine("Last compile notifications   "+w.elapsed+" ms");
             if(w.encoded!=null){
                 string text=Program.Utf8.GetString(Convert.FromBase64String(w.encoded));
                 report.AppendLine("Compiled text   "+new StringInfo(text).LengthInTextElements+" characters   "+NativePdf.WordCount(text)+" words");
@@ -142,7 +184,7 @@ namespace TypstTools {
                 report.AppendLine(Str(font,"fullName")+"  "+Str(font,"style")+"  "+Str(font,"weight")+"  × "+Str(font,"uses")+"   "+Path.GetFileName(Str(font,"firstOccurFile"))+"  "+Str(font,"firstOccurLine"));
             }
             var found=new HashSet<string>((w.families??new object[0]).Select(x=>Str(x,"name")),StringComparer.OrdinalIgnoreCase);
-            if(found.Count>0){
+            if(w.checkFonts!=false&&found.Count>0){
                 foreach(Match match in Regex.Matches(w.text,"\\bfont\\s*:\\s*(?:\\([^)]*\\)|\"[^\"]+\")")){
                     foreach(Match name in Regex.Matches(match.Value,"\"([^\"]+)\"")){
                         if(!found.Contains(name.Groups[1].Value))report.AppendLine("Check font   "+name.Groups[1].Value);
@@ -228,6 +270,11 @@ namespace TypstTools {
             }else spec=Writing.Ask("Typst package","@preview/");
             if(String.IsNullOrEmpty(spec))return null;
             Program.Check(Regex.IsMatch(spec,@"^@(local|preview)/[A-Za-z0-9_-]+(:[0-9]+\.[0-9]+\.[0-9]+)?$"),"Invalid package.");
+            if(w.output=="tm-insert"){
+                string dir=Path.Combine(Program.Cache,"templates",Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(dir);
+                return Writing.Json.Serialize(new{spec,directory=dir});
+            }
             using(var folder=new FolderBrowserDialog{Description="Choose an empty folder for "+spec,SelectedPath=w.root}){
                 if(folder.ShowDialog()!=DialogResult.OK)return null;
                 string dir=Program.LocalPath(folder.SelectedPath);
@@ -274,7 +321,7 @@ namespace TypstTools {
             var cov=Path.Combine(dir,@"target\coverage.json");
             try{
                 string verb=trace?"trace-lsp":testing?"test --coverage --print-coverage full":"cov";
-                var info=new ProcessStartInfo(exe,verb+" --root "+Program.QuoteArg(w.root)+" "+Program.QuoteArg(file)){
+                var info=new ProcessStartInfo(exe,verb+(trace?Compilation.Arguments(w.root):"")+" --root "+Program.QuoteArg(w.root)+" "+Program.QuoteArg(file)){
                     WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                     RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
                 var duration=Stopwatch.StartNew();

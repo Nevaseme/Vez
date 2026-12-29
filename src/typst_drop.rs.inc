@@ -6,6 +6,7 @@
         cx: &mut App,
     ) -> bool {
         // Let the regular open handler own PDF files and mixed drops.
+        if !ui::vez_i18n::option("drop") {return false;}
         let Some(project) = self.project() else {return false};
         let project=project.read(cx);
         let Some(buffer)=self.buffer().read(cx).as_singleton() else{return false};

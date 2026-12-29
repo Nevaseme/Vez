@@ -88,13 +88,35 @@ pub fn init(cx: &mut App) {
     ui::vez_i18n::set_enabled(features.japanese_ui);
     cx.set_global(features);
     cx.set_global(CompileObservers::default());
+    cx.set_global(CompilationChanged);
+    cx.set_global(DocumentPins::default());
+    cx.set_global(project_panel::VezExport(export_saved_file));
+    cx.set_global(settings_ui::typst_features::FolderPrompt(|text, cx| {
+        cx.spawn(async move |_| {
+            let reply = writing_request(
+                "folder-rule",
+                json!({"text":text,"japanese":ui::vez_i18n::enabled()}),
+            )
+            .await
+            .ok()?;
+            reply["folder"].as_str().map(str::to_owned)
+        })
+    }));
     update_edit_command(cx);
     cx.observe_global::<Features>(update_edit_command).detach();
-    let mut menu_preferences = (features.pdf_window, features.japanese_ui);
+    let menu_options = |f: &Features| {
+        (
+            f.pdf_window,
+            f.japanese_ui,
+            ui::vez_i18n::option("profile"),
+            ui::vez_i18n::option("template"),
+        )
+    };
+    let mut menu_preferences = menu_options(&features);
     cx.observe_global::<Features>(move |cx| {
         let prefs = cx.global::<Features>();
-        if (prefs.pdf_window, prefs.japanese_ui) != menu_preferences {
-            menu_preferences = (prefs.pdf_window, prefs.japanese_ui);
+        if menu_options(prefs) != menu_preferences {
+            menu_preferences = menu_options(prefs);
             let menus = crate::zed::app_menus(cx);
             cx.set_menus(menus);
         }
@@ -109,9 +131,17 @@ pub fn init(cx: &mut App) {
     workspace::register_serializable_item::<Preview>(cx);
     workspace::register_project_item::<ReadingTab>(cx);
     cx.observe_new(|workspace: &mut Workspace, window, _cx| {
-        if window.is_none() {
-            return;
-        }
+        let Some(window) = window else { return };
+        let owner = _cx.weak_entity();
+        let status = _cx.new(|cx: &mut Context<DocumentStatus>| {
+            cx.observe_global::<CompilationChanged>(|_, cx| cx.notify())
+                .detach();
+            cx.observe_global::<Features>(|_, cx| cx.notify()).detach();
+            DocumentStatus(owner)
+        });
+        workspace
+            .status_bar()
+            .update(_cx, |bar, cx| bar.add_left_item(status, window, cx));
         workspace.register_action(|ws, _: &OpenPreviewToTheSide, window, cx| {
             if let Some(editor) = ws
                 .item_for_action(window, cx)
@@ -349,6 +379,18 @@ pub fn is_typst(editor: &Entity<Editor>, cx: &App) -> bool {
     source(editor, cx).is_some()
 }
 
+#[derive(Default)]
+struct DocumentPins(Vec<(WeakEntity<Workspace>, WeakEntity<Buffer>)>);
+impl gpui::Global for DocumentPins {}
+fn pinned_document(cx: &Context<Workspace>) -> Option<Entity<Buffer>> {
+    let id = cx.entity_id();
+    cx.global::<DocumentPins>()
+        .0
+        .iter()
+        .find(|(owner, _)| owner.entity_id() == id)
+        .and_then(|(_, b)| b.upgrade())
+}
+
 pub fn open(
     ws: &mut Workspace,
     editor: Entity<Editor>,
@@ -358,6 +400,14 @@ pub fn open(
     let Some(root) = source(&editor, cx) else {
         return;
     };
+    if let Some(pinned) = pinned_document(cx)
+        && let Some(path) = path_of(&root, cx)
+        && let Ok(base) = workspace_root(ws.project(), &path, cx)
+        && path_of(&pinned, cx).is_some_and(|p| p.starts_with(&base))
+    {
+        open_document(ws, editor, pinned, window, cx);
+        return;
+    }
     if !discover_root(ws, editor.clone(), root.clone(), window, cx, None, false) {
         open_document(ws, editor, root, window, cx);
     }
@@ -554,6 +604,7 @@ impl Preview {
         let reopening = restored.is_some();
         let (mode, follow, bookmark) =
             restored.unwrap_or_else(|| ("live".into(), features.follow, None));
+        let follow = follow && features.follow;
         let mode = match mode.as_str() {
             "pdf" => Mode::Pdf,
             "draft" if features.draft => Mode::Draft,
@@ -630,6 +681,10 @@ impl Preview {
                     || prefs.partial != p.preferences.partial)
             {
                 p.sleeping = true;
+            }
+            if !ui::vez_i18n::option("panel") && p.research.panel.as_ref().is_some_and(|v| !v.check)
+            {
+                p.research = Research::default();
             }
             p.preferences = prefs;
             if p.mode == Mode::Edit && !prefs.edit_pdf {
@@ -778,6 +833,12 @@ impl Preview {
     fn watch(&mut self, editor: &Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) {
         self.saves = Some(
             cx.subscribe_in(editor, window, |p, _, ev: &EditorEvent, win, cx| {
+                if matches!(ev, EditorEvent::DirtyChanged | EditorEvent::Saved)
+                    && p.mode == Mode::Live
+                    && p.preferences.save_only
+                {
+                    p.sync_saved_view(cx);
+                }
                 if matches!(ev, EditorEvent::Saved) && p.mode != Mode::Live {
                     p.compile_pdf(win, true, cx);
                 }
@@ -802,6 +863,36 @@ impl Preview {
         ));
     }
 
+    fn sync_saved_view(&self, cx: &mut Context<Self>) {
+        if !self.preferences.save_only {
+            return;
+        }
+        if let Some(live) = &self.live {
+            let saved_root = self.saved_source(cx);
+            live.update(cx, |v, _| v.use_saved_source(saved_root));
+        }
+        if ui::vez_i18n::option("status") {
+            cx.set_global(CompilationChanged);
+        }
+    }
+    fn saved_source(&self, cx: &mut App) -> Option<(PathBuf, Value)> {
+        if !self.preferences.save_only {
+            return None;
+        }
+        let base = workspace_root(&self.project, &path_of(&self.root, cx)?, cx).ok()?;
+        let dirty = self
+            .project
+            .read(cx)
+            .opened_buffers(cx)
+            .into_iter()
+            .any(|b| {
+                b.read(cx).is_dirty() && path_of(&b, cx).is_some_and(|p| p.starts_with(&base))
+            });
+        dirty.then_some((
+            base,
+            compiler_options(&self.project, &path_of(&self.root, cx)?, cx),
+        ))
+    }
     fn position(&self, cx: &App) -> Option<live_pages::Bookmark> {
         self.live
             .as_ref()
@@ -986,6 +1077,9 @@ impl Preview {
         let prefs = self.preferences;
         let slide = self.slides;
         self.compilation = CompileInfo::default();
+        if ui::vez_i18n::option("status") {
+            cx.set_global(CompilationChanged);
+        }
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         self.generation = serial;
         let owner = Window::window_handle(window);
@@ -1023,11 +1117,13 @@ impl Preview {
                             this.session=Some(session.clone());
                             this.mapping_port=port;
                             let origin=(cx.weak_entity(),owner);
+                            let saved_root=this.saved_source(cx);
                             let view = cx.new(|cx| {
                                 let mut view = Live::new(
                                     Some(session.clone()), path, port, Some(ready),
                                     this.follow, Some(origin), None, cx,
                                 );
+                                view.use_saved_source(saved_root);
                                 if let Some(old) = &this.live {
                                     old.update(cx, |old, _| view.take_display(old));
                                 }
@@ -1044,7 +1140,7 @@ impl Preview {
                             this.update_issue(None, cx);
                             this.resume_research(cx);
                             if std::mem::take(&mut this.export_when_ready){
-                                this.save_live(cx);
+                                this.save_live(owner,cx);
                             }
                             true
                         }
@@ -1203,15 +1299,6 @@ impl Render for Preview {
                 }
             }))
             .child(self.tools(cx));
-        if self.mode == Mode::Live && !self.failed && !self.compilation.state.is_empty() {
-            body = body.child(
-                div().px_2().child(
-                    Label::new(self.compile_caption())
-                        .size(ui::LabelSize::Small)
-                        .color(Color::Muted),
-                ),
-            );
-        }
         if let Some(note) = &self.pdf_note {
             body = body.child(div().px_2().text_sm().child(note.clone()));
         }

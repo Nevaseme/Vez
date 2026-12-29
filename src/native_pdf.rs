@@ -537,7 +537,7 @@ impl Live {
         self.reading.selection.filter(|&(_, a, b)| b > a)
     }
     pub(super) fn message(&mut self, text: String, cx: &mut Context<Self>) {
-        self.reading.message = Some(text);
+        self.reading.message = Some(text.into());
         cx.notify();
     }
     fn highlight(

@@ -177,6 +177,9 @@ fn discover_root(
     after: Option<AfterOpen>,
     choose: bool,
 ) -> bool {
+    if !choose && !ui::vez_i18n::option("auto-root") {
+        return false;
+    }
     let Some(path) = path_of(&file, cx) else {
         return false;
     };

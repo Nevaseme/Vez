@@ -5,10 +5,12 @@ using System.IO;
 using System.Windows.Forms;
 
 namespace TypstTools {
-    // One thumbnail at a time even for books with thousands of pages.
+    // Keep only the visible block of four thumbnails, independent of book length.
     internal sealed class PdfNavigation:ToolForm {
         readonly NativePdf.Book book;
-        readonly PictureBox preview=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Gainsboro};
+        readonly TableLayoutPanel preview=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=2,ColumnCount=2};
+        readonly PictureBox[] thumbs=new PictureBox[4];
+        int block=-1;
         readonly NumericUpDown number=new NumericUpDown{Minimum=1,Width=84};
         readonly Timer delay=new Timer{Interval=100};
         readonly ListBox notes=new ListBox{Dock=DockStyle.Fill,HorizontalScrollbar=true};
@@ -21,8 +23,22 @@ namespace TypstTools {
         void Jump(){Done(Writing.Json.Serialize(new{page=Page}));}
         void Draw(){
             delay.Stop();
-            var image=book.Page(Page-1,345,440);var last=preview.Image;
-            preview.Image=image;if(last!=null)last.Dispose();
+            int first=(Page-1)/4*4;
+            for(int i=0;i<4;i++){
+                var box=thumbs[i];
+                if(first!=block){
+                    var previous=box.Image;box.Image=null;if(previous!=null)previous.Dispose();
+                    box.Visible=first+i<book.Count;
+                    box.Tag=null;
+                    if(first+i<book.Count){
+                        box.Image=book.Page(first+i,192,248);
+                        box.Tag=first+i+1;
+                        box.Parent.Text=(first+i+1).ToString();
+                    }else box.Parent.Text="";
+                }
+                box.BackColor=first+i+1==Page?SystemColors.Highlight:Color.Gainsboro;
+            }
+            block=first;
             Status.Text=Page+" / "+book.Count;
         }
         PdfNavigation(NativePdf.Book book,Writing input):base(Path.GetFileName(input.file)){
@@ -60,12 +76,22 @@ namespace TypstTools {
             if(input.notes!=null&&input.notes.Length>0&&outline.Items[0] is string)tabs.SelectedIndex=1;
             number.ValueChanged+=(s,e)=>{delay.Stop();delay.Start();};
             delay.Tick+=(s,e)=>Safe(Draw);
-            preview.Click+=(s,e)=>Jump();outline.DoubleClick+=(s,e)=>Jump();notes.DoubleClick+=(s,e)=>Jump();
+            for(int i=0;i<2;i++){
+                preview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                preview.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+            }
+            for(int i=0;i<4;i++){
+                var cell=new GroupBox{Dock=DockStyle.Fill};
+                var box=thumbs[i]=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,Padding=new Padding(3),Cursor=Cursors.Hand};
+                cell.Controls.Add(box);preview.Controls.Add(cell,i%2,i/2);
+                box.Click+=(s,e)=>{if(box.Tag!=null){number.Value=(int)box.Tag;Jump();}};
+            }
+            outline.DoubleClick+=(s,e)=>Jump();notes.DoubleClick+=(s,e)=>Jump();
             Shown+=(s,e)=>Safe(Draw);
             AcceptButton=Add(Footer,ja?"移動":"Go to page",Jump,true);
         }
         protected override void Dispose(bool disposing){
-            if(disposing){delay.Dispose();if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}}
+            if(disposing){delay.Dispose();foreach(var box in thumbs)if(box!=null&&box.Image!=null){box.Image.Dispose();box.Image=null;}}
             base.Dispose(disposing);
         }
     }

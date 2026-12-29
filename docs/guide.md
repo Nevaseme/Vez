@@ -48,9 +48,15 @@ Use **Ctrl+O** or open a PDF from the project panel. Select **Open in separate w
 
 Set the default under **Ctrl+, → General → Vez → PDF reader**. The **File** menu shows the other option.
 
-- **Pages** shows bookmarks, a thumbnail and your notes. Select text and choose **Highlight**. Leave the note empty for just a highlight.
-- Reading position and notes stay on this PC. Vez leaves the PDF unchanged and hides old highlights when the file changes.
+- **Pages** shows bookmarks, page thumbnails and your notes. Select text and choose **Highlight**. Leave the note empty for just a highlight.
+- Vez stores notes and reading position locally. Choose **Save annotated copy…** to share a PDF with your highlights and notes.
+- **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
 - **Ctrl+F** searches the document. **Ctrl+G** jumps to a page. **Ctrl+0** resets zoom. Click the scrollbar track to jump to that position.
+
+### Writing
+
+- In **Ctrl+, → General → Vez**, choose which counts to show in the status bar, where to save pasted images and whether Enter continues comments and lists.
+- **Typst → Insert template…** inserts the template source at the cursor. Use **Template gallery…** to create a project with the supporting files.
 
 ### PDF export
 
@@ -58,7 +64,9 @@ Select **Ctrl+, → General → Vez → PDF export → On save** to write a PDF 
 
 Choose the source folder or the project’s `target` folder under **Automatic export location**. Automatic export works without an open preview and pauses when Low RAM stops Tinymist.
 
-**Save PDF** exports the current document, including unsaved edits. In a narrow pane, look under **…**.
+Select a project in Settings, then **General → Vez** to specify a project output folder and font folders. Under user settings, **After manual export** controls how to open PDF, PNG and SVG files.
+
+Right-click a Typst file in the project panel to export its saved contents. **Save PDF** exports the current document, including unsaved edits. In a narrow pane, look under **…**.
 
 For a preview of the last saved source, save your files and open the **Live** menu.
 

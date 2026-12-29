@@ -50,6 +50,7 @@ pub struct Index {
     bibliography: bool,
     budget: usize,
     references: usize,
+    unit_spaces: Option<BTreeMap<String, bool>>,
     visited: BTreeSet<PathBuf>,
 }
 const LIMIT: usize = 8192;
@@ -158,8 +159,17 @@ impl Index {
     pub fn contains(&self, path: &Path) -> bool {
         self.visited.contains(path)
     }
-    pub fn build(base: &Path, main: PathBuf, mut edits: Edits) -> Result<Self> {
+    pub fn build(base: &Path, main: PathBuf, edits: Edits) -> Result<Self> {
+        Self::build_checked(base, main, edits, false)
+    }
+    pub fn build_checked(
+        base: &Path,
+        main: PathBuf,
+        mut edits: Edits,
+        check_units: bool,
+    ) -> Result<Self> {
         let mut index = Self {
+            unit_spaces: check_units.then(BTreeMap::new),
             budget: 8 * 1024 * 1024,
             ..Default::default()
         };
@@ -250,6 +260,67 @@ impl Index {
                 }
                 K::LineComment | K::BlockComment | K::Text => {
                     let part = &src.text[n.range()];
+                    if n.kind() == K::Text
+                        && let Some(seen) = &mut self.unit_spaces
+                    {
+                        for (i, ch) in part.char_indices() {
+                            if !ch.is_ascii_digit() || self.issues.len() >= LIMIT {
+                                continue;
+                            }
+                            let tail = &src.text[n.offset() + i + 1..];
+                            if tail.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+                                continue;
+                            }
+                            let after = tail
+                                .trim_start_matches([' ', '\u{a0}', '\u{202f}', '\u{2009}', '~']);
+                            let unit = after
+                                .split(|c: char| {
+                                    !c.is_ascii_alphabetic()
+                                        && !matches!(c, '°' | 'μ' | 'µ' | '%' | 'Ω')
+                                })
+                                .next()
+                                .unwrap_or("");
+                            if !matches!(
+                                unit,
+                                "mm" | "cm"
+                                    | "km"
+                                    | "mg"
+                                    | "kg"
+                                    | "mol"
+                                    | "mmol"
+                                    | "mL"
+                                    | "ml"
+                                    | "kPa"
+                                    | "Pa"
+                                    | "MPa"
+                                    | "Hz"
+                                    | "MHz"
+                                    | "kHz"
+                                    | "kW"
+                                    | "mW"
+                                    | "mV"
+                                    | "mA"
+                                    | "ms"
+                                    | "ns"
+                                    | "nm"
+                                    | "μm"
+                                    | "µm"
+                                    | "°C"
+                                    | "%"
+                                    | "rpm"
+                                    | "Ω"
+                            ) {
+                                continue;
+                            }
+                            let space = after.len() != tail.len();
+                            if *seen.entry(unit.to_string()).or_insert(space) != space {
+                                self.issues.push((
+                                    src.at(n.offset() + i),
+                                    format!("Check spacing before {unit}"),
+                                ));
+                            }
+                        }
+                    }
                     for (i, word) in part
                         .match_indices("TODO")
                         .chain(part.match_indices("FIXME"))
@@ -1127,4 +1198,25 @@ mod tests {
         std::fs::remove_file(chapter).unwrap();
         std::fs::remove_dir(base).unwrap();
     }
+}
+
+#[test]
+fn unit_spacing_is_optional_and_excludes_math_code_and_comments() {
+    let base = std::env::temp_dir().join(format!("vez-units-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let path = base.join("unit.typ");
+    std::fs::write(&path, "Text 11 kg and 4kg. 7 mm. $3mm$ `2mm` // 8mm").unwrap();
+    for enabled in [false, true] {
+        let found = Index::build_checked(&base, path.clone(), Edits::new(), enabled).unwrap();
+        assert_eq!(
+            found
+                .issues
+                .iter()
+                .filter(|i| i.1.starts_with("Check spacing"))
+                .count(),
+            enabled as usize
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&base).unwrap();
 }

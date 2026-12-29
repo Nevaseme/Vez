@@ -316,6 +316,8 @@ struct PdfSurface {
     separate: bool,
     busy: bool,
     stamp: Option<(u64, u128)>,
+    owner_id: String,
+    embedded_pages: Vec<usize>,
     bar: (usize, usize, u32, bool, bool),
     observer: Subscription,
 }
@@ -342,14 +344,30 @@ impl PdfSurface {
                 .as_nanos(),
         ))
     }
+    fn state_for(path: &std::path::Path, stamp: Option<(u64, u128)>) -> Option<PathBuf> {
+        let (len, time) = stamp?;
+        Some(Self::state(path)?.with_extension(format!("{len}-{time}.json")))
+    }
+    fn file_stamp(stamp: Option<(u64, u128)>) -> Option<String> {
+        let (len, ns) = stamp?;
+        Some(format!("{len}-{}", ns / 100 + 116444736000000000u128))
+    }
     fn load(
         path: &std::path::Path,
         stamp: Option<(u64, u128)>,
         cx: &mut Context<Self>,
-    ) -> (Entity<Live>, Subscription) {
+    ) -> (Entity<Live>, Subscription, String, Vec<usize>) {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut owner_id = format!("{:032x}", nonce ^ ((std::process::id() as u128) << 96));
+        let mut embedded_pages = Vec::new();
         let view = cx.new(|cx| {
             let mut v = Live::new(None, path.to_owned(), 0, None, false, None, None, cx);
-            if let Some(file) = Self::state(path)
+            if let Some(file) = Self::state_for(path, stamp)
+                .filter(|p| p.exists())
+                .or_else(|| Self::state(path))
                 && file.metadata().is_ok_and(|m| m.len() <= 4 * 1024 * 1024)
                 && let Ok(data) = std::fs::read(&file)
                 && let Ok(value) = serde_json::from_slice::<Value>(&data)
@@ -366,6 +384,14 @@ impl PdfSurface {
                         value["notes"].clone(),
                     )
                 {
+                    if let Some(id) = value["owner"]
+                        .as_str()
+                        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        owner_id = id.to_owned();
+                        embedded_pages =
+                            serde_json::from_value(value["embedded"].clone()).unwrap_or_default();
+                    }
                     *v.notes_mut() = notes
                         .into_iter()
                         .filter(|&(p, a, b, _)| p < usize::MAX && a < b)
@@ -382,11 +408,11 @@ impl PdfSurface {
                 cx.notify();
             }
         });
-        (view, observer)
+        (view, observer, owner_id, embedded_pages)
     }
     fn new(path: PathBuf, owner: WeakEntity<ReadingTab>, cx: &mut Context<Self>) -> Self {
         let stamp = Self::stamp(&path);
-        let (view, observer) = Self::load(&path, stamp, cx);
+        let (view, observer, owner_id, embedded_pages) = Self::load(&path, stamp, cx);
         let bar = view.read(cx).bar();
         Self {
             path,
@@ -396,16 +422,18 @@ impl PdfSurface {
             separate: false,
             busy: false,
             stamp,
+            owner_id,
+            embedded_pages,
             bar,
             observer,
         }
     }
     fn save(&self, cx: &App) {
-        let Some(file) = Self::state(&self.path) else {
+        let Some(file) = Self::state_for(&self.path, self.stamp) else {
             return;
         };
         let v = self.view.read(cx);
-        let data = json!({"stamp":self.stamp,"position":v.position().encode(),"notes":v.notes()});
+        let data = json!({"stamp":self.stamp,"position":v.position().encode(),"notes":v.notes(),"owner":self.owner_id,"embedded":self.embedded_pages});
         let result: Result<()> = (|| {
             std::fs::create_dir_all(file.parent().context("Missing reader directory")?)?;
             let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
@@ -415,13 +443,13 @@ impl PdfSurface {
         })();
         result.log_err();
     }
-    fn dialog(&mut self, note: bool, cx: &mut Context<Self>) {
+    fn dialog(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
         let v = self.view.read(cx);
         let selected = v.selected_span();
-        if note && selected.is_none() {
+        if mode == "pdf-note" && selected.is_none() {
             self.view.update(cx, |v, cx| {
                 v.message(ui::vez_i18n::label("Select PDF text first").into(), cx)
             });
@@ -433,16 +461,49 @@ impl PdfSurface {
             .iter()
             .map(|n| format!("{}  ·  {}", n.0 + 1, n.3))
             .collect();
-        let payload = json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()});
+        let mut payload = json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()});
+        if matches!(mode, "pdf-copy" | "pdf-embed") {
+            if v.notes().is_empty() && self.embedded_pages.is_empty() {
+                self.view.update(cx, |v, cx| {
+                    v.message(ui::vez_i18n::label("Add a highlight first").into(), cx)
+                });
+                return;
+            }
+            payload["marks"] = Value::Array(
+                v.notes()
+                    .iter()
+                    .map(|(p, a, b, text)| json!({"page":p,"from":a,"to":b,"note":text}))
+                    .collect(),
+            );
+            payload["fileStamp"] = json!(Self::file_stamp(self.stamp));
+            payload["owner"] = json!(self.owner_id);
+            payload["previous"] = json!(self.embedded_pages);
+        }
         self.busy = true;
         cx.spawn(async move |this, cx| {
-            let reply =
-                writing_request(if note { "pdf-note" } else { "pdf-navigate" }, payload).await;
+            let reply = writing_request(mode, payload).await;
             this.update(cx, |s, cx| {
                 s.busy = false;
+                if let Ok(r) = &reply
+                    && r["direct"] == true
+                {
+                    let stamp = Self::stamp(&s.path);
+                    if r["stamp"].as_str() != Self::file_stamp(stamp).as_deref() || stamp.is_none()
+                    {
+                        s.view.update(cx, |v, cx| {
+                            v.message("PDF changed. Reload the file.".into(), cx)
+                        });
+                        return;
+                    }
+                    s.stamp = stamp;
+                    s.embedded_pages = s.view.read(cx).notes().iter().map(|m| m.0).collect();
+                }
                 s.view.update(cx, |v, cx| match reply {
                     Err(e) => v.message(e.to_string(), cx),
                     Ok(r) => {
+                        if r["saved"].is_string() {
+                            v.message(ui::vez_i18n::label("Annotations saved").into(), cx);
+                        }
                         if let Some(n) = r["page"].as_u64() {
                             v.go_to_page(n as usize, cx);
                         }
@@ -481,12 +542,16 @@ impl PdfSurface {
             "reload" if !self.busy => {
                 self.save(cx);
                 self.stamp = Self::stamp(&self.path);
-                (self.view, self.observer) = Self::load(&self.path, self.stamp, cx);
+                (self.view, self.observer, self.owner_id, self.embedded_pages) =
+                    Self::load(&self.path, self.stamp, cx);
                 self.bar = self.view.read(cx).bar();
                 cx.notify();
             }
             "reload" => {}
-            "browse" | "note" => self.dialog(key == "note", cx),
+            "browse" => self.dialog("pdf-navigate", cx),
+            "note" => self.dialog("pdf-note", cx),
+            "copy-notes" => self.dialog("pdf-copy", cx),
+            "embed-notes" => self.dialog("pdf-embed", cx),
             _ => self.view.update(cx, |v, cx| match key {
                 "find" => v.find(cx),
                 "goto" => v.enter_page(cx),
@@ -516,6 +581,8 @@ impl Render for PdfSurface {
             ("page", "Fit page", false),
             ("find", "Find", false),
             ("note", "Highlight", self.busy),
+            ("copy-notes", "Save annotated copy…", self.busy),
+            ("embed-notes", "Save notes to PDF…", self.busy),
             ("reload", "Reload", self.busy),
             (
                 "window",

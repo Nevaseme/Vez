@@ -2,6 +2,8 @@
 #[derive(Default, Clone, PartialEq)]
 struct CompileInfo {
     state: String,
+    started: Option<Instant>,
+    elapsed: Option<u128>,
     counts: Option<(u64, u64, u64)>,
 }
 struct CompileStatus;
@@ -64,17 +66,28 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
                             }
                             let status = &mut preview.compilation;
                             let old = status.clone();
+                            if state == "compiling" && status.state != state {
+                                status.started = Some(Instant::now());
+                            } else if state != "compiling" && status.state != state {
+                                status.elapsed =
+                                    status.started.take().map(|t| t.elapsed().as_millis());
+                            }
                             status.state = state.into();
                             let count = &msg["wordsCount"];
-                            if let (Some(w), Some(c), Some(p)) = (
-                                count["words"].as_u64(),
-                                count["chars"].as_u64(),
-                                msg["pageCount"].as_u64(),
-                            ) && p > 0
+                            if state == "compileSuccess"
+                                && let (Some(w), Some(c), Some(p)) = (
+                                    count["words"].as_u64(),
+                                    count["chars"].as_u64(),
+                                    msg["pageCount"].as_u64(),
+                                )
+                                && p > 0
                             {
                                 status.counts = Some((w, c, p));
                             }
                             if old != *status {
+                                if ui::vez_i18n::option("status") {
+                                    cx.set_global(CompilationChanged);
+                                }
                                 cx.notify();
                             }
                         })
@@ -90,26 +103,108 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
     }
 }
 
-impl Preview {
-    fn compile_caption(&self) -> String {
-        use ui::vez_i18n::label as tr;
-        let label = match self.compilation.state.as_str() {
-            "compiling" => tr("Compiling…"),
-            "compileError" => tr("Compile error"),
-            "compileSuccess" if self.preferences.save_only => tr("Showing saved preview"),
-            "compileSuccess" => tr("Compiled"),
-            _ => "",
-        };
-        if self.preferences.statistics
-            && let Some((w, c, p)) = self.compilation.counts
-        {
-            return if ui::vez_i18n::enabled() {
-                format!("{label}  ·  {c}文字  {w}語  {p}ページ")
-            } else {
-                format!("{label}  ·  {w} words  {c} characters  {p} pages")
-            };
+struct CompilationChanged;
+impl gpui::Global for CompilationChanged {}
+
+struct DocumentStatus(WeakEntity<Workspace>);
+impl workspace::StatusItemView for DocumentStatus {
+    fn set_active_pane_item(
+        &mut self,
+        _: Option<&dyn workspace::ItemHandle>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+    }
+    fn hide_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
+        None
+    }
+}
+
+impl Render for DocumentStatus {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use ui::vez_i18n::{label as tr, option};
+        let empty = || div().into_any_element();
+        if !option("status") {
+            return empty();
         }
-        label.to_owned()
+        let Some(ws) = self.0.upgrade() else {
+            return empty();
+        };
+        let Some(view) = ws.read(cx).items_of_type::<Preview>(cx).next() else {
+            return empty();
+        };
+        let p = view.read(cx);
+        if p.mode != Mode::Live {
+            return empty();
+        }
+        let info = &p.compilation;
+        let ja = ui::vez_i18n::enabled();
+        let pending = p.preferences.save_only
+            && (p.root.read(cx).is_dirty()
+                || p.editor
+                    .upgrade()
+                    .and_then(|ed| source(&ed, cx))
+                    .is_some_and(|b| b.read(cx).is_dirty()));
+        let mut fields = Vec::new();
+        if option("source-name")
+            && let Some(path) = path_of(&p.root, cx)
+        {
+            fields.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if option("compile-state") {
+            let state = match info.state.as_str() {
+                _ if pending => {
+                    if ja {
+                        "保存待ち"
+                    } else {
+                        "Waiting for save"
+                    }
+                }
+                "compileError" => tr("Compile error"),
+                "compiling" => tr("Compiling…"),
+                "compileSuccess" => tr("Compiled"),
+                _ if p.failed => tr("Compile error"),
+                _ => "",
+            };
+            if !state.is_empty() {
+                fields.push(state.to_owned());
+            }
+        }
+        if let Some((w, c, n)) = info.counts {
+            let mut counts = Vec::new();
+            for (id, num, en, jp) in [
+                ("characters", c, " characters", "字"),
+                ("words", w, " words", "語"),
+                ("pages", n, " pages", "ページ"),
+            ] {
+                if option(id) {
+                    counts.push(format!("{num}{}", if ja { jp } else { en }));
+                }
+            }
+            if !counts.is_empty() && (pending || p.failed || info.state != "compileSuccess") {
+                fields.push(
+                    if ja {
+                        "前回成功時"
+                    } else {
+                        "Last successful build"
+                    }
+                    .to_string(),
+                );
+            }
+            fields.extend(counts);
+        }
+        if fields.is_empty() {
+            return empty();
+        }
+        Button::new("vez-document-status", fields.join(" · "))
+            .on_click(|_, win, cx| win.dispatch_action(Box::new(DocumentSummary), cx))
+            .into_any_element()
     }
 }
 
@@ -237,18 +332,17 @@ async fn tinymist_tool(
                     Some("Markdown") => "tinymist.exportMarkdown",
                     Some("LaTeX") => "tinymist.exportTeX",
                     Some("Text") => "tinymist.exportText",
-                    Some("Bundle") => "tinymist.exportBundle",
                     Some("Query") => "tinymist.exportQuery",
                     _ => anyhow::bail!("Unsupported export format"),
                 };
                 (name, choice["options"].clone())
             };
             let mut result = run!(command_name, doc, opts, json!({"write":false}));
-            if mode == "tm-show"
-                && let Some(saved) = result["path"].as_str()
-                && std::path::Path::new(saved).is_file()
-            {
-                return Ok(json!({"pdf":saved}));
+            // A server can return the old output path alongside fresh in-memory bytes.
+            // Only the bytes represent this request, including dirty chapters.
+            if mode == "tm-show" {
+                data["rows"] = json!([result]);
+                return writing_request("tm-snapshot", data).await;
             }
             data["output"] = json!(command_name);
             data["rows"] = if result["items"].is_array() {
@@ -262,8 +356,12 @@ async fn tinymist_tool(
             let dirs = run!("tinymist.getResources", json!("/dir/package/local"));
             data["packageDir"] = dirs[0].clone();
         }
-        "tm-gallery" => {
-            let choice = writing_request("tm-gallery", data).await?;
+        "tm-gallery" | "tm-insert" => {
+            let choice = writing_request(
+                "tm-gallery",
+                json!({"file":data["file"],"root":data["root"],"text":"","output":mode}),
+            )
+            .await?;
             if choice.is_null() {
                 return Ok(Value::Null);
             }
@@ -285,6 +383,11 @@ async fn tinymist_tool(
                     .all(|part| matches!(part, std::path::Component::Normal(_))),
                 "Invalid template entry"
             );
+            if mode == "tm-insert" {
+                data["packageDir"] = json!(dir);
+                data["output"] = json!(dir.join(entry));
+                return writing_request("tm-insert", data).await;
+            }
             return Ok(json!({"open":dir.join(entry)}));
         }
         _ => anyhow::bail!("Unknown Tinymist action"),
@@ -295,37 +398,59 @@ async fn tinymist_tool(
 pub(crate) fn typst_menu() -> gpui::MenuItem {
     use gpui::{Menu, MenuItem};
     use ui::vez_i18n::label as tr;
-    MenuItem::submenu(Menu::new("Typst").items([
-        MenuItem::action(tr("Open preview"), OpenPreviewToTheSide),
-        MenuItem::action(tr("Show PDF"), ShowPdf),
-        MenuItem::action(tr("Export with Tinymist…"), ExportWithTinymist),
-        MenuItem::separator(),
-        MenuItem::action(tr("Writing tools…"), WritingTools),
-        MenuItem::action(tr("Document summary"), DocumentSummary),
-        MenuItem::action(tr("Insert symbol…"), InsertSymbol),
-        MenuItem::action(tr("Insert label reference…"), DocumentLabels),
-        MenuItem::action(tr("Font browser…"), FontBrowser),
-        MenuItem::action(tr("Add font folder…"), AddFontDirectory),
-        MenuItem::action(tr("Template gallery…"), TemplateGallery),
-        MenuItem::submenu(Menu::new(tr("Packages")).items([
-            MenuItem::action(tr("Create local package…"), NewLocalPackage),
-            MenuItem::action(tr("Open local package…"), OpenLocalPackage),
-        ])),
-        MenuItem::submenu(Menu::new("Tinymist").items([
-            MenuItem::action(tr("Pin main file"), PinMain),
-            MenuItem::action(tr("Unpin main file"), UnpinMain),
-            MenuItem::separator(),
-            MenuItem::action(tr("View syntax tree"), ViewSyntaxTree),
-            MenuItem::action(tr("Copy ANSI highlight"), CopyAnsiHighlight),
-            MenuItem::action(tr("Debug Typst"), typst_dap::DebugTypst),
-            MenuItem::action(tr("Profile document"), ProfileDocument),
-            MenuItem::action(tr("File coverage"), FileCoverage),
-            MenuItem::action(tr("Test coverage"), TestCoverage),
-            MenuItem::action(tr("Profile language server"), ProfileServer),
-            MenuItem::action(tr("Server statistics"), ServerStatistics),
-            MenuItem::action(tr("Language server logs"), TinymistLog),
-            MenuItem::action(tr("Clear Tinymist cache"), ClearTinymistCache),
-            MenuItem::action(tr("Restart Tinymist"), RestartTinymist),
-        ])),
-    ]))
+    let visible = |item: &MenuItem| match item {
+        MenuItem::Action { name, .. } if &**name == tr("Insert template…") => {
+            ui::vez_i18n::option("template")
+        }
+        MenuItem::Action { name, .. } if &**name == tr("Profile document") => {
+            ui::vez_i18n::option("profile")
+        }
+        _ => true,
+    };
+    MenuItem::submenu(
+        Menu::new("Typst").items(
+            [
+                MenuItem::action(tr("Open preview"), OpenPreviewToTheSide),
+                MenuItem::action(tr("Show PDF"), ShowPdf),
+                MenuItem::action(tr("Export with Tinymist…"), ExportWithTinymist),
+                MenuItem::separator(),
+                MenuItem::action(tr("Writing tools…"), WritingTools),
+                MenuItem::action(tr("Document summary"), DocumentSummary),
+                MenuItem::action(tr("Insert symbol…"), InsertSymbol),
+                MenuItem::action(tr("Insert label reference…"), DocumentLabels),
+                MenuItem::action(tr("Font browser…"), FontBrowser),
+                MenuItem::action(tr("Add font folder…"), AddFontDirectory),
+                MenuItem::action(tr("Template gallery…"), TemplateGallery),
+                MenuItem::action(tr("Insert template…"), InsertTemplate),
+                MenuItem::submenu(Menu::new(tr("Packages")).items([
+                    MenuItem::action(tr("Create local package…"), NewLocalPackage),
+                    MenuItem::action(tr("Open local package…"), OpenLocalPackage),
+                ])),
+                MenuItem::submenu(
+                    Menu::new("Tinymist").items(
+                        [
+                            MenuItem::action(tr("Pin main file"), PinMain),
+                            MenuItem::action(tr("Unpin main file"), UnpinMain),
+                            MenuItem::separator(),
+                            MenuItem::action(tr("View syntax tree"), ViewSyntaxTree),
+                            MenuItem::action(tr("Copy ANSI highlight"), CopyAnsiHighlight),
+                            MenuItem::action(tr("Debug Typst"), typst_dap::DebugTypst),
+                            MenuItem::action(tr("Profile document"), ProfileDocument),
+                            MenuItem::action(tr("File coverage"), FileCoverage),
+                            MenuItem::action(tr("Test coverage"), TestCoverage),
+                            MenuItem::action(tr("Profile language server"), ProfileServer),
+                            MenuItem::action(tr("Server statistics"), ServerStatistics),
+                            MenuItem::action(tr("Language server logs"), TinymistLog),
+                            MenuItem::action(tr("Clear Tinymist cache"), ClearTinymistCache),
+                            MenuItem::action(tr("Restart Tinymist"), RestartTinymist),
+                        ]
+                        .into_iter()
+                        .filter(visible),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .filter(visible),
+        ),
+    )
 }

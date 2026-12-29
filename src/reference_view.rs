@@ -27,6 +27,7 @@ struct Panel {
     message: Option<String>,
     blank: Vec<(usize, String)>,
     offset: usize,
+    query: String,
 }
 
 // A new in-memory didOpen can be absent from Tinymist's cached snapshot
@@ -167,7 +168,26 @@ impl Preview {
             }
         }
         Ok(cx.background_spawn(async move {
-            let index = Index::build(&base, root.clone(), edits)?;
+            let mut index = Index::build_checked(
+                &base,
+                root.clone(),
+                edits,
+                refresh && !layout && ui::vez_i18n::option("units"),
+            )?;
+            index.issues.retain(|(_, note)| {
+                let key = if note.starts_with("No reference") {
+                    "unused"
+                } else if note.starts_with("Check reference") {
+                    "broken"
+                } else if note.starts_with("Check spacing") {
+                    "units"
+                } else if note.starts_with("Duplicate label") {
+                    return true;
+                } else {
+                    "todos"
+                };
+                ui::vez_i18n::option(key)
+            });
             diagnostics.retain(|(at, _)| index.contains(&at.path));
             let page = if layout
                 && let Some(server) = server
@@ -200,9 +220,20 @@ impl Preview {
     }
 
     fn research_open(&mut self, check: bool, cx: &mut Context<Self>) {
+        if !check && !ui::vez_i18n::option("panel") {
+            return;
+        }
         let waiting = self.mode == Mode::Live && self.session.is_none() && !self.failed;
         self.research.job = None;
+        let previous = self
+            .research
+            .panel
+            .take()
+            .filter(|p| p.check == check)
+            .unwrap_or_default();
         self.research.panel = Some(Panel {
+            query: previous.query,
+            kind: previous.kind,
             check,
             waiting,
             ..Default::default()
@@ -219,7 +250,8 @@ impl Preview {
                 return;
             }
         };
-        let pdf = if check && self.mode == Mode::Live {
+        let layout = check && ui::vez_i18n::option("layout");
+        let pdf = if layout && self.mode == Mode::Live {
             self.live
                 .as_ref()
                 .and_then(|live| live.update(cx, |v, cx| v.check_pages(cx)))
@@ -230,7 +262,7 @@ impl Preview {
             let result = job.await;
             let mut blank = Vec::new();
             let mut message = None;
-            if check {
+            if layout && ui::vez_i18n::option("layout") {
                 match pdf {
                     Some(task) => match task.await {
                         Ok(pages) => blank = pages,
@@ -309,7 +341,7 @@ impl Preview {
             } else {
                 "References"
             }));
-        if check {
+        if check && ui::vez_i18n::option("uncited") {
             top = top.child(
                 Button::new("check-library", "Uncited works")
                     .on_click(cx.listener(|p, _, win, cx| p.tool("writing-uncited", win, cx))),
@@ -382,6 +414,9 @@ impl Preview {
                 }
             }
             for &(page, ref problem) in &panel.blank {
+                if !ui::vez_i18n::option("layout") {
+                    break;
+                }
                 n += 1;
                 if (start..start + COUNT).contains(&(n - 1)) {
                     rows = rows.child(
@@ -398,7 +433,55 @@ impl Preview {
                 rows = rows.child("No issues found in the checked document.")
             }
         } else {
+            use ui::vez_i18n::option;
             let mut tabs = h_flex().w_full().flex_wrap().gap_1();
+            for (key, title, action) in [
+                ("citations", "Citations…", "writing-cite"),
+                ("symbols", "Symbols…", "writing-tm-symbol"),
+            ] {
+                if option(key) {
+                    tabs = tabs.child(
+                        Button::new(key, title)
+                            .on_click(cx.listener(move |p, _, win, cx| p.tool(action, win, cx))),
+                    );
+                }
+            }
+            let search = if panel.query.is_empty() {
+                "Find…".to_string()
+            } else {
+                format!("Find: {}", panel.query)
+            };
+            tabs = tabs.child(Button::new("find-entry", search).on_click(cx.listener(
+                |p, _, _, cx| {
+                    let query = p
+                        .research
+                        .panel
+                        .as_ref()
+                        .map(|a| a.query.clone())
+                        .unwrap_or_default();
+                    cx.spawn(async move |owner, cx| {
+                        if let Ok(reply) = writing_request(
+                            "find-entry",
+                            json!({"text":query,"japanese":ui::vez_i18n::enabled()}),
+                        )
+                        .await
+                            && let Some(value) = reply["query"].as_str()
+                        {
+                            owner
+                                .update(cx, |p, cx| {
+                                    if let Some(panel) = &mut p.research.panel {
+                                        panel.offset = 0;
+                                        panel.uses = None;
+                                        panel.query = value.trim().to_lowercase();
+                                        cx.notify()
+                                    }
+                                })
+                                .ok();
+                        }
+                    })
+                    .detach();
+                },
+            )));
             for (id, (label, kind)) in [
                 ("All", None),
                 ("Figures", Some(Kind::Figure)),
@@ -409,6 +492,15 @@ impl Preview {
             .into_iter()
             .enumerate()
             {
+                if let Some(k) = kind
+                    && !option(if k == Kind::Heading {
+                        "headings"
+                    } else {
+                        "labels"
+                    })
+                {
+                    continue;
+                }
                 tabs = tabs.child(
                     Button::new(("reference-kind", id), label)
                         .toggle_state(panel.kind == kind && panel.uses.is_none())
@@ -436,7 +528,20 @@ impl Preview {
                 }
             } else {
                 for e in &data.index.entries {
-                    if panel.kind.is_some_and(|kind| kind != e.kind) {
+                    if !option(if e.kind == Kind::Heading {
+                        "headings"
+                    } else {
+                        "labels"
+                    }) || (!panel.query.is_empty()
+                        && !e.title.to_lowercase().contains(&panel.query)
+                        && !e
+                            .label
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&panel.query))
+                        || panel.kind.is_some_and(|kind| kind != e.kind)
+                    {
                         continue;
                     }
                     n += 1;
@@ -448,6 +553,7 @@ impl Preview {
                         .page
                         .get(tag)
                         .map(|(page, _)| format!("p. {page}"))
+                        .map(|pos| format!("{} · {pos}", location(&e.at)))
                         .unwrap_or_else(|| location(&e.at));
                     let caption = if e.title.is_empty() { tag } else { &e.title };
                     let label = format!(

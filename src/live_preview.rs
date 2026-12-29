@@ -27,7 +27,17 @@ struct Target {
     revision: u64,
 }
 
+// A save-only socket does not constrain exportSvg, which always sees dirty
+// buffers. Only ask for a saved copy if a missing page actually needs pixels.
+#[derive(Clone)]
+struct SavedSource {
+    base: PathBuf,
+    options: Value,
+    file: Arc<Mutex<Option<PathBuf>>>,
+}
+
 struct RenderJob {
+    saved_source: Option<SavedSource>,
     target: Target,
     path: PathBuf,
     server: Option<Weak<LanguageServer>>,
@@ -52,12 +62,39 @@ impl RenderJob {
                 index, width, dark, ..
             },
             previous,
+            saved_source,
             sheet,
             verify,
             saved_pdf,
             server,
             path,
         } = self;
+        if let Some(saved) = saved_source {
+            let cached = saved.file.lock().ok().and_then(|v| v.clone());
+            let file = if let Some(file) = cached {
+                file
+            } else {
+                let result =
+                    run_configured("pdf", &path, &saved.base, false, &saved.options).await?;
+                let file = PathBuf::from(result.trim());
+                ensure!(
+                    file.is_absolute() && file.extension().is_some_and(|e| e == "pdf"),
+                    "Invalid saved preview"
+                );
+                if let Ok(mut target) = saved.file.lock() {
+                    *target = Some(file.clone());
+                }
+                file
+            };
+            return saved_page(
+                saved_pdf.context("Missing PDF worker")?,
+                file,
+                index,
+                width,
+                dark,
+            )
+            .await;
+        }
         let Some(server) = server else {
             return saved_page(
                 saved_pdf.context("Missing PDF worker")?,
@@ -239,6 +276,7 @@ pub(super) struct Live {
     cell_request: Option<Instant>,
     marker: pages::CursorMarker,
     session: Option<Session>,
+    saved_source: Option<SavedSource>,
     source: PathBuf,
     visible: bool,
     ready: Cell<Option<smol::channel::Sender<()>>>,
@@ -530,6 +568,7 @@ impl Live {
             cell_request: None,
             marker: Default::default(),
             sender,
+            saved_source: None,
             session,
             source,
             visible: true,
@@ -903,7 +942,21 @@ impl Live {
                 revision: self.revision,
             })
     }
+    pub(super) fn use_saved_source(&mut self, base: Option<(PathBuf, Value)>) {
+        self.saved_source = base.map(|(base, options)| SavedSource {
+            options,
+            base,
+            file: Default::default(),
+        });
+        self.set_idle_page(None);
+        self.prefetch = None;
+        self.batch = None;
+        self.confirm = None;
+    }
     fn job(&mut self, prepare: bool) -> Option<RenderJob> {
+        if prepare && self.saved_source.is_some() {
+            return None;
+        }
         let target = self.next(prepare)?;
         let previous = self
             .pages
@@ -911,6 +964,7 @@ impl Live {
             .filter(|p| p.resolution == target.width && p.dark == target.dark)
             .map(|p| (p.hash, p.scene.clone(), p.image.clone()));
         Some(RenderJob {
+            saved_source: self.saved_source.clone(),
             target,
             server: self.session.as_ref().map(|s| Arc::downgrade(&s.server)),
             path: self.source.clone(),
@@ -925,7 +979,8 @@ impl Live {
                     .pages
                     .get(&target.index)
                     .is_some_and(|p| p.provisional && p.revision == target.revision),
-            saved_pdf: self.session.is_none().then(|| self.pdf.clone()),
+            saved_pdf: (self.session.is_none() || self.saved_source.is_some())
+                .then(|| self.pdf.clone()),
             previous,
         })
     }
@@ -934,6 +989,9 @@ impl Live {
         // Only a cold scroll can overlap two exports. Keep edits, verification
         // and re-zoom work serial so the first page remains responsive.
         if self.batch.is_some() || self.confirm.is_some() || self.pages.contains_key(&first.index) {
+            return None;
+        }
+        if self.saved_source.is_some() {
             return None;
         }
         let server = Arc::downgrade(&self.session.as_ref()?.server);
@@ -946,6 +1004,7 @@ impl Live {
             return None;
         }
         Some(RenderJob {
+            saved_source: None,
             target: Target { index, ..first },
             server: Some(server),
             path: self.source.clone(),
@@ -1460,6 +1519,9 @@ impl Live {
     // A settled scroll may warm one following page. Never run an idle loop
     // or hold an extra parsed SVG. Visible pages and new edits take priority.
     fn prefetch_neighbor(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.saved_source.is_some() {
+            return;
+        }
         self.prefetch = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(95))
@@ -1477,6 +1539,7 @@ impl Live {
                     return None;
                 }
                 Some(RenderJob {
+                    saved_source: None,
                     target: Target {
                         dark: v.dark,
                         index,

@@ -147,9 +147,11 @@ $unitArgs='        let serialized_arguments = if matches!(R::COMMAND, "configura
 Write-IfDifferent $dapClient (Add-At (Read-Original $dapClient) '        let serialized_arguments = serde_json::to_value(arguments)?;' ($lf+$unitArgs))
 $clipboardName = 'crates/editor/src/clipboard.rs'
 $clipboard = Read-Original $clipboardName
-$clipboard = Add-At $clipboard '            if is_markdown {' ('            let is_typst = self.buffer().read(cx).as_singleton().is_some_and(|b| b.read(cx).file().and_then(|f| f.as_local()).is_some_and(|f| f.abs_path(cx).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))));' + $lf) -Before
-$clipboard = $clipboard.Replace('            if is_markdown {','            if is_markdown || is_typst {')
-$clipboard = Add-At $clipboard '                            editor.insert_image_snippet(&filename, window, cx)' ('                            if is_typst { editor.insert(&format!("#image(\"{filename}\")"), window, cx); return; }' + $lf) -Before
+$clipboard = Add-At $clipboard '            let is_markdown = {' ((Get-Content "$PSScriptRoot/src/typst_paste.rs.inc" -Raw) + $lf) -Before
+$inputName = 'crates/editor/src/input.rs'
+$inputBody = Read-Original $inputName
+$inputBody = Add-At $inputBody '                            if let Some(comment_delimiter) = maybe!({' ((Get-Content "$PSScriptRoot/src/typst_enter.rs.inc" -Raw).TrimEnd()+$lf) -Before
+Write-IfDifferent $inputName $inputBody
 Write-IfDifferent $clipboardName $clipboard
 $hook = @'
     let mut request = request.clone();
@@ -205,6 +207,10 @@ Write-IfDifferent $appMenu $body
 # Only wrap hard-coded captions, never strings supplied by a project.
 foreach($file in 'crates/project_panel/src/project_panel.rs','crates/workspace/src/pane.rs'){
     $body=Read-Original $file
+    if($file -match 'project_panel') {
+        $body += $lf + 'pub struct VezExport(pub fn(std::path::PathBuf, &mut Workspace, &mut Window, &mut gpui::Context<Workspace>)); impl gpui::Global for VezExport {}' + $lf
+        $body = Add-At $body '                            .when(self.quick_look_entry(window, cx).is_some(), |menu| {' ((Get-Content "$PSScriptRoot/src/typst_export.rs.inc" -Raw)+$lf) -Before
+    }
     $localized=[regex]::Replace($body,'(\.action\(\s*|ContextMenuEntry::new\(\s*|Tooltip::text\(\s*)("[A-Za-z][^"\r\n\\]*")','$1ui::vez_i18n::label($2)')
     if($localized -ceq $body){throw "Review context menus in $file"}
     Write-IfDifferent $file $localized
@@ -238,7 +244,7 @@ $link=@'
                 r#type: Default::default(),
                 description: Some("Updates, language, PDF export and preview options".into()),
                 search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM", "Japanese UI", "日本語", "自動出力", "保存時", "Export PDF", "On Save", "Tinymist"],
-                json_path: None, in_json: false, files: USER,
+                json_path: None, in_json: false, files: USER | PROJECT,
                 render: crate::typst_features::render,
             }),
 '@
