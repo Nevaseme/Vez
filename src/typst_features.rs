@@ -2,7 +2,10 @@
 use crate::SettingsWindow;
 use gpui::ReadGlobal as _;
 use gpui::{ScrollHandle, prelude::*};
-use settings::SettingsStore;
+use settings::{
+    MergeFromTrait as _, SettingsFile, SettingsStore, VezAfterImage, VezAfterPdf, VezDoubleClick,
+    VezSettings,
+};
 use ui::{Checkbox, ToggleState, prelude::*};
 
 #[path = "preview_options.rs"]
@@ -18,6 +21,8 @@ pub struct Features {
     pub low_ram: bool,
     pub follow: bool,
     pub click_only: bool,
+    pub pause_on_scroll: bool,
+    pub source_double_click: VezDoubleClick,
     pub cursor_ring: bool,
     pub save_only: bool,
     pub partial: bool,
@@ -41,28 +46,307 @@ impl Features {
     pub fn pdf_in_window(self, alternate: bool) -> bool {
         preview_options::pdf_in_window(self.pdf_window, alternate)
     }
-    pub fn load() -> Self {
-        let dir = directory();
-        ui::vez_i18n::load_options(dir.as_deref(), Feature::Statistics.enabled(dir.as_deref()));
-        Self {
-            japanese_ui: Feature::JapaneseUi.enabled(dir.as_deref()),
-            dark_preview: Feature::DarkPreview.enabled(dir.as_deref()),
-            edit_pdf: Feature::EditPdf.enabled(dir.as_deref()),
-            draft: Feature::Draft.enabled(dir.as_deref()),
-            low_ram: Feature::LowRam.enabled(dir.as_deref()),
-            follow: Feature::Follow.enabled(dir.as_deref()),
-            click_only: Feature::ClickOnly.enabled(dir.as_deref()),
-            cursor_ring: Feature::CursorRing.enabled(dir.as_deref()),
-            save_only: Feature::SaveOnly.enabled(dir.as_deref()),
-            partial: Feature::Partial.enabled(dir.as_deref()),
+    pub fn init(cx: &mut App) {
+        let store = SettingsStore::global(cx);
+        let mut previous = store.merged_settings().vez.clone();
+        let mut initial = previous.as_deref().cloned().unwrap_or_default();
+        if let Some(mut legacy) = legacy_settings() {
+            import_preferences(legacy.clone(), cx);
+            legacy.merge_from(&initial);
+            initial = legacy;
+        }
+        Self::apply(initial, cx);
+        cx.observe_global::<SettingsStore>(move |cx| {
+            let next = &SettingsStore::global(cx).merged_settings().vez;
+            if next != &previous {
+                previous = next.clone();
+                Self::apply(previous.as_deref().cloned().unwrap_or_default(), cx);
+                cx.refresh_windows();
+            }
+        })
+        .detach();
+    }
 
-            pdf_window: Feature::PdfWindow.enabled(dir.as_deref()),
+    fn apply(mut settings: VezSettings, cx: &mut App) {
+        ui::vez_i18n::set_options(|key, default| {
+            settings
+                .writing_switch(key)
+                .and_then(|v| *v)
+                .unwrap_or(default)
+        });
+        let preview = settings.preview.unwrap_or_default();
+        let pdf = settings.pdf.unwrap_or_default();
+        let japanese_ui = settings.japanese_ui.unwrap_or(false);
+        ui::vez_i18n::set_enabled(japanese_ui);
+        ui::vez_i18n::set_image_folder(
+            settings
+                .writing
+                .and_then(|w| w.image_folder)
+                .unwrap_or_default(),
+        );
+        let open = |v: Option<VezAfterImage>| match v.unwrap_or_default() {
+            VezAfterImage::Save => "save",
+            VezAfterImage::Vez => "vez",
+            VezAfterImage::System => "system",
+        };
+        *EXPORT_ACTIONS.write().unwrap() = [
+            match pdf.after_pdf.unwrap_or_default() {
+                VezAfterPdf::Ask => "ask",
+                VezAfterPdf::Save => "save",
+                VezAfterPdf::Vez => "vez",
+                VezAfterPdf::System => "system",
+            },
+            open(pdf.after_png),
+            open(pdf.after_svg),
+        ];
+        cx.set_global(Self {
+            japanese_ui,
+            dark_preview: preview.dark.unwrap_or(false),
+            edit_pdf: pdf.edit.unwrap_or(false),
+            draft: preview.draft.unwrap_or(true),
+            low_ram: preview.low_ram.unwrap_or(true),
+            follow: preview.follow.unwrap_or(true),
+            click_only: preview.click_only.unwrap_or(false),
+            pause_on_scroll: preview.pause_on_scroll.unwrap_or(true),
+            source_double_click: preview.source_double_click.unwrap_or_default(),
+            cursor_ring: preview.cursor_ring.unwrap_or(true),
+            save_only: preview.save_only.unwrap_or(false),
+            partial: preview.partial.unwrap_or(true),
+            pdf_window: pdf.separate_window.unwrap_or(false),
+        });
+    }
+}
+
+static EXPORT_ACTIONS: std::sync::RwLock<[&str; 3]> =
+    std::sync::RwLock::new(["ask", "save", "save"]);
+
+pub fn export_actions() -> [&'static str; 3] {
+    *EXPORT_ACTIONS.read().unwrap()
+}
+
+fn compact(data: &mut VezSettings) {
+    macro_rules! prune {
+        ($($field:ident),+) => { $(if data.$field.as_ref().is_some_and(|v| *v == Default::default()) { data.$field = None; })+ };
+    }
+    prune!(preview, pdf, status, writing, checks, panel);
+}
+
+fn update_vez(
+    cx: &mut App,
+    change: impl FnOnce(&mut VezSettings, &mut VezSettings) + Send + 'static,
+) {
+    let store = SettingsStore::global(cx);
+    let mut parent = store
+        .get_content_for_file(SettingsFile::Global)
+        .and_then(|s| s.vez.as_deref())
+        .cloned()
+        .unwrap_or_default();
+    let has_errors = store.error_for_file(SettingsFile::User).is_some();
+    store.update_settings_file(<dyn fs::Fs>::global(cx), move |settings, _| {
+        let data = settings.vez.get_or_insert_default();
+        change(data, &mut parent);
+        // A group that looks empty after fallible deserialization may
+        // still contain the user's mistyped key. Edit the leaf only.
+        if has_errors {
+            return;
+        }
+        compact(data);
+        if **data == VezSettings::default() {
+            settings.vez = None;
+        }
+    });
+}
+
+fn flag(data: &mut VezSettings, feature: Feature) -> &mut Option<bool> {
+    match feature {
+        Feature::JapaneseUi => &mut data.japanese_ui,
+        Feature::PdfWindow => &mut data.pdf.get_or_insert_default().separate_window,
+        Feature::EditPdf => &mut data.pdf.get_or_insert_default().edit,
+        Feature::DarkPreview => &mut data.preview.get_or_insert_default().dark,
+        Feature::Draft => &mut data.preview.get_or_insert_default().draft,
+        Feature::LowRam => &mut data.preview.get_or_insert_default().low_ram,
+        Feature::ClickOnly => &mut data.preview.get_or_insert_default().click_only,
+        Feature::PauseOnScroll => &mut data.preview.get_or_insert_default().pause_on_scroll,
+        Feature::Follow => &mut data.preview.get_or_insert_default().follow,
+        Feature::CursorRing => &mut data.preview.get_or_insert_default().cursor_ring,
+        Feature::SaveOnly => &mut data.preview.get_or_insert_default().save_only,
+        Feature::Partial => &mut data.preview.get_or_insert_default().partial,
+        Feature::Statistics => unreachable!("legacy switch"),
+    }
+}
+
+fn set_flag(feature: Feature, enabled: bool, cx: &mut App) {
+    update_vez(cx, move |data, parent| {
+        *flag(data, feature) =
+            (enabled != flag(parent, feature).unwrap_or(feature.default_on())).then_some(enabled);
+    })
+}
+
+fn set_export(data: &mut VezSettings, parent: &mut VezSettings, ext: &str, id: &str) {
+    let dst = data.pdf.get_or_insert_default();
+    let inherited = parent.pdf.get_or_insert_default();
+    if ext == "pdf" {
+        let choice = match id {
+            "system" => VezAfterPdf::System,
+            "vez" => VezAfterPdf::Vez,
+            "save" => VezAfterPdf::Save,
+            _ => VezAfterPdf::Ask,
+        };
+        dst.after_pdf = (choice != inherited.after_pdf.unwrap_or_default()).then_some(choice);
+    } else {
+        let choice = match id {
+            "system" => VezAfterImage::System,
+            "vez" => VezAfterImage::Vez,
+            _ => VezAfterImage::Save,
+        };
+        let (field, base) = if ext == "png" {
+            (&mut dst.after_png, inherited.after_png)
+        } else {
+            (&mut dst.after_svg, inherited.after_svg)
+        };
+        *field = (choice != base.unwrap_or_default()).then_some(choice);
+    }
+}
+
+// Read the old switches once. Never use them as permanent defaults: deleting
+// a JSON key must restore the built-in value, including after a restart.
+fn legacy_settings() -> Option<VezSettings> {
+    if paths::config_dir().join(".vez-settings-imported").is_file() {
+        return None;
+    }
+    let dir = directory()?;
+    if !dir.is_dir() {
+        return None;
+    }
+    let mut data = VezSettings::default();
+    use Feature::*;
+    for feature in [
+        JapaneseUi,
+        PdfWindow,
+        EditPdf,
+        DarkPreview,
+        Draft,
+        LowRam,
+        ClickOnly,
+        Follow,
+        CursorRing,
+        SaveOnly,
+        Partial,
+    ] {
+        let value = feature.enabled(Some(&dir));
+        if value != feature.default_on() {
+            *flag(&mut data, feature) = Some(value);
         }
     }
+    ui::vez_i18n::load_options(Some(&dir), Statistics.enabled(Some(&dir)));
+    for &(_, _, key, _, _, default) in ui::vez_i18n::SWITCHES {
+        let value = ui::vez_i18n::option(key);
+        if value != default
+            && let Some(slot) = data.writing_switch(key)
+        {
+            *slot = Some(value);
+        }
+    }
+    if let Ok(name) = std::fs::read_to_string(dir.join("image-folder"))
+        && !name.is_empty()
+        && ui::vez_i18n::valid_folder(&name)
+    {
+        data.writing.get_or_insert_default().image_folder = Some(name);
+    }
+    for ext in ["pdf", "png", "svg"] {
+        if let Ok(id) = std::fs::read_to_string(dir.join(format!("open-{ext}"))) {
+            set_export(&mut data, &mut VezSettings::default(), ext, &id);
+        }
+    }
+    compact(&mut data);
+    (data != VezSettings::default()).then_some(data)
+}
+
+fn import_preferences(legacy: VezSettings, cx: &mut App) {
+    let store = SettingsStore::global(cx);
+    if store.error_for_file(SettingsFile::User).is_some() {
+        return;
+    }
+    let done =
+        store.update_settings_file_with_completion(<dyn fs::Fs>::global(cx), move |settings, _| {
+            let mut data = legacy;
+            if let Some(existing) = settings.vez.as_deref() {
+                data.merge_from(existing);
+            }
+            settings.vez = Some(Box::new(data));
+        });
+    cx.spawn(async move |_| {
+        if matches!(done.await, Ok(Ok(()))) {
+            let _ = std::fs::write(paths::config_dir().join(".vez-settings-imported"), b"1");
+        }
+    })
+    .detach();
 }
 
 #[path = "pdf_export.rs"]
 mod pdf_export;
+
+fn save_language_option(
+    cx: &mut App,
+    key: &'static str,
+    value: &'static str,
+    default: &'static str,
+) {
+    use serde_json::Value;
+    let store = SettingsStore::global(cx);
+    let global = store.get_content_for_file(SettingsFile::Global);
+    let builtin = store.raw_default_settings();
+    let typed = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::from(s));
+    if key == "format_on_save" {
+        // A user-wide formatting preference also overrides built-in and
+        // system language defaults. Only save a Typst-specific exception.
+        let base = global
+            .into_iter()
+            .chain([builtin])
+            .find_map(|content| {
+                let lang = &content.project.all_languages;
+                lang.languages
+                    .0
+                    .get("Typst")
+                    .and_then(|v| v.format_on_save.as_ref())
+                    .or(lang.defaults.format_on_save.as_ref())
+            })
+            .cloned();
+        store.update_settings_file(<dyn fs::Fs>::global(cx), move |settings, _| {
+            let user = &mut settings.project.all_languages;
+            let inherited = user.defaults.format_on_save.as_ref().or(base.as_ref());
+            let Ok(mode) = serde_json::from_value(Value::from(value)) else {
+                return;
+            };
+            let language = user.languages.0.entry("Typst".into()).or_default();
+            language.format_on_save = (inherited != Some(&mode)).then_some(mode);
+            if *language == Default::default() {
+                user.languages.0.remove("Typst");
+            }
+        });
+        return;
+    }
+    let inherited = global
+        .into_iter()
+        .chain([builtin])
+        .find_map(|settings| {
+            pdf_export::preference(
+                settings.project.lsp.0.get("tinymist")?.settings.as_ref(),
+                key,
+            )
+        })
+        .cloned()
+        .unwrap_or_else(|| typed(default));
+    let value = typed(value);
+    store.update_settings_file(<dyn fs::Fs>::global(cx), move |settings, _| {
+        let lsp = &mut settings.project.lsp.0;
+        let server = lsp.entry("tinymist".into()).or_default();
+        pdf_export::store_preference(&mut server.settings, key, value, &inherited);
+        if *server == Default::default() {
+            lsp.remove("tinymist");
+        }
+    });
+}
 
 fn export_choices(
     key: &'static str,
@@ -74,17 +358,33 @@ fn export_choices(
         .iter()
         .map(|&(id, value, title)| {
             Button::new(id, title)
+                .tooltip(move |_, cx| {
+                    ui::Tooltip::with_meta(
+                        format!("lsp.tinymist.settings.{key}"),
+                        None,
+                        if key == "exportPdf" {
+                            tr(
+                                "Choose when to write a PDF automatically.",
+                                "PDFの書き出しを行うタイミングを選びます。",
+                            )
+                        } else {
+                            tr(
+                                "Choose the destination for automatic exports.",
+                                "自動出力したPDFの保存先を選びます。",
+                            )
+                        },
+                        cx,
+                    )
+                })
                 .toggle_state(selected == value)
                 .disabled(disabled)
                 .on_click(move |_, _, cx| {
-                    SettingsStore::global(cx).update_settings_file(
-                        <dyn fs::Fs>::global(cx),
-                        move |settings, _| {
-                            let server =
-                                settings.project.lsp.0.entry("tinymist".into()).or_default();
-                            pdf_export::set_option(&mut server.settings, key, value);
-                        },
-                    );
+                    let default = if key == "exportPdf" {
+                        "never"
+                    } else {
+                        pdf_export::BESIDE
+                    };
+                    save_language_option(cx, key, value, default);
                 })
         })
         .collect::<Vec<_>>();
@@ -93,6 +393,28 @@ fn export_choices(
         .gap_1()
         .children(buttons)
         .into_any_element()
+}
+
+fn preference_warning(key: &str, issue: pdf_export::PreferenceIssue) -> ui::Label {
+    use pdf_export::PreferenceIssue::*;
+    let message = match issue {
+        Parent => tr(
+            "Check the enclosing object in settings.json.",
+            "settings.json で上位項目をオブジェクトにしてください。",
+        ),
+        Boolean => tr(
+            "Use true or false without quotes.",
+            "引用符を付けずに true または false を指定してください。",
+        ),
+        Integer => tr(
+            "Use a non-negative integer.",
+            "0 以上の整数で指定してください。",
+        ),
+        Text => tr("Use a string.", "文字列で指定してください。"),
+    };
+    Label::new(format!("{key} · {message}"))
+        .size(LabelSize::Small)
+        .color(Color::Warning)
 }
 
 fn export_settings(cx: &App) -> AnyElement {
@@ -139,6 +461,10 @@ fn export_settings(cx: &App) -> AnyElement {
     v_flex()
         .gap_2()
         .child(Label::new(tr("PDF export", "PDFの出力")))
+        .children(["exportPdf", "outputPath"].into_iter().filter_map(|key| {
+            pdf_export::preference_issue(options, key, "never")
+                .map(|issue| preference_warning(key, issue))
+        }))
         .child(export_choices(
             "exportPdf",
             trigger,
@@ -213,6 +539,15 @@ pub(crate) fn render(
             tr(
                 "Start new previews with Follow enabled.",
                 "プレビューを開いたときに原稿のカーソル位置に追従します。",
+            ),
+        ),
+        (
+            Feature::PauseOnScroll,
+            flags.pause_on_scroll,
+            tr("Pause following on scroll", "手動スクロールで追従を停止"),
+            tr(
+                "Use the crosshair to return to the cursor and resume following.",
+                "照準ボタンでカーソル位置へ戻り、追従を再開します。",
             ),
         ),
         (
@@ -307,22 +642,19 @@ pub(crate) fn render(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .children(installation.map(|render| render(cx)))
+        .child(h_flex().flex_wrap().gap_2().child(
+            Button::new("vez-edit-settings", tr("Edit settings.json", "settings.json を編集"))
+                .on_click(cx.listener(|page, _, win, cx| page.open_current_settings_file(win, cx))),
+        ).child(Label::new(tr("Hover over an option for details.", "項目にマウスを合わせると説明が表示されます。")).size(LabelSize::Small).color(Color::Muted)))
         .child(
             Checkbox::new("vez-ui-ja", lang)
+                .tooltip(|_,cx| ui::Tooltip::with_meta("vez.japanese_ui",None,tr("Show supported menus and controls in Japanese.", "対応するメニューやボタンを日本語で表示します。"),cx))
                 .label(tr(
                     "Japanese UI (Preview) · 日本語表示",
                     "日本語表示（試験機能）",
                 ))
                 .on_click(cx.listener(|_, next: &ToggleState, _, cx| {
-                    let Some(dir) = directory() else { return };
-                    if let Err(e) = Feature::JapaneseUi.save(&dir, *next == ToggleState::Selected) {
-                        eprintln!("Could not change the editor language: {e}");
-                        return;
-                    }
-                    let features = Features::load();
-                    ui::vez_i18n::set_enabled(features.japanese_ui);
-                    cx.set_global(features);
-                    cx.refresh_windows();
+                    set_flag(Feature::JapaneseUi, *next == ToggleState::Selected, cx);
                     cx.notify();
                 })),
         )
@@ -340,14 +672,9 @@ pub(crate) fn render(
                 "Open PDFs in a separate window",
                 "PDFを別ウィンドウで開く",
             ))
+            .tooltip(ui::Tooltip::text("vez.pdf.separate_window"))
             .on_click(cx.listener(|_, state: &ToggleState, _, cx| {
-                let Some(dir) = directory() else {
-                    return;
-                };
-                match Feature::PdfWindow.save(&dir, *state == ToggleState::Selected) {
-                    Ok(()) => cx.set_global(Features::load()),
-                    Err(e) => eprintln!("Cannot save PDF window preference: {e}"),
-                }
+                set_flag(Feature::PdfWindow, *state == ToggleState::Selected, cx);
                 cx.notify();
             })),
         )
@@ -372,6 +699,7 @@ pub(crate) fn render(
         .child(language_options(cx))
         .child(writing_settings(cx))
         .child(Label::new(tr("Typst preview", "Typstプレビュー")))
+        .child(double_click_choices(flags.source_double_click))
         .children(
             options
                 .into_iter()
@@ -386,12 +714,25 @@ pub(crate) fn render(
                         .child(
                             Checkbox::new(ElementId::from(feature.marker()), state)
                                 .label(ui::vez_i18n::label(title))
+                                .tooltip(move |_,cx| {
+                                    use Feature::*;
+                                    let key = match feature {
+                                        Follow => "vez.preview.follow",
+                                        PauseOnScroll => "vez.preview.pause_on_scroll",
+                                        ClickOnly => "vez.preview.click_only",
+                                        CursorRing => "vez.preview.cursor_ring",
+                                        SaveOnly => "vez.preview.save_only",
+                                        Partial => "vez.preview.partial",
+                                        DarkPreview => "vez.preview.dark",
+                                        LowRam => "vez.preview.low_ram",
+                                        Draft => "vez.preview.draft",
+                                        EditPdf => "vez.pdf.edit",
+                                        _ => "vez",
+                                    };
+                                    ui::Tooltip::with_meta(key, None, description, cx)
+                                })
                                 .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
-                                    let Some(dir) = directory() else { return };
-                                    match feature.save(&dir, *next == ToggleState::Selected) {
-                                        Ok(()) => cx.set_global(Features::load()),
-                                        Err(e) => eprintln!("Could not save {title}: {e}"),
-                                    }
+                                    set_flag(feature, *next == ToggleState::Selected, cx);
                                     cx.notify();
                                 })),
                         )
@@ -404,6 +745,60 @@ pub(crate) fn render(
         )
         .into_any_element()
 }
+
+fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
+    use VezDoubleClick::*;
+    v_flex()
+        .gap_1()
+        .child(Label::new(tr(
+            "Double-click in the source",
+            "原稿をダブルクリックしたとき",
+        )))
+        .child(
+            h_flex().gap_1().flex_wrap().children(
+                [
+                    ("select-word", SelectWord, tr("Select word", "単語を選択")),
+                    ("reveal-once", RevealOnce, tr("Show once", "一度だけ移動")),
+                    (
+                        "resume-follow",
+                        ResumeFollow,
+                        tr("Resume following", "移動して追従を再開"),
+                    ),
+                ]
+                .into_iter()
+                .map(move |(id, choice, name)| {
+                    Button::new(id, name)
+                        .tooltip(move |_,cx| ui::Tooltip::with_meta("vez.preview.source_double_click", None, match choice {
+                            SelectWord => tr("Select a word as usual.", "通常どおり単語を選択します。"),
+                            RevealOnce => tr("Jump once. If following is paused, it stays paused.", "その場所へ一度だけ移動します。停止中の追従は再開しません。"),
+                            ResumeFollow => tr("Jump and keep following the source.", "その場所へ移動し、以後も原稿に追従します。"),
+                        }, cx))
+                        .toggle_state(choice == current)
+                        .on_click(move |_, _, cx| {
+                            update_vez(cx, move |data, parent| {
+                                let inherited = parent
+                                    .preview
+                                    .as_ref()
+                                    .and_then(|p| p.source_double_click)
+                                    .unwrap_or_default();
+                                data.preview.get_or_insert_default().source_double_click =
+                                    (choice != inherited).then_some(choice);
+                            });
+                        })
+                }),
+            ),
+        )
+        .child(
+            Label::new(tr(
+                "With a live preview open, drag to select text when double-clicking jumps.",
+                "移動を選ぶと、Live 表示中はドラッグで文字を選択します。",
+            ))
+            .size(LabelSize::Small)
+            .color(Color::Muted),
+        )
+}
+
+include!("setting_help.rs");
 
 fn language_options(cx: &App) -> AnyElement {
     use serde_json::Value;
@@ -546,6 +941,11 @@ fn language_options(cx: &App) -> AnyElement {
         } else {
             pdf_export::preference(options, key)
         };
+        let issue = if key == "format_on_save" {
+            None
+        } else {
+            pdf_export::preference_issue(options, key, default)
+        };
         let current = config
             .map(|v| {
                 v.as_str()
@@ -567,43 +967,17 @@ fn language_options(cx: &App) -> AnyElement {
             };
             row = row.child(
                 Button::new(format!("tm-{key}-{value}"), caption)
-                    .toggle_state(value == current)
-                    .disabled(
-                        key != "format_on_save"
-                            && options.is_some_and(|v| !v.is_null() && !v.is_object()),
-                    )
+                    .tooltip(move |_, cx| language_help(key, cx))
+                    .toggle_state(issue.is_none() && value == current)
+                    .disabled(issue == Some(pdf_export::PreferenceIssue::Parent))
                     .on_click(move |_, _, cx| {
-                        SettingsStore::global(cx).update_settings_file(
-                            <dyn fs::Fs>::global(cx),
-                            move |settings, _| {
-                                if key == "format_on_save" {
-                                    if let Ok(mode) = serde_json::from_value(Value::from(value)) {
-                                        settings
-                                            .project
-                                            .all_languages
-                                            .languages
-                                            .0
-                                            .entry("Typst".into())
-                                            .or_default()
-                                            .format_on_save = Some(mode);
-                                    }
-                                } else {
-                                    let server = settings
-                                        .project
-                                        .lsp
-                                        .0
-                                        .entry("tinymist".into())
-                                        .or_default();
-                                    let typed = serde_json::from_str(value)
-                                        .unwrap_or_else(|_| Value::from(value));
-                                    pdf_export::set_preference(&mut server.settings, key, typed);
-                                }
-                            },
-                        );
+                        save_language_option(cx, key, value, default);
                     }),
             );
         }
-        if !values.contains(&current.as_str()) {
+        if let Some(issue) = issue {
+            row = row.child(preference_warning(key, issue));
+        } else if !values.contains(&current.as_str()) {
             row = row.child(Label::new(current));
         }
         rows = rows.child(row);
@@ -632,7 +1006,7 @@ pub fn add_font_directory(path: String, cx: &mut App) {
 fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
     let mut panel = v_flex().gap_2();
     let mut group = "";
-    for &(en, ja, key, title, translated, _) in ui::vez_i18n::SWITCHES {
+    for &(en, ja, key, title, translated, default) in ui::vez_i18n::SWITCHES {
         if group != en {
             group = en;
             panel = panel.child(Label::new(tr(en, ja)));
@@ -645,21 +1019,18 @@ fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
         panel = panel.child(
             Checkbox::new(ElementId::from(key), state)
                 .label(tr(title, translated))
+                .tooltip(move |_, cx| writing_help(key, cx))
                 .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
-                    let Some(dir) = directory() else { return };
-                    let value = if *next == ToggleState::Selected {
-                        "on"
-                    } else {
-                        "off"
-                    };
-                    if let Err(err) = std::fs::create_dir_all(&dir)
-                        .and_then(|_| std::fs::write(dir.join(key), value))
-                    {
-                        eprintln!("Could not save {key}: {err}");
-                        return;
-                    }
-                    cx.set_global(Features::load());
-                    cx.refresh_windows();
+                    let value = *next == ToggleState::Selected;
+                    update_vez(cx, move |data, parent| {
+                        let inherited = parent
+                            .writing_switch(key)
+                            .and_then(|v| *v)
+                            .unwrap_or(default);
+                        if let Some(slot) = data.writing_switch(key) {
+                            *slot = (value != inherited).then_some(value);
+                        }
+                    });
                     cx.notify();
                 })),
         );
@@ -674,13 +1045,7 @@ fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
     let mut rows = v_flex()
         .gap_2()
         .child(Label::new(tr("After manual export", "手動の書き出し後")));
-    let Some(dir) = directory() else {
-        return rows.into_any_element();
-    };
-    for ext in ["pdf", "png", "svg"] {
-        let path = dir.join(format!("open-{ext}"));
-        let value = std::fs::read_to_string(&path)
-            .unwrap_or_else(|_| if ext == "pdf" { "ask" } else { "save" }.to_string());
+    for (ext, value) in ["pdf", "png", "svg"].into_iter().zip(export_actions()) {
         let mut row = h_flex()
             .flex_wrap()
             .gap_1()
@@ -694,20 +1059,22 @@ fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
             if ext != "pdf" && id == "ask" {
                 continue;
             }
-            let path = path.clone();
             row = row.child(
                 Button::new(format!("open-{ext}-{id}"), title)
+                    .tooltip(move |_, cx| {
+                        ui::Tooltip::with_meta(
+                            format!("vez.pdf.after_{ext}"),
+                            None,
+                            tr(
+                                "Choose what opens after a manual export.",
+                                "手動で書き出したファイルをどのアプリで開くか選びます。",
+                            ),
+                            cx,
+                        )
+                    })
                     .toggle_state(value == id)
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        if let Some(parent) = path.parent()
-                            && std::fs::create_dir_all(parent).is_ok()
-                        {
-                            if id == "ask" {
-                                let _ = std::fs::remove_file(&path);
-                            } else {
-                                let _ = std::fs::write(&path, id);
-                            }
-                        }
+                        update_vez(cx, move |data, parent| set_export(data, parent, ext, id));
                         cx.notify()
                     })),
             );
@@ -728,20 +1095,38 @@ fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
                         images.clone()
                     },
                 )
+                .tooltip(|_, cx| {
+                    ui::Tooltip::with_meta(
+                        "vez.writing.image_folder",
+                        None,
+                        tr(
+                            "Use a relative folder such as figures/plots.",
+                            "図/実験 のような相対フォルダーを指定します。",
+                        ),
+                        cx,
+                    )
+                })
                 .on_click(cx.listener(move |_, _, _, cx| {
                     let Some(prompt) = cx.try_global::<FolderPrompt>().map(|p| p.0) else {
                         return;
                     };
                     let request = prompt(images.clone(), cx);
-                    let dir = dir.clone();
                     cx.spawn(async move |this, cx| {
                         if let Some(name) = request.await
                             && ui::vez_i18n::valid_folder(&name)
-                            && std::fs::create_dir_all(&dir)
-                                .and_then(|_| std::fs::write(dir.join("image-folder"), name))
-                                .is_ok()
                         {
-                            this.update(cx, |_, cx| cx.notify()).ok();
+                            this.update(cx, |_, cx| {
+                                update_vez(cx, move |data, parent| {
+                                    let base = parent
+                                        .writing
+                                        .as_ref()
+                                        .and_then(|w| w.image_folder.as_deref())
+                                        .unwrap_or("");
+                                    data.writing.get_or_insert_default().image_folder =
+                                        (name != base).then_some(name);
+                                });
+                            })
+                            .ok();
                         }
                     })
                     .detach();
@@ -776,6 +1161,13 @@ fn project_settings(
         .gap_2()
         .overflow_y_scroll()
         .track_scroll(scroll)
+        .child(
+            Button::new(
+                "vez-project-json",
+                tr("Edit .zed/settings.json", ".zed/settings.json を編集"),
+            )
+            .on_click(cx.listener(|page, _, win, cx| page.open_current_settings_file(win, cx))),
+        )
         .child(Label::new(tr(
             "Project · Tinymist",
             "プロジェクト · Tinymist",
@@ -998,6 +1390,12 @@ fn edit_project(
         let value = server.settings.get_or_insert_with(|| serde_json::json!({}));
         if let Some(opts) = value.as_object_mut() {
             edit(opts);
+            if opts.is_empty() {
+                server.settings = None;
+            }
+        }
+        if *server == Default::default() {
+            settings.project.lsp.0.remove("tinymist");
         }
     }) {
         eprintln!("Could not update project settings: {err}");

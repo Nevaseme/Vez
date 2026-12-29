@@ -330,8 +330,12 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
     use smol::io::{AsyncReadExt, AsyncWriteExt};
     use std::process::Stdio;
     let exe = application_dir()?.join("TypstTools.exe");
+    let [pdf, png, svg] = settings_ui::typst_features::export_actions();
     let mut child = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)
+        .env("VEZ_AFTER_PDF", pdf)
+        .env("VEZ_AFTER_PNG", png)
+        .env("VEZ_AFTER_SVG", svg)
         .arg("writing")
         .arg(mode)
         .kill_on_drop(true)
@@ -814,6 +818,21 @@ impl Render for PrintedPage {
     }
 }
 
+fn follow_button(owner: WeakEntity<Preview>, following: bool) -> ui::IconButton {
+    use ui::vez_i18n::label as tr;
+    ui::IconButton::new("follow", ui::IconName::Crosshair)
+        .toggle_state(following)
+        .selected_icon_color(Color::Accent)
+        .tooltip(ui::Tooltip::text(tr(if following {
+            "Pause following"
+        } else {
+            "Return to cursor and resume following"
+        })))
+        .on_click(move |_, _, cx| {
+            owner.update(cx, |p, cx| p.toggle(cx)).ok();
+        })
+}
+
 struct Floating {
     live: Option<Entity<Live>>,
     raster: Option<Entity<PrintedPage>>,
@@ -1122,21 +1141,7 @@ impl Preview {
                 );
             }
             if mode == Mode::Live {
-                row = row.child(
-                    Button::new("follow", tr("Follow"))
-                        .toggle_state(self.follow)
-                        .tooltip(Tooltip::text(tr("Follow the source cursor")))
-                        .on_click(cx.listener(|p, _, _, cx| p.toggle(cx))),
-                );
-                if !self.follow {
-                    row = row.child(
-                        IconButton::new("reveal", IconName::Crosshair)
-                            .tooltip(Tooltip::text(tr("Show cursor once")))
-                            .on_click(
-                                cx.listener(|p, _, _, cx| p.sync_cursor(CursorSync::Reveal, cx)),
-                            ),
-                    );
-                }
+                row = row.child(follow_button(cx.weak_entity(), self.follow));
             }
             row = row.child(
                 IconButton::new("find", IconName::MagnifyingGlass)
@@ -1234,6 +1239,12 @@ impl Preview {
                                         .ok();
                                 },
                             );
+                            let target = owner.clone();
+                            menu = menu.entry(tr("Show cursor once"), None, move |_, cx| {
+                                target
+                                    .update(cx, |p, cx| p.sync_cursor(CursorSync::Reveal, cx))
+                                    .ok();
+                            });
                             let target = owner.clone();
                             menu = menu.entry(tr("Open in browser"), None, move |_, cx| {
                                 target

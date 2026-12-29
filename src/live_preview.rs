@@ -587,6 +587,9 @@ impl Live {
             pdf: PdfWorker::new(cx.background_executor()),
         }
     }
+    pub(super) fn can_reveal(&self) -> bool {
+        self.visible && self.session.is_some() && !self.paused()
+    }
     pub(super) fn visible(&self) -> bool {
         self.visible
     }
@@ -625,7 +628,7 @@ impl Live {
         sync: CursorSync,
         cx: &mut Context<Self>,
     ) -> bool {
-        if (!self.follow && sync != CursorSync::Reveal)
+        if !sync.allowed(self.follow, false)
             || !self.visible
             || self.paused()
             || self.ready.get_mut().is_some()
@@ -1474,7 +1477,7 @@ impl Live {
             let l = &mut self.layout;
             l.resize(l.width, l.height, pos.zoom, (0., 0.));
             l.restore(pos);
-            self.scrolled(cx);
+            self.navigated(cx);
         }
     }
     pub(super) fn zoom(&mut self, factor: f32, anchor: Option<(f32, f32)>, cx: &mut Context<Self>) {
@@ -1502,16 +1505,16 @@ impl Live {
         if e.modifiers.control {
             self.zoom((dy / 400.).exp(), Some(self.pos(e.position)), cx);
         } else {
-            let previous = self.layout.y;
+            let previous = (self.layout.x, self.layout.y);
             if e.modifiers.shift && dx == 0. {
                 self.layout.x -= dy;
             } else {
                 self.layout.x -= dx;
                 self.layout.y -= dy;
             }
-            self.scrolled(cx);
-            if self.session.is_some() && self.layout.y != previous && self.layout.total > 2 {
-                self.prefetch_neighbor(self.layout.y > previous, cx);
+            self.manual_scroll(previous, cx);
+            if self.session.is_some() && self.layout.y != previous.1 && self.layout.total > 2 {
+                self.prefetch_neighbor(self.layout.y > previous.1, cx);
             }
         }
         cx.stop_propagation();
@@ -1615,6 +1618,42 @@ impl Live {
             .ok();
         }));
     }
+    fn manual_scroll(&mut self, previous: (f32, f32), cx: &mut Context<Self>) {
+        self.layout.clamp();
+        if previous != (self.layout.x, self.layout.y) {
+            self.navigated(cx);
+        }
+    }
+
+    // Called only for user navigation, never for zoom, reflow or a
+    // source-to-preview jump. Stop accepting late replies immediately.
+    fn navigated(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_some()
+            && cx.global::<Features>().pause_on_scroll
+            && (self.follow || self.reveal_until.is_some() || self.pending.is_some())
+            && let Some((owner, _)) = self.origin.clone()
+        {
+            self.follow(false);
+            let id = cx.entity_id();
+            cx.defer(move |cx| {
+                owner
+                    .update(cx, |p, cx| {
+                        if !p.live.as_ref().is_some_and(|live| live.entity_id() == id) {
+                            return;
+                        }
+                        p.sync_task = None;
+                        if p.follow {
+                            p.follow = false;
+                            cx.emit(());
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            });
+        }
+        self.scrolled(cx);
+    }
+
     fn scrolled(&mut self, cx: &mut Context<Self>) {
         self.reveal_until = None;
         self.last_cursor = None;
@@ -1642,8 +1681,9 @@ impl Live {
             if (top..=top + len).contains(&y) {
                 self.drag = Some(y - top);
             } else {
+                let previous = (self.layout.x, self.layout.y);
                 self.layout.scroll_to_pointer(y, None);
-                self.scrolled(cx);
+                self.manual_scroll(previous, cx);
             }
             cx.stop_propagation();
             return;
@@ -1892,8 +1932,9 @@ impl Render for Live {
                         return;
                     }
                     let y = v.pos(e.position).1;
+                    let previous = (v.layout.x, v.layout.y);
                     v.layout.scroll_to_pointer(y, Some(grab));
-                    v.scrolled(cx);
+                    v.manual_scroll(previous, cx);
                 }
             }))
             .on_mouse_up(
@@ -1932,6 +1973,17 @@ impl Render for Live {
             return self.with_controls(container, window, cx).into_any_element();
         }
         let mut body = v_flex().flex_1().min_h_0().w_full();
+        if self.session.is_some()
+            && let Some((owner, host)) = &self.origin
+            && host.window_id() != window.window_handle().window_id()
+        {
+            body = body.child(
+                h_flex()
+                    .justify_end()
+                    .px_2()
+                    .child(follow_button(owner.clone(), self.follow)),
+            );
+        }
         if let Some(issue) = self.issue.as_ref() {
             let at = issue.clone();
             let button = Button::new("typst-problem", issue.label.clone())

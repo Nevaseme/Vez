@@ -126,6 +126,11 @@ pub struct ReferencePreview(
 );
 impl gpui::Global for ReferencePreview {}
 
+pub struct PreviewDoubleClick(
+    pub fn(&crate::Editor, &gpui::Context<crate::Editor>) -> Option<Box<dyn FnOnce(&mut gpui::App)>>,
+);
+impl gpui::Global for PreviewDoubleClick {}
+
 '@
 $hover = Add-At $hover ("#[derive(Default)]"+$lf+"pub struct HoverState {") ($bridge+$lf) -Before
 $hover = Add-At $hover 'pub struct HoverState {' ($lf+'    reference_preview: Option<gpui::AnyView>,')
@@ -139,6 +144,11 @@ $hover = Add-At $hover '                editor.hover_state.info_popovers = info_
 $hover = Add-At $hover '    let info_popovers = editor.hover_state.info_popovers.drain(..);' ('    editor.hover_state.reference_preview = None;'+$lf) -Before
 $hover = Add-At $hover '        for info_popover in &mut self.info_popovers {' ('        if let Some(view) = &self.reference_preview { elements.push(view.clone().into_any_element()); }'+$lf) -Before
 Write-IfDifferent $hoverPath $hover
+$mousePath = 'crates/editor/src/element/mouse.rs'
+$mouse = Read-Original $mousePath
+$mouse = Add-At $mouse '        if let Some(mode) = Editor::columnar_selection_mode(&modifiers, cx) {' ((Get-Content "$PSScriptRoot/src/typst_double_click.rs.inc" -Raw).TrimEnd()+$lf) -Before
+$mouse = Add-At $mouse ('        cx.stop_propagation();'+$lf+'    }'+$lf+$lf+'    fn mouse_right_down(') ('        if let Some(reveal) = preview_jump { cx.defer(reveal); }'+$lf) -Before
+Write-IfDifferent $mousePath $mouse
 $itemsPath = 'crates/editor/src/items.rs'
 $items = Add-At (Read-Original $itemsPath) 'impl Item for Editor {' ($lf + (Get-Content "$PSScriptRoot/src/typst_drop.rs.inc" -Raw) + $lf)
 # Tinymist 0.15 uses Rust unit arguments for these two DAP requests.
@@ -188,14 +198,25 @@ $anchor = '    let request = request.clone();'+$lf+'    if request.external {'
 $pos = $items.IndexOf($anchor, [StringComparison]::Ordinal)
 if ($pos -lt 0 -or $pos -ne $items.LastIndexOf($anchor, [StringComparison]::Ordinal)) { throw 'Unexpected showDocument handler' }
 Write-IfDifferent $itemsPath ($items.Replace($anchor, $hook+$lf+'    if request.external {'))
+# Register Vez alongside built-in settings for JSON completion and live reload.
+$fallible = 'crates/settings_content/src/fallible_options.rs'
+Write-IfDifferent $fallible (Add-At (Read-Original $fallible) 'fn recover_deserialization_error(' 'pub(crate) ' -Before)
+Write-IfDifferent 'crates/settings_content/src/vez_folder.rs' (Get-Content "$PSScriptRoot/src/vez_folder.rs" -Raw)
+$content = 'crates/settings_content/src/settings_content.rs'
+$body = Add-At (Read-Original $content) 'mod workspace;' ($lf+'mod vez_settings;'+$lf+'pub use vez_settings::*;')
+$body = Add-At $body 'pub struct SettingsContent {' ($lf+'    /// Vez editor and document preferences.'+$lf+'    pub vez: Option<Box<VezSettings>>,')
+$body = Add-At $body '        call_hierarchy, command_palette, file_finder,' ' vez,'
+Write-IfDifferent $content $body
+Write-IfDifferent 'crates/settings_content/src/vez_settings.rs' (Get-Content "$PSScriptRoot/src/vez_settings.rs" -Raw)
 $settings='crates/settings_ui/src'
-foreach($name in 'typst_features.rs','preview_options.rs','pdf_export.rs'){
+foreach($name in 'typst_features.rs','preview_options.rs','pdf_export.rs','setting_help.rs'){
     if(Test-Path -LiteralPath "$Source/$settings/$name"){throw 'Unexpected settings module'}
     Write-IfDifferent "$settings/$name" (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
 }
 # Localize labels at display time. Menu identities, action names, settings
 # paths, workspace names and the contents of the editor stay unchanged.
 $ui='crates/ui/src'
+Write-IfDifferent "$ui/vez_folder.rs" (Get-Content "$PSScriptRoot/src/vez_folder.rs" -Raw)
 Write-IfDifferent "$ui/vez_i18n.rs" (Get-Content -LiteralPath "$PSScriptRoot/src/vez_i18n.rs" -Raw)
 Write-IfDifferent "$ui/ui.rs" (Add-At (Read-Original "$ui/ui.rs") 'pub mod prelude;' ($lf+'pub mod vez_i18n;'))
 $appMenu='crates/title_bar/src/application_menu.rs'

@@ -87,9 +87,9 @@ namespace TypstTools {
         }
         internal static string AfterExport(string ext,string target,bool multiple){
             if(ext!="pdf"&&ext!="png"&&ext!="svg")return null;
-            string key=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZedTypst","features","open-"+ext);
-            string action=File.Exists(key)?File.ReadAllText(key):"";
-            if(action==""&&ext=="pdf"&&!multiple)action=Writing.Confirm("Open the exported PDF in Vez?")?"vez":"save";
+            string action=Environment.GetEnvironmentVariable("VEZ_AFTER_"+ext.ToUpperInvariant());
+            if((String.IsNullOrEmpty(action)||action=="ask")&&ext=="pdf"&&!multiple)
+                action=Writing.Confirm("Open the exported PDF in Vez?")?"vez":"save";
             if(action=="system"||multiple&&action=="vez"){
                 Process.Start(new ProcessStartInfo(target){UseShellExecute=true});return null;
             }

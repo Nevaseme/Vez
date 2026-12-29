@@ -86,11 +86,8 @@ for fn in ("editor-sources.zip","dependency-sources.zip"):
         require(z.testzip() is None,"Damaged "+fn)
         if fn.startswith("editor"):
             require(hashlib.sha256(z.read("editor/Cargo.lock")).hexdigest()==build["cargoLockSha256"],"Lock mismatch")
-            modules=["editor/crates/zed/src/"+f for f in editor.PREVIEW_MODULES]
-            modules+=["editor/crates/settings_ui/src/"+f for f in ("typst_features.rs","preview_options.rs","pdf_export.rs")]
-            modules+=["editor/crates/ui/src/vez_i18n.rs"]
-            modules+=["editor/crates/markdown/src/"+f for f in ("markdown_math.rs","math_delimiters.rs","math_raster.rs")]
-            for name in modules:
+            for module in editor.EDITOR_MODULES:
+                name="editor/"+module
                 require(name in z.namelist(),"Missing preview source")
                 require(z.read(name).replace(b"\r\n",b"\n")== (root/"src"/Path(name).name).read_bytes().replace(b"\r\n",b"\n"),"Rebuild the editor after changing preview sources")
     shutil.copyfile(core/fn,dest/fn)

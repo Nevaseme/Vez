@@ -341,6 +341,8 @@ pub fn japanese(text: &str) -> Option<&'static str> {
         "Go to page (Ctrl+G)" => "ページに移動（Ctrl+G）",
         "Find (Ctrl+F)" => "検索（Ctrl+F）",
         "Follow the source cursor" => "原稿のカーソルに追従",
+        "Pause following" => "追従を停止",
+        "Return to cursor and resume following" => "カーソル位置に戻って追従を再開",
         "Show cursor once" => "現在のカーソル位置を表示",
         "Export including unsaved edits" => "未保存の編集を含めて書き出す",
         "Export saved source files" => "保存した原稿を書き出す",
@@ -673,17 +675,21 @@ pub const SWITCHES: &[(&str, &str, &str, &str, &str, bool)] = &[
 static ENABLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn load_options(dir: Option<&std::path::Path>, legacy_counts: bool) {
-    let mut bits = 0;
-    for (i, &(_, _, key, _, _, default)) in SWITCHES.iter().enumerate() {
-        let on = dir
-            .and_then(|d| std::fs::read(d.join(key)).ok())
+    set_options(|key, default| {
+        dir.and_then(|d| std::fs::read(d.join(key)).ok())
             .and_then(|v| match v.as_slice() {
                 b"on" => Some(true),
                 b"off" => Some(false),
                 _ => None,
             })
-            .unwrap_or(default || legacy_counts && matches!(key, "characters" | "words" | "pages"));
-        if on {
+            .unwrap_or(default || legacy_counts && matches!(key, "characters" | "words" | "pages"))
+    });
+}
+
+pub fn set_options(mut enabled: impl FnMut(&str, bool) -> bool) {
+    let mut bits = 0;
+    for (i, &(_, _, key, _, _, default)) in SWITCHES.iter().enumerate() {
+        if enabled(key, default) {
             bits |= 1u64 << i;
         }
     }
@@ -729,27 +735,21 @@ fn input_switches_and_legacy_counts() {
     std::fs::remove_dir(dir).unwrap();
 }
 
-pub fn valid_folder(name: &str) -> bool {
-    name.len() < 256
-        && (name.is_empty()
-            || name.split('/').all(|s| {
-                !s.is_empty()
-                    && s == s.trim()
-                    && !s.ends_with('.')
-                    && !s.contains([':', '\\', '"', '<', '>', '|', '*', '?', '$'])
-                    && !s.chars().any(char::is_control)
-            }))
+#[path = "vez_folder.rs"]
+mod folder;
+pub use folder::valid_folder;
+static IMAGE_FOLDER: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn set_image_folder(folder: String) {
+    *IMAGE_FOLDER.write().unwrap() = if valid_folder(&folder) {
+        folder
+    } else {
+        String::new()
+    };
 }
+
 pub fn image_folder() -> String {
-    std::env::var_os("LOCALAPPDATA")
-        .and_then(|d| {
-            std::fs::read_to_string(
-                std::path::PathBuf::from(d).join("ZedTypst/features/image-folder"),
-            )
-            .ok()
-        })
-        .filter(|s| valid_folder(s))
-        .unwrap_or_default()
+    IMAGE_FOLDER.read().unwrap().clone()
 }
 #[test]
 fn folder_rules() {

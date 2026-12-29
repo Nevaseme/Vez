@@ -604,6 +604,10 @@ pub enum CursorSync {
 }
 
 impl CursorSync {
+    pub fn allowed(self, following: bool, click_only: bool) -> bool {
+        self == Self::Reveal || (following && (self == Self::Click || !click_only))
+    }
+
     // Each mouse selection gets a fresh ID, even at the same offset. Drags
     // keep it. A click inside selected text may have no separate End event.
     pub fn selection<T: Eq>(
@@ -2248,6 +2252,19 @@ mod tests {
         assert_eq!(parse_jump(msg, 7), Some((8, 2., 17.)));
         assert_eq!(parse_jump(msg, 0), Some((1, 11., 20.)));
         assert_eq!(parse_jump(msg, 11), Some((11, 6., 12.)));
+    }
+
+    #[test]
+    fn paused_preview_accepts_only_explicit_jumps() {
+        use CursorSync::*;
+        for click_only in [false, true] {
+            assert!(!Follow.allowed(false, click_only));
+            assert!(!Click.allowed(false, click_only));
+            assert!(Reveal.allowed(false, click_only));
+            assert!(Reveal.allowed(true, click_only));
+            assert!(Click.allowed(true, click_only));
+            assert_eq!(Follow.allowed(true, click_only), !click_only);
+        }
     }
 
     #[test]

@@ -84,9 +84,11 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
-    let features = Features::load();
-    ui::vez_i18n::set_enabled(features.japanese_ui);
-    cx.set_global(features);
+    Features::init(cx);
+    let features = *cx.global::<Features>();
+    cx.set_global(editor::hover_popover::PreviewDoubleClick(
+        source_double_click,
+    ));
     cx.set_global(CompileObservers::default());
     cx.set_global(CompilationChanged);
     cx.set_global(DocumentPins::default());
@@ -367,6 +369,41 @@ fn path_of(buffer: &Entity<Buffer>, cx: &App) -> Option<PathBuf> {
     path.extension()?
         .eq_ignore_ascii_case("typ")
         .then_some(path)
+}
+
+fn source_double_click(editor: &Editor, cx: &Context<Editor>) -> Option<Box<dyn FnOnce(&mut App)>> {
+    use settings::VezDoubleClick;
+    let action = cx.global::<Features>().source_double_click;
+    if action == VezDoubleClick::SelectWord {
+        return None;
+    }
+    path_of(&editor.buffer().read(cx).as_singleton()?, cx)?;
+    let clicked = cx.weak_entity();
+    let preview = editor
+        .workspace()?
+        .read(cx)
+        .items_of_type::<Preview>(cx)
+        .find(|item| {
+            let p = item.read(cx);
+            p.mode == Mode::Live
+                && p.session.is_some()
+                && p.editor == clicked
+                && p.live
+                    .as_ref()
+                    .is_some_and(|view| view.read(cx).can_reveal())
+        })?;
+    Some(Box::new(move |cx| {
+        preview.update(cx, |p, cx| {
+            if p.editor != clicked || p.mode != Mode::Live {
+                return;
+            }
+            if action == VezDoubleClick::ResumeFollow && !p.follow {
+                p.toggle(cx);
+            } else {
+                p.sync_cursor(CursorSync::Reveal, cx);
+            }
+        });
+    }))
 }
 
 fn source(editor: &Entity<Editor>, cx: &App) -> Option<Entity<Buffer>> {
@@ -903,11 +940,12 @@ impl Preview {
         self.sync_cursor(CursorSync::Follow, cx);
     }
     fn sync_cursor(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
-        self.sync_task = None;
-        let automatic = sync == CursorSync::Follow;
-        if automatic && self.preferences.click_only {
+        // While stopped, edits must neither schedule a jump nor cancel an
+        // explicit one-shot reveal still waiting for a page.
+        if !sync.allowed(self.follow, self.preferences.click_only) {
             return;
         }
+        let automatic = sync == CursorSync::Follow;
         if self.mode != Mode::Live
             || !self.live.as_ref().is_some_and(|v| v.read(cx).visible())
             || automatic
@@ -917,11 +955,7 @@ impl Preview {
         {
             return;
         }
-        let Some(session) = self
-            .session
-            .clone()
-            .filter(|_| self.follow || sync == CursorSync::Reveal)
-        else {
+        let Some(session) = self.session.clone() else {
             return;
         };
         // Consecutive misses on a secondary document still get a final
@@ -1185,6 +1219,7 @@ impl Preview {
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
         self.follow = !self.follow;
+        self.sync_task = None;
         cx.emit(());
         if let Some(view) = &self.live {
             view.update(cx, |v, cx| {
@@ -1192,7 +1227,9 @@ impl Preview {
                 cx.notify();
             });
         }
-        self.schedule_sync(cx);
+        if self.follow {
+            self.sync_cursor(CursorSync::Reveal, cx);
+        }
         cx.notify();
     }
 

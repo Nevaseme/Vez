@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::{fs, io, path::Path};
+use std::path::Path;
+#[cfg(test)]
+use std::{fs, io};
 
 #[derive(Clone, Copy)]
 pub enum Feature {
@@ -9,6 +11,7 @@ pub enum Feature {
     Draft,
     LowRam,
     ClickOnly,
+    PauseOnScroll,
     Follow,
     CursorRing,
     SaveOnly,
@@ -25,6 +28,7 @@ impl Feature {
             Self::EditPdf => "edit-pdf.on",
             Self::Draft => "draft.off",
             Self::LowRam => "low-ram.off",
+            Self::PauseOnScroll => "pause-on-scroll",
             Self::ClickOnly => "click-only.on",
             Self::Follow => "follow.off",
             Self::CursorRing => "cursor.off",
@@ -37,7 +41,7 @@ impl Feature {
 
     // Previous releases only recorded opt-outs. Neither an absent marker
     // nor a legacy edit-pdf.off grants permission to edit the source.
-    fn default_on(self) -> bool {
+    pub fn default_on(self) -> bool {
         !matches!(
             self,
             Self::JapaneseUi
@@ -54,6 +58,7 @@ impl Feature {
         self.default_on() != dir.is_some_and(|d| d.join(self.marker()).is_file())
     }
 
+    #[cfg(test)]
     pub fn save(self, dir: &Path, enabled: bool) -> io::Result<()> {
         let file = dir.join(self.marker());
         if enabled == self.default_on() {

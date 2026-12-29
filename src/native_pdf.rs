@@ -342,7 +342,7 @@ impl Live {
         if page > 0 && page <= self.layout.total {
             self.history.record(self.layout.bookmark());
             self.layout.jump(page - 1, 0., 0.);
-            self.scrolled(cx);
+            self.navigated(cx);
         }
     }
 }
@@ -725,7 +725,7 @@ impl Live {
             {
                 self.history.record(self.layout.bookmark());
                 self.layout.jump(p, 0., 0.);
-                self.scrolled(cx);
+                self.navigated(cx);
             } else if let Ok(url) = url::Url::parse(link)
                 && matches!(url.scheme(), "http" | "https")
                 && url.host_str().is_some()
@@ -958,7 +958,7 @@ impl Live {
         self.reading.selection = Some((p, a, b));
         self.history.record(self.layout.bookmark());
         self.layout.jump(p, x, y);
-        self.scrolled(cx);
+        self.navigated(cx);
     }
     fn submit(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.reading.saving {
@@ -983,7 +983,7 @@ impl Live {
             self.history.record(self.layout.bookmark());
             self.reading.dismiss();
             self.layout.y = self.layout.top(page - 1);
-            self.scrolled(cx);
+            self.navigated(cx);
             return;
         }
         if let Some(find) = &mut self.reading.find {

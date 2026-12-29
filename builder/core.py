@@ -28,6 +28,19 @@ PREVIEW_MODULES = (
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "native_pdf.rs",
     "pdf_reader.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
 )
+# Untracked modules copied into the Zed checkout. Packaging and source
+# verification must use the same list, including shared files in two crates.
+EDITOR_MODULES = tuple(
+    f"crates/{crate}/src/{name}"
+    for crate, names in (
+        ("zed", PREVIEW_MODULES),
+        ("settings_content", ("vez_settings.rs", "vez_folder.rs")),
+        ("settings_ui", ("typst_features.rs", "preview_options.rs", "pdf_export.rs", "setting_help.rs")),
+        ("ui", ("vez_i18n.rs", "vez_folder.rs")),
+        ("markdown", ("markdown_math.rs", "math_delimiters.rs", "math_raster.rs")),
+    )
+    for name in names
+)
 EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",

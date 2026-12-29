@@ -17,6 +17,13 @@ COMMIT = "a" * 40
 TAG = "v1.33.0-r123"
 
 
+class SourceBundle(unittest.TestCase):
+    def test_added_rust_sources_are_packaged(self):
+        names = {Path(path).name for path in core.EDITOR_MODULES}
+        self.assertEqual(names, {p.name for p in (core.ROOT / "src").glob("*.rs")})
+        self.assertEqual(len(core.EDITOR_MODULES), len(set(core.EDITOR_MODULES)))
+
+
 class Routing(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
