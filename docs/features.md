@@ -127,6 +127,20 @@ Drag up to 32 files from the same project onto a writable Typst editor. PNG, JPE
 
 For a small table choose **… → Insert table**. Import CSV or paste tab-separated cells. For a table you intend to reopen, use **… → Edit table**. Set the header, alignment, rules, fill, merged cells, caption and label. Keep the generated block intact. **… → Insert image** inserts an optimized copy and leaves the original in place.
 
+<a id="arrange"></a>
+### Paste cells and arrange figures
+
+1. Copy a range in Excel or Google Sheets. Press **Ctrl+V** on an empty line in a saved `.typ` file. Two columns of measurements become a `#table(columns: 2, …)`. The table contains the displayed values. Formulas, formatting and a connection to the spreadsheet are not copied.
+2. To correct a value, edit the quoted text in `#text("12.3")`. To add rows or columns, put the cursor in the table and choose **… → Edit table** in the preview. After adding styles, reopen the table in that dialog for further changes. Edit cells containing custom expressions directly in the source.
+3. Open the main document with **F8**. In Live, choose **… → Arrange figures and tables…**. Drag inside a frame to move it, or drag the bottom right handle to resize proportionally. Release to update the source. Choose **Done** to resume normal clicks.
+
+Moving a figure uses `move` and keeps its place in the text. Hold **Alt** as you release to switch to `place`, which reserves no space. Repeat to switch back. Check for overlaps after either operation. Double-click a figure in layout mode to remove the transform Vez added. To undo just the last change, press **Ctrl+Z** in the source.
+
+Charts paste as `#image` when the clipboard includes a supported image. To change data, edit the spreadsheet and paste again or use [Research tools](#research) to regenerate the chart. If Vez cannot recognize a spreadsheet range, choose **… → Edit table → 貼り付け**.
+
+Layout mode works with single-page `#figure`, `#table` and `#image` calls in the main document. For a custom function, select the entire call such as `#myplot(data)` before starting. Shared definitions and included files are left alone. To see the contents as you drag, turn on **Show figure contents while dragging** in [settings](settings.md#writing).
+
+
 <a id="tools"></a>
 ## Writing tools
 

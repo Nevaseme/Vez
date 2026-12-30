@@ -188,6 +188,8 @@ impl gpui::Global for PreviewDoubleClick {}
 
 pub struct DoiPaste(pub fn(&crate::Editor, &str, &mut gpui::Window, &mut gpui::Context<crate::Editor>));
 impl gpui::Global for DoiPaste {}
+pub struct SheetPaste(pub fn(&mut crate::Editor, &str, bool, &mut gpui::Context<crate::Editor>) -> Option<String>, pub fn(&[u8]) -> std::io::Result<Vec<u8>>);
+impl gpui::Global for SheetPaste {}
 
 '@
 $hover = Add-At $hover ("#[derive(Default)]"+$lf+"pub struct HoverState {") ($bridge+$lf) -Before
@@ -215,6 +217,18 @@ $unitArgs='        let serialized_arguments = if matches!(R::COMMAND, "configura
 Write-IfDifferent $dapClient (Add-At (Read-Original $dapClient) '        let serialized_arguments = serde_json::to_value(arguments)?;' ($lf+$unitArgs))
 $clipboardName = 'crates/editor/src/clipboard.rs'
 $clipboard = Read-Original $clipboardName
+$sheetHook = @'
+            if let Some(entry) = item.entries().iter().find_map(|entry| match entry {
+                ClipboardEntry::String(s) => Some(s),
+                _ => None,
+            }) && let Some(hook) = cx.try_global::<crate::hover_popover::SheetPaste>().map(|h|h.0)
+                && let Some(code) = hook(self, entry.text(), item.entries().iter().any(|e|matches!(e,ClipboardEntry::Image(_))), cx)
+            {
+                self.insert(&code, window, cx);
+                return;
+            }
+'@
+$clipboard = Add-At $clipboard '            self.paste_item(&item, window, cx);' ($sheetHook+$lf) -Before
 $clipboard = Add-At $clipboard '            let is_markdown = {' ((Get-Content "$PSScriptRoot/src/typst_paste.rs.inc" -Raw) + $lf) -Before
 $doiHook = @'
         // Keep normal paste and undo, including when lookup fails.

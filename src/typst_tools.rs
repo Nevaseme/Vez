@@ -266,6 +266,7 @@ writing_actions! {
     FixSelection => "fix",
     ConvertLatexMath => "math",
     EditTable => "grid",
+    ArrangeFigures => "arrange",
     PasteFigure => "paste",
     Review => "review",
     SpellCheck => "spell",
@@ -346,11 +347,7 @@ fn init_chemistry(cx: &mut App) {
             return;
         }
         if let Some(registry) = snippet_provider::SnippetRegistry::try_global(cx) {
-            let body = if enabled {
-                chemistry::snippets()
-            } else {
-                "{}"
-            };
+            let body = if enabled { chemistry::snippets() } else { "{}" };
             if registry
                 .register_snippets(std::path::Path::new("vez/typst.json"), body)
                 .log_err()
@@ -423,6 +420,40 @@ fn import_chemistry(editor: &Editor, cx: &mut Context<Editor>) {
     }
 }
 
+fn sheet_paste(
+    editor: &mut Editor,
+    raw: &str,
+    has_image: bool,
+    cx: &mut Context<Editor>,
+) -> Option<String> {
+    let cells = raw.contains(['\t', '\n', '\r']);
+    if (!cells && !has_image)
+        || raw.is_empty()
+        || raw.len() > 1024 * 1024
+        || editor.selections.count() != 1
+        || editor.read_only(cx)
+    {
+        return None;
+    }
+    let buffer = editor.buffer().read(cx).as_singleton()?;
+    path_of(&buffer, cx)?;
+    if buffer.read(cx).len() > 8 * 1024 * 1024 || !figures::from_sheet() {
+        return None;
+    }
+    if !cells || !ui::vez_i18n::option("paste-tables") {
+        return has_image.then(|| raw.to_string());
+    }
+    let snap = editor.display_snapshot(cx);
+    let range = editor
+        .selections
+        .newest::<editor::MultiBufferOffset>(&snap)
+        .range();
+    if !range.is_empty() || !figures::blank_markup(&buffer.read(cx).text(), range.start.0) {
+        return Some(raw.to_string());
+    }
+    Some(figures::table(raw).unwrap_or_else(|| raw.to_string()))
+}
+
 fn doi_paste(editor: &Editor, text: &str, window: &mut Window, cx: &mut Context<Editor>) {
     if text.len() <= 512 && text.starts_with('#') && chemistry::candidate(text).is_some() {
         let weak = cx.weak_entity();
@@ -487,6 +518,73 @@ fn writing_command(
     win: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    if mode == "arrange" {
+        let result = (|| -> Result<()> {
+            let preview = ws
+                .items_of_type::<Preview>(cx)
+                .find(|p| {
+                    let p = p.read(cx);
+                    p.mode == Mode::Live
+                        && p.live.as_ref().is_some_and(|v| v.read(cx).can_reveal())
+                        && ed
+                            .as_ref()
+                            .is_none_or(|e| source(e, cx).as_ref() == Some(&p.root))
+                })
+                .context(if ui::vez_i18n::enabled() {
+                    "親原稿の Live プレビューを開いてください。"
+                } else {
+                    "Open the main document in Live preview first."
+                })?;
+            let p = preview.read(cx);
+            let live = p.live.clone().context("No preview")?;
+            let buffer = p.root.clone();
+            let editor = ed
+                .or_else(|| p.root_editor(cx))
+                .context("Open the main source tab first.")?;
+            let file = path_of(&buffer, cx).context("Save the Typst file first.")?;
+            ensure!(
+                !p.preferences.save_only || !buffer.read(cx).is_dirty(),
+                "Save the file to refresh the save-only preview first."
+            );
+            ensure!(
+                !editor.read(cx).read_only(cx) && buffer.read(cx).len() <= 8 * 1024 * 1024,
+                "Use an editable document up to 8 MiB."
+            );
+            let root = workspace_root(ws.project(), &file, cx)?;
+            ensure!(
+                !ws.project()
+                    .read(cx)
+                    .opened_buffers(cx)
+                    .into_iter()
+                    .any(|b| b != buffer
+                        && b.read(cx).is_dirty()
+                        && path_of(&b, cx).is_some_and(|f| f.starts_with(&root))),
+                "Save changes in other Typst files first."
+            );
+            let options =
+                json!({"file":file,"root":root,"compiler":compiler_options(ws.project(),&file,cx)});
+            let sel = editor.update(cx, |e, cx| {
+                let snap = e.display_snapshot(cx);
+                e.selections
+                    .newest::<editor::MultiBufferOffset>(&snap)
+                    .range()
+            });
+            live.update(cx, |v, cx| {
+                v.arrange(
+                    editor.downgrade(),
+                    buffer,
+                    options,
+                    sel.start.0..sel.end.0,
+                    cx,
+                )
+            });
+            Ok(())
+        })();
+        if let Err(error) = result {
+            ws.show_error(error, cx);
+        }
+        return;
+    }
     run_writing(ws, ed, mode, None, win, cx);
 }
 
@@ -507,7 +605,14 @@ fn run_writing(
     {
         return;
     }
-    const RESEARCH: [&str; 6] = ["plots", "regression", "algebra", "diagrams", "crystals", "spectra"];
+    const RESEARCH: [&str; 6] = [
+        "plots",
+        "regression",
+        "algebra",
+        "diagrams",
+        "crystals",
+        "spectra",
+    ];
     let mut discovery = None;
     let mut preferred = None;
     let detached = matches!(mode, "new" | "reader" | "reader-alternate" | "font-dir");
@@ -817,7 +922,9 @@ fn run_writing(
                     .filter_map(|key| reply["research"][key].as_bool().map(|v| (key, v)))
                     .collect::<Vec<_>>();
                 if !changes.is_empty() {
-                    ws.update(cx, |_, cx| settings_ui::typst_features::set_research(changes, cx))?;
+                    ws.update(cx, |_, cx| {
+                        settings_ui::typst_features::set_research(changes, cx)
+                    })?;
                 }
             }
             if matches!(mode, "chemistry" | "writing")
@@ -1176,7 +1283,7 @@ impl Preview {
         win.defer(cx, move |win, cx| {
             let Some(view) = origin.upgrade() else { return };
             let preview = view.read(cx);
-            let editor = if matches!(kind, "outline" | "export-pdf") {
+            let editor = if matches!(kind, "outline" | "export-pdf" | "writing-arrange") {
                 preview.root_editor(cx).or_else(|| preview.editor.upgrade())
             } else {
                 preview.editor.upgrade()
@@ -1538,10 +1645,14 @@ impl Preview {
                             ("check", "Check document"),
                             ("table", "Insert table"),
                             ("writing-grid", "Edit table…"),
+                            ("writing-arrange", "Arrange figures and tables…"),
                             ("image", "Insert image"),
                             ("writing-cite", "Citations…"),
                             ("writing-writing", "Writing tools…"),
                         ] {
+                            if kind == "writing-arrange" && mode != Mode::Live {
+                                continue;
+                            }
                             if kind == "refs" && !ui::vez_i18n::option("panel") {
                                 continue;
                             }

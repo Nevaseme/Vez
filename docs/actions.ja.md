@@ -57,7 +57,8 @@
 | `vez::OpenPdfAlternate` | `vez: open pdf alternate` | `ctrl-alt-o` | 既定と逆の方法で PDF を開く。 | ファイルメニューの「PDFを別ウィンドウで開く」または「PDFをタブで開く」。 |
 | `vez::FixSelection` | `vez: fix selection` | — | 名前、括弧、ラベルなどの修正候補を出す。 | 対象にカーソルを置き「Fix at cursor」。 |
 | `vez::ConvertLatexMath` | `vez: convert latex math` | — | よく使う LaTeX 数式を Typst に変換する。 | 数式を選択し「Convert LaTeX math selection」。 |
-| `vez::EditTable` | `vez: edit table` | — | 表を作成・再編集する。 | 「… → 表を編集」。再編集時はこのツールで作った表にカーソルを置く。 |
+| `vez::ArrangeFigures` | `vez: arrange figures` | — | 図表を移動・拡縮し、原稿に反映する。 | 親原稿で F8 → Live の「… → [図表を配置](features.ja.md#arrange)」。枠内をドラッグして移動、右下で拡縮。 |
+| `vez::EditTable` | `vez: edit table` | — | 表を作成・再編集する。 | 「… → 表を編集」。再編集時はこのツールで作った表か、セルを貼り付けた表にカーソルを置く。 |
 | `vez::PasteFigure` | `vez: paste figure` | `ctrl-alt-v` | クリップボードの画像を保存し図として挿入する。 | 画像をコピーし「Paste image as figure」。 |
 | `vez::Review` | `vez: review` | — | コメントや修正案を付ける。 | 対象を選択し「Review comments and suggestions」。 |
 | `vez::SpellCheck` | `vez: spell check` | — | 綴りを確認する。 | 「Check spelling」で言語を選択。Windows の対応辞書が必要。 |

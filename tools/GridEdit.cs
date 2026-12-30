@@ -21,12 +21,20 @@ namespace TypstTools {
             if(name.Length==0&&id.Length==0)return code;
             return "#figure(\n  "+code.TrimStart('#')+(name.Length==0?"":",\n  caption: [#text("+Program.Literal(name)+")]")+"\n)"+(id.Length==0?"":" <"+id+">");
         }
-        internal string Source(){
+        internal string Source(bool plainCells=false){
             Program.Check(rows!=null&&rows.Count>0&&rows.Count<=Tables.MaxRows&&rows[0]!=null,"Invalid table.");
             int cols=rows[0].Length;
             Program.Check(cols>0&&cols<=Tables.MaxCols&&rows.Count*cols<=Tables.MaxCells&&rows.All(r=>r!=null&&r.Length==cols),"Invalid table size.");
             Program.Check(Regex.IsMatch(rule,@"^(0|0\.5|1|1\.5|2)$")&&Regex.IsMatch(fill,@"^(|[A-Fa-f0-9]{6})$")&&
                 new[]{"auto","left","center","right"}.Contains(align),"Invalid table style.");
+            // An unstyled sheet stays readable and editable without a sidecar
+            // or serialized copy, even after changing values in the grid.
+            if(plainCells && !header && rule=="0.5" && align=="auto" && fill=="" && caption=="" && label=="" && merges.Count==0){
+                var plain=new StringBuilder("#table(\n  columns: "+cols+",\n");
+                foreach(var row in rows)
+                    plain.Append("  "+String.Join(", ",row.Select(v=>"[#text("+Program.Literal(v??"")+")]"))+",\n");
+                return plain.Append(")").ToString();
+            }
             var skip=new bool[rows.Count,cols];var spans=new Dictionary<int,int[]>();
             foreach(var m in merges){
                 Program.Check(m.Length==4&&m[0]>=0&&m[1]>=0&&m[2]>=m[0]&&m[3]>=m[1]&&m[2]<rows.Count&&m[3]<cols&&
@@ -57,12 +65,45 @@ namespace TypstTools {
             Program.Check(state.Length<=1048576,"Use plain Insert table for large datasets.");
             return Start+Program.Hash(code)+" "+state+"\n"+code+"\n"+End;
         }
+        // A pasted table needs no duplicate copy of its data. Read only the
+        // literal subset we emit, leaving expressions and styles untouched.
+        static GridEdit Plain(string s,int cursor,out int a,out int b){
+            a=b=cursor;
+            const string marker="#table(";
+            int start=s.LastIndexOf(marker,Math.Min(s.Length-1,cursor+marker.Length-1),StringComparison.Ordinal);
+            if(start<0||start>cursor||cursor-start>2097152)return null;
+            var tail=new Regex(@"\n[ \t]*\)").Match(s,start,Math.Min(2097152,s.Length-start));
+            if(!tail.Success||cursor>tail.Index+tail.Length)return null;
+            var text=s.Substring(start,tail.Index-start);
+            var head=Regex.Match(text,@"^#table\(\n[ \t]*columns: *([1-9]\d{0,2}),\n");
+            if(!head.Success)return null;
+            int width=int.Parse(head.Groups[1].Value);
+            if(width>Tables.MaxCols)return null;
+            var rows=new List<string[]>();
+            var item=new Regex("\\G[ \\t\\n]+\\[#text\\((\"(?:[^\"\\\\\\r\\n]|\\\\[\"\\\\tn])*\")\\)\\],",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            int at=head.Length-1;
+            var json=Writing.Json;
+            while(at<text.Length){
+                if(rows.Count>=Tables.MaxRows||(rows.Count+1)*width>Tables.MaxCells)return null;
+                var row=new string[width];
+                for(int i=0;i<width;i++){
+                    var cell=item.Match(text,at);
+                    if(!cell.Success)return null;
+                    row[i]=json.Deserialize<string>(cell.Groups[1].Value);
+                    at+=cell.Length;
+                }
+                rows.Add(row);
+            }
+            if(rows.Count==0)return null;
+            a=start;b=tail.Index+tail.Length;
+            return new GridEdit{rows=rows,header=false};
+        }
         internal static GridEdit At(string s,int cursor,out int a,out int b){
             a=b=cursor;if(s.Length==0)return null;
-            int i=s.LastIndexOf(Start,Math.Min(cursor,s.Length-1),StringComparison.Ordinal);
-            if(i<0||(i>0&&s[i-1]!='\n'))return null;
+            int i=s.LastIndexOf(Start,Math.Min(cursor+Start.Length-1,s.Length-1),StringComparison.Ordinal);
+            if(i<0||(i>0&&s[i-1]!='\n'))return Plain(s,cursor,out a,out b);
             int j=s.IndexOf("\n"+End,i,StringComparison.Ordinal);
-            if(j>=0&&cursor>j+1+End.Length)return null;
+            if(j>=0&&cursor>j+1+End.Length)return Plain(s,cursor,out a,out b);
             int k=s.IndexOf('\n',i);Program.Check(j>k&&k>=0,"Incomplete Vez table.");
             var fields=s.Substring(i+Start.Length,k-i-Start.Length).Split(' ');
             Program.Check(fields.Length==2&&fields[0]==Program.Hash(s.Substring(k+1,j-k-1)),"Table source changed. Keep the hand edits or insert a new table.");
@@ -73,7 +114,10 @@ namespace TypstTools {
         internal static string Run(Writing w){
             int a,b;var model=At(w.text,w.start,out a,out b);
             if(model==null){
-                Program.Check(w.start==w.end,"Place the caret on a blank line or in a Vez table.");
+                int left=w.start==0?0:w.text.LastIndexOf('\n',w.start-1)+1;
+                int right=w.text.IndexOf('\n',w.start);
+                Program.Check(w.start==w.end && w.text.Substring(left,(right<0?w.text.Length:right)-left).Trim().Length==0,
+                    w.japanese?"表の中か空行にカーソルを置いてください。手書きの式を含む表は原稿で編集してください。":"Place the caret on a blank line or inside an editable table. Edit custom expressions in the source.");
                 model=new GridEdit();a=b=w.start;
             }
             using(var form=new TableForm(w.Dir,model)){

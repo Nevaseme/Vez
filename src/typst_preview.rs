@@ -30,6 +30,8 @@ mod chemistry;
 mod live_pages;
 #[path = "live_preview.rs"]
 mod live_preview;
+#[path = "figures.rs"]
+mod figures;
 #[path = "manuscript.rs"]
 mod manuscript;
 #[path = "preview_root.rs"]
@@ -122,6 +124,7 @@ pub fn init(cx: &mut App) {
         .on_action(|_: &OpenSettingsReference, cx| updates::open_manual("settings", cx));
     Features::init(cx);
     let features = *cx.global::<Features>();
+    cx.set_global(editor::hover_popover::SheetPaste(sheet_paste, figures::chart_png));
     cx.set_global(editor::hover_popover::DoiPaste(doi_paste));
     cx.set_global(editor::hover_popover::PreviewDoubleClick(
         source_double_click,

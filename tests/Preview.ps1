@@ -16,6 +16,7 @@ publish = false
 [lib]
 path = "preview.rs"
 [dependencies]
+image = {version = "0.25", default-features = false, features = ["bmp","png"]}
 anyhow = "1"
 base64 = "0.22"
 rayon = "1.8"
@@ -35,6 +36,7 @@ $deps
 #[path = "../../src/vez_i18n.rs"] mod vez_i18n;
 #[path = "../../src/update_schedule.rs"] mod update_schedule;
 #[path = "../../src/manuscript.rs"] mod manuscript;
+#[path = "../../src/figures.rs"] mod figures;
 #[path = "../../src/math_raster.rs"] mod raster;
 #[path = "../../src/math_delimiters.rs"] mod delimiters;
 #[path = "../../src/pdf_source.rs"] mod pdf_source;

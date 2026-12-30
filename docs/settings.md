@@ -64,6 +64,8 @@ Use a relative path such as `figures/plots`. Use forward slashes and omit `..`.
 | `vez.writing.image_folder` | string | `""` | — | Folder for pasted images, relative to the source or project root. An empty string uses the base folder itself. |
 | `vez.writing.template` | boolean | `true` | `true`, `false` | Offer templates when inserting a new Typst document. |
 | `vez.writing.paste_project` | boolean | `false` | `true`, `false` | Resolve the pasted image folder from the project root instead of the source folder. |
+| `vez.writing.paste_tables` | boolean | `true` | `true`, `false` | Convert spreadsheet ranges pasted on an empty line to editable Typst tables. |
+| `vez.writing.drag_contents` | boolean | `false` | `true`, `false` | Show figure contents inside the moving frame in Live preview. |
 | `vez.writing.paste` | boolean | `true` | `true`, `false` | Save pasted images and insert the corresponding Typst code. |
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | Insert Typst code when dropping a supported file onto the source. |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | Continue // comments on the next line when you press Enter. |

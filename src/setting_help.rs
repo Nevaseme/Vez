@@ -62,6 +62,14 @@ fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
             settings::VezWritingSettings::help("paste_project"),
             "画像の保存先を、原稿のあるフォルダーからプロジェクトのルート基準に変えます。",
         ),
+        "drag-contents" => (
+            settings::VezWritingSettings::help("drag_contents"),
+            "Live プレビューで図表を移動・拡縮するときに、枠の内側に図表の中身も表示します。",
+        ),
+        "paste-tables" => (
+            settings::VezWritingSettings::help("paste_tables"),
+            "空行に貼り付けた表計算のセル範囲を、編集できる Typst の表に変換します。",
+        ),
         "paste" => (
             settings::VezWritingSettings::help("paste"),
             "貼り付けた画像を保存し、原稿に画像を表示するコードを挿入します。",

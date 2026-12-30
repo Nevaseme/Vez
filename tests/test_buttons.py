@@ -18,7 +18,7 @@ BUTTON = re.compile(
 # Constructor IDs, including the keys of controls built in a loop. Count
 # duplicates as separate sites, e.g. the two independent "id" loops.
 SITES = {
-    "live_preview.rs": "typst-problem",
+    "live_preview.rs": "typst-problem finish-arrange",
     "native_pdf.rs": "edit-source prev-match commit close-field",
     "pdf_reader.rs": "pdf-dock key",
     "reference_view.rs": (
@@ -109,7 +109,7 @@ class Buttons(unittest.TestCase):
              "back forward browse prev goto next out actual in width page find "
              "note copy-notes embed-notes reload window"),
             ("typst_tools.rs", "kind, title",
-             "choose outline refs check table writing-grid image writing-cite writing-writing"),
+             "choose outline refs check table writing-grid writing-arrange image writing-cite writing-writing"),
             ("typst_tools.rs", "id, icon, number", "slide-prev slide-next"),
             ("typst_tools.rs", "id, icon, title, enabled, next", "back forward"),
             ("reference_view.rs", "key, title, action", "citations symbols"),
@@ -131,7 +131,8 @@ class Buttons(unittest.TestCase):
         ).split())
 
     def test_incomplete_coverage_fails(self):
-        sample = 'Button::new("typst-problem", name).on_click(handler)'
+        sample = ('Button::new("typst-problem", name).on_click(handler)'
+                  'Button::new("finish-arrange", name).on_click(handler)')
         check_sites(self, "live_preview.rs", sample)
         for broken in (sample + 'Button::new("untested", name).on_click(handler)',
                        sample.replace(".on_click(handler)", ""), ""):

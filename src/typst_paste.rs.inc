@@ -12,12 +12,17 @@
                 let base=if project {root.abs_path().to_path_buf()} else {folder.to_path_buf()};
                 let dir=ui::vez_i18n::image_folder();
                 let extension=image.format.extension().to_string();
+                let convert=cx.try_global::<crate::hover_popover::SheetPaste>().map(|h|h.1);
                 let data=image.bytes.clone();
                 let version=buffer.read(cx).version();
                 let anchors=self.selections.newest_anchor().clone();
                 let capture=buffer.clone();
                 let save=cx.background_spawn(async move {
                     use std::io::Write as _;
+                    let (data,extension)=if extension.eq_ignore_ascii_case("bmp") {
+                        let png=convert.ok_or_else(||std::io::Error::other("No chart converter"))?;
+                        (png(&data)?,String::from("png"))
+                    } else {(data,extension)};
                     let mut dest=base.canonicalize()?;
                     for name in dir.split('/').filter(|p|!p.is_empty()) {
                         dest.push(name);

@@ -57,7 +57,8 @@ This `keymap.json` example adds a one-time jump.
 | `vez::OpenPdfAlternate` | `vez: open pdf alternate` | `ctrl-alt-o` | Open a PDF in the opposite view. | File → Open PDF in Separate Window or Open PDF in Tab. |
 | `vez::FixSelection` | `vez: fix selection` | — | Suggest fixes for names, delimiters and labels. | Place the cursor at the problem. Writing tools → Fix at cursor. |
 | `vez::ConvertLatexMath` | `vez: convert latex math` | — | Convert common LaTeX math to Typst. | Select the formula. Writing tools → Convert LaTeX math selection. |
-| `vez::EditTable` | `vez: edit table` | — | Create or reopen an editable table. | … → Edit table. Put the cursor in a table made by this tool. |
+| `vez::ArrangeFigures` | `vez: arrange figures` | — | Move or resize figures in Live preview and update the source. | Open the main file with F8 → … → [Arrange figures and tables](features.md#arrange). Drag inside a frame or use the bottom right handle. |
+| `vez::EditTable` | `vez: edit table` | — | Create or reopen an editable table. | … → Edit table. Put the cursor inside a table made by this tool or pasted from a spreadsheet. |
 | `vez::PasteFigure` | `vez: paste figure` | `ctrl-alt-v` | Save a clipboard image and insert a figure. | Copy an image, then use Paste image as figure. |
 | `vez::Review` | `vez: review` | — | Attach a comment or propose a replacement. | Select a passage. Writing tools → Review comments and suggestions. |
 | `vez::SpellCheck` | `vez: spell check` | — | Check spelling in a supported language. | Writing tools → Check spelling. Requires a Windows dictionary. |

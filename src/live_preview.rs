@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, Weak, atomic::AtomicUsize};
 
 include!("native_pdf.rs");
+include!("arrange.rs");
 
 type Strips = Vec<pages::Strip<Arc<RenderImage>>>;
 type Rendered = (
@@ -290,6 +291,7 @@ pub(super) struct Live {
     failure: Option<SharedString>,
     issue: Option<LiveIssue>,
     drag: Option<f32>,
+    arrangement: Option<Box<Arrangement>>,
     reading: Reading,
     pdf: PdfWorker,
     restore_position: Option<pages::Bookmark>,
@@ -583,6 +585,7 @@ impl Live {
             failure: None,
             issue: None,
             drag: None,
+            arrangement: None,
             restore_position: None,
             history: Default::default(),
             last_bar: None,
@@ -598,6 +601,7 @@ impl Live {
         self.visible
     }
     pub(super) fn hide(&mut self) {
+        self.arrangement = None;
         self.pdf.invalidate();
         self.batch = None;
         self.prefetch = None;
@@ -633,6 +637,7 @@ impl Live {
         cx: &mut Context<Self>,
     ) -> bool {
         if !sync.allowed(self.follow, false)
+            || self.arrangement.is_some()
             || !self.visible
             || self.paused()
             || self.ready.get_mut().is_some()
@@ -1783,6 +1788,10 @@ impl Live {
             cx.stop_propagation();
             return;
         }
+        if self.arrangement.is_some() {
+            self.grab_figure(e, win, cx);
+            return;
+        }
         if self.reading.pending.is_none()
             && !self.paused()
             && let Some((index, x, y)) = self.layout.hit(x, y)
@@ -1910,6 +1919,12 @@ impl Live {
                     }
                 }
                 self.highlight(win, rect.index, origin, f32::from(area.size.width), p);
+                if let Some(a) = &self.arrangement
+                    && p.revision == self.revision
+                    && !self.paused()
+                {
+                    a.paint(win, origin, p, &rect, l, total_rows);
+                }
                 for (pos, radius, color) in self.marker.frames(now, l.width) {
                     let Some((x, y)) = l.cursor_on(rect.index, Some(pos)) else {
                         continue;
@@ -2024,6 +2039,9 @@ impl Render for Live {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, win, cx| {
+                if e.pressed_button == Some(MouseButton::Left) && v.arrangement.is_some() {
+                    v.move_figure(e.position, e.modifiers.alt, cx);
+                }
                 if e.pressed_button == Some(MouseButton::Left) && v.reading.anchor.is_some() {
                     v.interact(e.position, false, false, win, cx);
                 }
@@ -2042,12 +2060,20 @@ impl Render for Live {
                 MouseButton::Left,
                 cx.listener(|v, e: &gpui::MouseUpEvent, win, cx| {
                     v.drag = None;
-                    v.interact(e.position, true, e.modifiers.control, win, cx);
+                    if v.arrangement.is_some() {
+                        v.release_figure(e, cx);
+                    } else {
+                        v.interact(e.position, true, e.modifiers.control, win, cx);
+                    }
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|v, _, _, _| {
+                cx.listener(|v, _, _, cx| {
+                    if let Some(a) = &mut v.arrangement {
+                        a.drag = None;
+                        cx.notify();
+                    }
                     v.drag = None;
                     v.reading.anchor = None;
                 }),
@@ -2074,6 +2100,7 @@ impl Render for Live {
             self.session.is_some() && host.window_id() != Window::window_handle(window).window_id()
         });
         if floating.is_none()
+            && self.arrangement.is_none()
             && self.issue.is_none()
             && self.failure.is_none()
             && self.revision != 0
@@ -2081,6 +2108,41 @@ impl Render for Live {
             return self.with_controls(container, window, cx).into_any_element();
         }
         let mut body = v_flex().flex_1().min_h_0().w_full();
+        if let Some(a) = &self.arrangement {
+            let status = if let Some(d) = &a.drag {
+                let t = d.target;
+                format!(
+                    "{}   X {:+.2} mm    Y {:+.2} mm    {:.1}%",
+                    if t.overlay { "place" } else { "move" },
+                    t.x,
+                    t.y,
+                    t.percent
+                )
+            } else {
+                a.status.clone()
+            };
+            body = body.child(
+                h_flex()
+                    .px_2()
+                    .gap_2()
+                    .child(
+                        Button::new("finish-arrange", layout_text("Done", "完了")).on_click(
+                            cx.listener(|v, _, _, cx| {
+                                v.arrangement = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(status),
+                    ),
+            );
+        }
         if let Some((owner, _)) = floating {
             body = body.child(
                 h_flex()

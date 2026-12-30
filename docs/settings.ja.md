@@ -64,6 +64,8 @@
 | `vez.writing.image_folder` | string | `""` | — | 貼り付け画像の保存先を相対パスで指定します。空欄なら基準フォルダーの直下に保存します。 |
 | `vez.writing.template` | boolean | `true` | `true`, `false` | 新しい原稿を書くときにテンプレートを選べます。 |
 | `vez.writing.paste_project` | boolean | `false` | `true`, `false` | 画像の保存先を、原稿のあるフォルダーからプロジェクトのルート基準に変えます。 |
+| `vez.writing.paste_tables` | boolean | `true` | `true`, `false` | 空行に貼り付けた表計算のセル範囲を、編集できる Typst の表に変換します。 |
+| `vez.writing.drag_contents` | boolean | `false` | `true`, `false` | Live で図表をドラッグ中、枠内に図表の中身も表示します。 |
 | `vez.writing.paste` | boolean | `true` | `true`, `false` | 貼り付けた画像を保存し、原稿に画像を表示するコードを挿入します。 |
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | 対応するファイルを原稿にドロップすると、表示に必要なコードを挿入します。 |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | 行コメントの途中で Enter を押すと、次の行にも // を付けます。 |

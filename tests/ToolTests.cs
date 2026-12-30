@@ -8,6 +8,36 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        static void TestFigures(string root,string file) {
+            const string cells="#table(\n  columns: 2,\n  [#text(\"名前\")], [#text(\"値\")],\n  [#text(\"改\\n行\")], [#text(\"a\\\"b\")],\n)";
+            const string wrapper="#move(dx: 6.00mm, dy: 3.00mm)[#block(width: 50.00%)[#scale(50.00%, reflow: true, origin: top + left)[// vez-layout\n";
+            string manuscript="本文\n"+wrapper+cells+"\n]]]\n末尾";
+            int start,end;
+            var grid=GridEdit.At(manuscript,manuscript.IndexOf("名前"),out start,out end);
+            Assert(grid!=null&&grid.rows[1][0]=="改\n行"&&grid.rows[1][1]=="a\"b"&&!grid.header&&
+                manuscript.Substring(start,end-start)==cells,"pasted table can reopen inside layout");
+            Assert(grid.Source(true)==cells,"plain grid retains a single source of cell data");
+            Assert(GridEdit.At(cells.Replace("\n  ","\n    "),0,out start,out end)!=null,"reopen indented cells");
+            grid.rows[1][0]="updated";grid.rows.Add(new[]{"A","1"});
+            var edited=manuscript.Remove(start,end-start).Insert(start,grid.Source(true));
+            Assert(GridEdit.At(edited,edited.IndexOf("updated"),out start,out end).rows.Count==3,"edit placed grid");
+            Assert(GridEdit.At(cells.Replace("値","新しい値"),4,out start,out end).rows[0][1]=="新しい値","reopen hand-edited cell");
+            Assert(GridEdit.At(cells.Replace("\"名前\"","read(\"x\")"),4,out start,out end)==null,"leave computed cells alone");
+            string url="https://vez.invalid/abc/";
+            var w=new Writing{file=file,root=root,layoutToken="abc"};
+            w.text="#link(\""+url+"0\")[#image(\"sample.png\",width:100%)]\n#pagebreak()\n"+
+                wrapper+"#link(\""+url+"1\")[#image(\"sample.png\",width:100%)]\n]]]\n"+
+                "#place(dx: 5mm,dy: 40mm)[#link(\""+url+"2\")["+grid.Source()+"\n]]\n"+
+                "#link(\""+url+"3\")[#figure(rect(width:20mm,height:5mm),kind:image,caption:[Result]) <plot>]\nSee @plot.";
+            var before=File.ReadAllText(file);
+            var boxes=Writing.Json.Deserialize<float[][]>(w.Execute("arrange")).OrderBy(b=>b[0]).ToArray();
+            Assert(boxes.Length==4&&boxes[0][1]==0&&boxes[1][1]==1,"page and element mapping");
+            Assert(Math.Abs((boxes[1][4]-boxes[1][2])*2-(boxes[0][4]-boxes[0][2]))<0.1&&
+                Math.Abs(boxes[1][2]-boxes[0][2]-6*72/25.4)<0.1&&Math.Abs(boxes[1][3]-boxes[0][3]-3*72/25.4)<0.1,"move and resize in PDF");
+            w.text="#panic(\"test\")";
+            bool rejected=false;try{w.Execute("arrange");}catch(InvalidDataException){rejected=true;}
+            Assert(rejected&&File.ReadAllText(file)==before&&Directory.GetFiles(root,".vez-layout-*").Length==0,"cleanup after error");
+        }
         static void TestResearchFiles(){
             var dummy=new ToolPackage("https://example.invalid/test.zip",3,new string('0',64));
             var test=new ResearchTool("test","v-test","unused",dummy);
@@ -161,6 +191,7 @@ namespace TypstTools {
             var sample=Path.Combine(root,"generated.typ");
             Writing.Create(sample,revised+"\n\n"+String.Join("\n\n",new[]{@"\frac{a}{b}",@"\sqrt{x^2+y^2}",@"\int_0^1 x^2 \, dx"}.Select(t=>"$ "+Formula.Convert(t)+" $")));
             Assert(File.Exists(Manuscript.Compile(sample,root,false,true)),"table and math compilation");
+            TestFigures(root,sample);
             foreach(var kind in new[]{"実験レポート","卒業論文","Lab report","Report","Thesis","Slides"}){
                 string draft=Path.Combine(root,kind+".typ");Writing.Create(draft,Documents.Template(kind));
                 Assert(File.Exists(Manuscript.Compile(draft,root,false,true)),"template "+kind);

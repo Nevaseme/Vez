@@ -219,7 +219,7 @@ namespace TypstTools {
         string Code(){
             if(model==null)return Tables.Table(Values(),header.Checked);
             model.rows=Values();model.header=header.Checked;model.caption=title.Text;model.label=label.Text.Trim();
-            model.rule=stroke.Text;model.align=align.Text;return model.Source();
+            model.rule=stroke.Text;model.align=align.Text;return model.Source(true);
         }
     }
 

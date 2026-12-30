@@ -47,6 +47,7 @@ namespace TypstTools {
         public bool chemistryAtRoot {get;set;}
         public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
+        public string layoutToken {get;set;}
         public int[] diagnostics {get;set;}
         public long? elapsed {get;set;}
         public bool? checkFonts {get;set;}
@@ -268,6 +269,7 @@ namespace TypstTools {
             if(mode=="present"){Documents.Present(this);return null;}
             if(mode.StartsWith("tm-",StringComparison.Ordinal))return Tinymist.Run(this,mode);
             if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);
+            if(mode=="arrange")return NativePdf.FigureBounds(this);
             if(mode=="grid")return GridEdit.Run(this);
             if(mode=="paste")return GridEdit.Paste(this);
             throw new InvalidDataException("Unknown action");

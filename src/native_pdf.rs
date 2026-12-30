@@ -1095,6 +1095,11 @@ impl Live {
     }
     fn key(&mut self, event: &gpui::KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
+        if key.key == "escape" && self.arrangement.take().is_some() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match key.key.as_str() {
             "c" if key.modifiers.control && self.reading.field.is_none() => self.copy(cx),
             "g" if key.modifiers.control => self.enter_page(cx),
