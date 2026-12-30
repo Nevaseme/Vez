@@ -23,7 +23,7 @@ CORE = ("app/Zed.exe", "app/bin/zed.exe", "app/conpty.dll", "app/x64/OpenConsole
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
-    "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
+    "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "native_pdf.rs",
     "pdf_reader.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",

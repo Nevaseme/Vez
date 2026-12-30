@@ -74,6 +74,10 @@ fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
             settings::VezWritingSettings::help("comments"),
             "行コメントの途中で Enter を押すと、次の行にも // を付けます。",
         ),
+        "rdkit" => (
+            settings::VezWritingSettings::help("rdkit"),
+            "RDKit で構造式や分子の物性を計算します。追加ファイルの取得・削除は執筆ツール → 化学構造式・反応図 → RDKit から行えます。",
+        ),
         "chemistry" => (
             settings::VezWritingSettings::help("chemistry"),
             "信頼したTypst原稿で構造式の入力を補完し、必要な関数を自動でインポートします。",

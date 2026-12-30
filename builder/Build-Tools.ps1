@@ -9,6 +9,7 @@ $exe="$dir\TypstTools.exe"
 $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $opts=@('/nologo','/platform:x64','/target:exe','/optimize+','/codepage:65001',"/out:$exe",
     '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll')
+$opts+="/resource:$root\src\chemical_names.tsv,Vez.ChemicalNames","/resource:$root\tools\rdkit_worker.py,Vez.Rdkit"
 if($Test){$opts+='/define:TEST';$opts+="$root\tests\ToolTests.cs";$opts+="$root\tests\ButtonTests.cs"}
 $opts+='/reference:System.IO.Compression.dll','/reference:System.Net.Http.dll'
 $wpf=Join-Path (Split-Path $compiler) 'WPF'

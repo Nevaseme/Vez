@@ -142,6 +142,9 @@ namespace TypstTools {
                 using(var output=new StreamWriter(Console.OpenStandardOutput(),Utf8))output.Write(result);
                 return 0;
             }catch(Exception ex){
+#if TEST
+                Console.Error.WriteLine(ex);
+#endif
                 var message=ex.GetBaseException().Message;
                 if(interactive)MessageBox.Show(message,"Vez",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 using(var error=new StreamWriter(Console.OpenStandardError(),Utf8))error.Write(message);

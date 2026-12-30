@@ -135,7 +135,27 @@ namespace TypstTools {
             using(var f=new OutlineForm(w.file,w.root)){Open(f);Press(f,"見出しへ移動");Check(f.Result.Contains("paper.typ"),"Outline");}
             using(var f=new OutlineForm(w.file,w.root)){Open(f);Cancel(f);}
         }
-        static void ChemistryButtons(Writing w){
+        internal static void Run(string root,string pdf,string image){
+            // Pump a real WinForms loop. DoEvents alone uninstalls the UI
+            // synchronization context between dialogs on .NET Framework.
+            bool previous=Control.CheckForIllegalCrossThreadCalls;
+            Exception failure=null;
+            using(var loop=new ApplicationContext()){
+                EventHandler start=null;
+                start=(s,e)=>{
+                    Application.Idle-=start;
+                    try{RunButtons(root,pdf,image);}
+                    catch(Exception ex){failure=ex;}
+                    finally{loop.ExitThread();}
+                };
+                Control.CheckForIllegalCrossThreadCalls=true;
+                Application.Idle+=start;
+                try{Application.Run(loop);}
+                finally{Application.Idle-=start;Control.CheckForIllegalCrossThreadCalls=previous;}
+            }
+            if(failure!=null)throw new Exception("Tool controls",failure);
+        }
+        static void CheckChemistry(Writing w){
             var item=new Molecule{Input="CCO"};
             Func<Molecule,string,System.Threading.CancellationToken,byte[]> draw=(value,format,cancel)=>{
                 if(format=="svg")return Program.Utf8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
@@ -152,6 +172,15 @@ namespace TypstTools {
             };
             using(var f=new ChemistryForm(w,item,false){Render=draw}){
                 Open(f);
+                f.Input.Text="xylene";
+                Form.Next="Choose";Press(f,"Isomer…");
+                Check(f.Input.Text=="o-xylene","Select isomer");
+                f.Input.Text="ethanol";
+                f.Search=(name,token)=>System.Threading.Tasks.Task.FromResult(new[]{
+                    new ChemicalNames.Hit{CID=702,Title="Ethanol",SMILES="CCO",MolecularFormula="C2H6O"}});
+                Form.Next="Choose";Press(f,"PubChem…");
+                Check(f.Input.Text=="CCO","Confirm PubChem result");
+                Form.Next="Close";Press(f,"RDKit…");
                 f.Kind.SelectedIndex=3;
                 f.Input.Text="CCO>>CC=O";
                 wait(()=>((Button)f.AcceptButton).Enabled);
@@ -168,7 +197,41 @@ namespace TypstTools {
                 wait(()=>!f.Visible);
                 Check(f.Result.Contains("structure-"),"Replace with SVG");
             }
-            using(var f=new ChemistryForm(q,item,false){Render=draw}){Open(f);Cancel(f);}
+            using(var f=new ChemistryForm(q,item,false){Render=draw}){
+                Open(f);
+                f.Input.Text="キシレン";Form.Next="選択";Press(f,"異性体…");
+                Form.Next="閉じる";Press(f,"RDKit…");Cancel(f);
+            }
+            foreach(var source in new[]{w,q}){
+                bool ja=source.japanese,installed=false;
+                Func<RdkitForm> advanced=()=>new RdkitForm(source,item){
+                    Installed=()=>installed,HasFiles=()=>installed,
+                    Install=(report,token)=>{report(1);installed=true;},Remove=()=>installed=false,
+                    Evaluate=(smiles,color,token)=>new Rdkit.Result{
+                        png=Convert.ToBase64String(draw(item,"png",token)),svg=Convert.ToBase64String(draw(item,"svg",token)),
+                        fields=new[]{"C2H6O","46.069","46.04186","0.00","20.23","1","1",smiles}}
+                };
+                string run=ja?"計算":"Calculate",picture=ja?"SVG を挿入":"Insert SVG",table=ja?"表を挿入":"Insert table";
+                using(var f=advanced()){
+                    Open(f);Press(f,ja?"RDKit を追加…":"Install RDKit…");
+                    wait(()=>source.rdkit&&((Button)f.AcceptButton).Enabled);
+                    var check=All<CheckBox>(f).Single();check.Checked=false;
+                    Check(installed&&!source.rdkit&&!((Button)f.AcceptButton).Enabled,"Disable keeps packages");
+                    check.Checked=true;
+                    Check(((Button)f.AcceptButton).Enabled,"calculate after enabling");
+                    Press(f,run);wait(()=>All<Button>(f).Any(b=>b.Text==picture&&b.Enabled));
+                    Press(f,picture);Check(f.Result.Contains("structure-"),"RDKit SVG");
+                }
+                using(var f=advanced()){
+                    Open(f);Check(((Button)f.AcceptButton).Enabled,"calculate on reopen. installed "+installed+" enabled "+source.rdkit+" name "+item.Input);Press(f,run);wait(()=>All<Button>(f).Any(b=>b.Text==table&&b.Enabled));
+                    Press(f,table);Check(f.Result.Contains("C2H6O"),"RDKit table");
+                }
+                using(var f=advanced()){
+                    Open(f);Press(f,ja?"追加ファイルを削除…":"Remove files…");
+                    wait(()=>!source.rdkit);Check(!installed,"RDKit removal");
+                    Press(f,ja?"閉じる":"Close");
+                }
+            }
         }
         static void WritingButtons(Writing w,string pdf){
             string bib=Path.Combine(w.root,"refs.bib");
@@ -268,12 +331,12 @@ namespace TypstTools {
                 Check(rebuilt&&All<Button>(f).First().Enabled,"Recompile completion");
             }
         }
-        internal static void Run(string root,string pdf,string image){
+        static void RunButtons(string root,string pdf,string image){
             var folder=Directory.CreateDirectory(Path.Combine(root,"buttons")).FullName;
             var w=new Writing{root=folder,file=Path.Combine(folder,"paper.typ"),text="= Paper\n\nFirst paragraph."};
             File.WriteAllText(w.file,w.text);
             TablesAndImages(w,image);
-            ChemistryButtons(w);
+            CheckChemistry(w);
             WritingButtons(w,pdf);
             Spelling(w);
             Reading(pdf);

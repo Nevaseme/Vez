@@ -13,13 +13,36 @@ const FUNCTIONS: &[&str] = &[
     "molecule-grid",
 ];
 
-pub(super) const SNIPPETS: &str = r#"{
+const SNIPPETS: &str = r#"{
     "Molecule (SMILES)": {"prefix":"smiles","body":"smiles(\"${1:CCO}\")$0"},
     "Molecular formula (SMILES)": {"prefix":"mol-formula","body":"mol-formula(\"${1:CCO}\")$0"},
     "Molecular weight (g/mol)": {"prefix":"mol-weight","body":"mol-weight(\"${1:CCO}\")$0"},
     "Reaction scheme": {"prefix":"reaction","body":"reaction(mol(\"${1:CCO}\"), rxn-arrow(), mol(\"${2:CC=O}\"))$0"},
     "Molecule grid": {"prefix":"molecule-grid","body":"molecule-grid(columns: 2, ..(\"${1:CCO}\", \"${2:CC=O}\").map(s => mol(s, label: [#mol-formula(s) · #calc.round(mol-weight(s), digits: 2) g/mol])))$0"}
 }"#;
+
+// Expand a name into a standard Typst expression at completion time. No
+// dictionary lookup, translation or network request runs on each keystroke.
+pub(super) fn snippets() -> &'static str {
+    static JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JSON.get_or_init(|| {
+        let mut data: serde_json::Value =
+            serde_json::from_str(SNIPPETS).expect("chemistry snippets");
+        for line in include_str!("chemical_names.tsv").lines() {
+            let mut fields = line.split('\t');
+            let (Some(smiles), Some(ja), Some(en)) = (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let prefixes: Vec<_> = [ja, en].into_iter().chain(fields).collect();
+            data[format!("{en} ({ja})")] = serde_json::json!({
+                "prefix": prefixes,
+                "body": format!("smiles(\"{smiles}\")$0")
+            });
+        }
+        data.to_string()
+    })
+}
 
 fn names(function: &str) -> &'static [&'static str] {
     match function {
@@ -148,6 +171,31 @@ mod tests {
     #[test]
     fn portable_smiles_snippets() {
         let data: serde_json::Value = serde_json::from_str(SNIPPETS).unwrap();
+        let complete: serde_json::Value = serde_json::from_str(snippets()).unwrap();
+        let ethanol = &complete["ethanol (エタノール)"];
+        assert_eq!(ethanol["body"], "smiles(\"CCO\")$0");
+        for name in ["エタノール", "ethanol"] {
+            assert!(
+                ethanol["prefix"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == name)
+            );
+        }
+        for snippet in complete
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|v| v["prefix"].is_array())
+        {
+            let text = format!(
+                "#{}",
+                snippet["body"].as_str().unwrap().trim_end_matches("$0")
+            );
+            assert_eq!(candidate(&text), Some((0, "smiles")));
+            assert!(import(&text, 0, "smiles", true).unwrap().contains(PACKAGE));
+        }
         for v in data.as_object().unwrap().values() {
             let name = v["prefix"].as_str().unwrap();
             let input = format!("結果 🧪 #{}(\"CCO\")", name);

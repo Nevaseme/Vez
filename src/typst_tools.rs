@@ -338,16 +338,25 @@ fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
 }
 
 fn init_chemistry(cx: &mut App) {
-    let snippets = |cx: &App| {
+    let mut registered = None;
+    let mut snippets = move |cx: &App| {
+        let enabled = ui::vez_i18n::option("chemistry");
+        if registered == Some(enabled) {
+            return;
+        }
         if let Some(registry) = snippet_provider::SnippetRegistry::try_global(cx) {
-            let body = if ui::vez_i18n::option("chemistry") {
-                chemistry::SNIPPETS
+            let body = if enabled {
+                chemistry::snippets()
             } else {
                 "{}"
             };
-            registry
+            if registry
                 .register_snippets(std::path::Path::new("vez/typst.json"), body)
-                .log_err();
+                .log_err()
+                .is_some()
+            {
+                registered = Some(enabled);
+            }
         }
     };
     snippets(cx);
@@ -553,6 +562,7 @@ fn run_writing(
             payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
         }
         if matches!(mode, "writing" | "chemistry") {
+            payload["rdkit"] = json!(ui::vez_i18n::option("rdkit"));
             payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
             payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
         }
@@ -793,6 +803,13 @@ fn run_writing(
             }
             if reply.is_null() {
                 return anyhow::Ok(());
+            }
+            if matches!(mode, "chemistry" | "writing")
+                && let Some(enabled) = reply["rdkit"].as_bool()
+            {
+                ws.update(cx, |_, cx| {
+                    settings_ui::typst_features::set_rdkit(enabled, cx)
+                })?;
             }
             if let Some(folder) = reply["directory"].as_str() {
                 ws.update(cx, |_, cx| {

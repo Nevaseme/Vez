@@ -617,17 +617,25 @@ pub const SWITCHES: &[(&str, &str, &str, &str, &str, bool)] = &[
     (
         "Typing",
         "入力",
-        "chemistry",
-        "SMILES snippets and automatic imports",
-        "SMILES の入力補完と自動インポート",
-        true,
-    ),
-    (
-        "Typing",
-        "入力",
         "lists",
         "Continue lists",
         "箇条書きを継続",
+        true,
+    ),
+    (
+        "Research tools",
+        "研究ツール",
+        "rdkit",
+        "Advanced chemistry (RDKit)",
+        "高度な化学機能 (RDKit)",
+        false,
+    ),
+    (
+        "Research tools",
+        "研究ツール",
+        "chemistry",
+        "SMILES snippets and automatic imports",
+        "SMILES の入力補完と自動インポート",
         true,
     ),
     (

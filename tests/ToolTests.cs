@@ -8,8 +8,63 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        static void TestResearchFiles(){
+            var dummy=new ToolPackage("https://example.invalid/test.zip",3,new string('0',64));
+            var test=new ResearchTool("test","v-test","unused",dummy);
+            var t=System.Threading.CancellationToken.None;
+            bool failed=false;
+            try{
+                test.Install((a,path,c)=>{
+                    File.WriteAllBytes(path,new byte[]{1,2,3});
+                    return System.Threading.Tasks.Task.FromResult(true);
+                },i=>{},"",t);
+            }catch(InvalidDataException e){failed=e.Message.Contains("SHA-256");}
+            Assert(failed&&!test.AnyVersion,"reject corrupt tool archive");
+            failed=false;
+            try{
+                test.Install((a,path,c)=>{throw new IOException("offline");},i=>{},"",t);
+            }catch(IOException e){failed=e.Message=="offline";}
+            Assert(failed&&!Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(test.Folder)).Any(),"clean partial download");
+            using(var cancel=new System.Threading.CancellationTokenSource()){
+                cancel.Cancel();
+                try{
+                    test.Install((a,path,c)=>{throw new Exception("unexpected network");},i=>{},"",cancel.Token);
+                    throw new Exception("ignored cancellation");
+                }catch(OperationCanceledException){}
+            }
+            Directory.CreateDirectory(test.Folder);
+            string owned=Path.Combine(test.Folder,"test.txt"),other=Path.Combine(test.Folder,"other.typ");
+            string marker=Path.Combine(test.Folder,".vez-files");
+            File.WriteAllText(owned,"original",Program.Utf8);
+            File.WriteAllText(other,"kept",Program.Utf8);
+            File.WriteAllText(marker,"test/v-test\n"+Program.Hash("original")+" ../other.typ\n",Program.Utf8);
+            try{test.Remove();throw new Exception("accepted unsafe manifest");}catch(InvalidDataException){}
+            File.WriteAllText(marker,"test/v-test\n"+Program.Hash("original")+" test.txt\n",Program.Utf8);
+            File.WriteAllText(owned,"changed",Program.Utf8);
+            try{test.Remove();throw new Exception("removed unknown content");}catch(InvalidDataException){}
+            File.WriteAllText(owned,"original",Program.Utf8);
+            test.Remove();
+            Assert(File.ReadAllText(other)=="kept"&&!File.Exists(owned)&&!File.Exists(marker),"remove managed files only");
+        }
         static void ChemistryCases(string root){
+            TestResearchFiles();
             var w=new Writing{root=root,file=Path.Combine(root,"chemical.typ"),chemistryFolder="images"};
+            foreach(string alias in new[]{"エタノール","ETHANOL","ethyl alcohol","CCO"})
+                Assert(new Molecule{Input=alias}.Code()=="#smiles(\"CCO\")","name resolution");
+            Assert(Molecule.Parse("#mol-weight(\"酢酸\")").Code()=="#mol-weight(\"CC(=O)O\")","name in source");
+            Assert(new Molecule{Input="酢酸.エタノール>>酢酸エチル.水",Type=3}.Code()==
+                new Molecule{Input="CC(=O)O.CCO>>CC(=O)OCC.O",Type=3}.Code(),"reaction names");
+            string salt=new Molecule{Input="塩化ナトリウム>>塩化ナトリウム",Type=3}.Code();
+            Assert(Molecule.Parse(salt).Code()==salt,"multicomponent reaction round trip");
+            Assert(ChemicalNames.Choices("キシレン").Length==3&&ChemicalNames.Resolve("CO")=="CO","no formula guessing");
+            foreach(string name in new[]{"キシレン","propanol"}){
+                try{ChemicalNames.Resolve(name);throw new Exception("Isomer auto-selected");}catch(InvalidDataException){}
+            }
+            foreach(string text in new[]{"#read(\"paper\")","file/dir","a\nb",new string('c',121)}){
+                try{ChemicalNames.Query(text);throw new Exception("Submitted code");}catch(InvalidDataException){}
+            }
+            var hits=ChemicalNames.Parse(@"{""PropertyTable"":{""Properties"":[{""CID"":702,""Title"":""Ethanol"",""SMILES"":""CCO""},{""CID"":1,""Title"":""X"",""SMILES"":""#bad ""}]}}");
+            Assert(hits.Length==1&&hits[0].Label.Contains("702"),"safe PubChem results");
             var inputs=new[]{@"F/C=C\F","C1CCCCC1","[Na+].[Cl-]","CC(=O)O.CCO>>CC(=O)OCC.O","CCO\r\nCC(=O)O"};
             for(int i=0;i<inputs.Length;i++){
                 var m=new Molecule{Type=i,Input=inputs[i],Style=i==0?1:0,Colors=i==0,Equilibrium=i==3};

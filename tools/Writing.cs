@@ -42,6 +42,7 @@ namespace TypstTools {
     internal sealed class Writing {
         public string file,root,main;
         public string chemistryFolder {get;set;}
+        public bool rdkit {get;set;}
         public bool chemistryAtRoot {get;set;}
         public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
@@ -111,21 +112,22 @@ namespace TypstTools {
                 return f.ShowDialog()==DialogResult.OK?field.Text.Trim():null;
             }
         }
-        internal static string Pick(string title,IEnumerable<string> items){
-            using(var f=new Picker(title,items))return f.ShowDialog()==DialogResult.OK?f.Result:null;
+        internal static string Pick(string title,IEnumerable<string> items){return Pick(title,items,false);}
+        internal static string Pick(string title,IEnumerable<string> items,bool ja){
+            using(var f=new Picker(title,items,ja))return f.ShowDialog()==DialogResult.OK?f.Result:null;
         }
         internal sealed class Picker:ToolForm {
             readonly ListBox rows=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,HorizontalScrollbar=true};
-            public Picker(string title,IEnumerable<string> items):base(title){
+            public Picker(string title,IEnumerable<string> items,bool ja=false):base(title){
                 var all=items.ToArray();
                 var search=new TextBox{Width=360};
-                TopBar.Controls.Add(Caption("Filter"));TopBar.Controls.Add(search);Body.Controls.Add(rows);
+                TopBar.Controls.Add(Caption(ja?"絞り込み":"Filter"));TopBar.Controls.Add(search);Body.Controls.Add(rows);
                 Action filter=()=>{rows.BeginUpdate();rows.Items.Clear();
                     rows.Items.AddRange(all.Where(s=>s.IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0).ToArray());
                     if(rows.Items.Count>0)rows.SelectedIndex=0;rows.EndUpdate();};
                 search.TextChanged+=(s,e)=>filter();filter();Shown+=(s,e)=>search.Focus();
                 Action accept=()=>{if(rows.SelectedItem!=null)Done((string)rows.SelectedItem);};
-                AcceptButton=Add(Footer,"Choose",accept,true);rows.DoubleClick+=(s,e)=>accept();
+                AcceptButton=Add(Footer,ja?"選択":"Choose",accept,true);rows.DoubleClick+=(s,e)=>accept();
                 search.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Down)rows.Focus();};
             }
         }

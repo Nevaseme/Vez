@@ -1,0 +1,46 @@
+O	水	water
+O=O	酸素	oxygen
+N#N	窒素	nitrogen
+O=C=O	二酸化炭素	carbon dioxide
+N	アンモニア	ammonia
+C	メタン	methane
+CC	エタン	ethane
+CCC	プロパン	propane
+C=C	エチレン	ethylene	ethene	エテン
+C#C	アセチレン	acetylene	ethyne
+CC=C	プロピレン	propylene	propene	プロペン
+CCCCCC	ヘキサン	hexane	n-hexane	n-ヘキサン
+C1CCCCC1	シクロヘキサン	cyclohexane
+CO	メタノール	methanol	メチルアルコール
+CCO	エタノール	ethanol	エチルアルコール	ethyl alcohol
+CCCO	1-プロパノール	1-propanol	propan-1-ol
+CC(O)C	2-プロパノール	2-propanol	propan-2-ol	isopropanol	イソプロパノール
+OCCO	エチレングリコール	ethylene glycol
+OCC(O)CO	グリセリン	glycerol	glycerin	グリセロール
+C=O	ホルムアルデヒド	formaldehyde
+CC=O	アセトアルデヒド	acetaldehyde
+CC(=O)C	アセトン	acetone	propanone
+O=CO	ギ酸	formic acid	蟻酸
+CC(=O)O	酢酸	acetic acid	ethanoic acid
+CC(=O)OCC	酢酸エチル	ethyl acetate
+CCOCC	ジエチルエーテル	diethyl ether
+CC#N	アセトニトリル	acetonitrile
+CS(C)=O	ジメチルスルホキシド	dimethyl sulfoxide	DMSO
+C1CCOC1	テトラヒドロフラン	tetrahydrofuran	THF
+ClCCl	ジクロロメタン	dichloromethane
+ClC(Cl)Cl	クロロホルム	chloroform
+c1ccccc1	ベンゼン	benzene
+Cc1ccccc1	トルエン	toluene
+Cc1ccccc1C	o-キシレン	o-xylene	オルトキシレン	1,2-dimethylbenzene
+Cc1cccc(C)c1	m-キシレン	m-xylene	メタキシレン	1,3-dimethylbenzene
+Cc1ccc(C)cc1	p-キシレン	p-xylene	パラキシレン	1,4-dimethylbenzene
+Oc1ccccc1	フェノール	phenol
+Nc1ccccc1	アニリン	aniline
+n1ccccc1	ピリジン	pyridine
+O=C(O)c1ccccc1	安息香酸	benzoic acid
+O=C(O)c1ccccc1O	サリチル酸	salicylic acid
+CC(=O)Oc1ccccc1C(=O)O	アスピリン	aspirin	アセチルサリチル酸	acetylsalicylic acid
+Cn1c(=O)c2c(ncn2C)n(C)c1=O	カフェイン	caffeine
+NCC(=O)O	グリシン	glycine
+NC(N)=O	尿素	urea
+[Na+].[Cl-]	塩化ナトリウム	sodium chloride	食塩

@@ -47,7 +47,7 @@ This `keymap.json` example adds a one-time jump.
 
 | Command ID | Palette name | Keys | Use | Where / when |
 | --- | --- | --- | --- | --- |
-| `vez::Chemistry` | `vez: chemistry` | — | Insert or edit a molecular diagram, formula, molar mass, reaction or grid. | In a local Typst file, choose Writing tools → Chemistry (SMILES). Select SMILES or put the cursor in an existing call. |
+| `vez::Chemistry` | `vez: chemistry` | — | Insert or edit a molecular diagram, formula, molar mass, reaction or grid. | In a local Typst file, choose Writing tools → Chemistry (SMILES). Select a name or SMILES, or put the cursor in an existing call. |
 | `vez::WritingTools` | `vez: writing tools` | — | Choose a writing tool. | Local file. File → Typst or preview → … → Writing tools. |
 | `vez::NewDocument` | `vez: new document` | — | Create a new document from a built-in template or file. | Choose a destination. Also available under Writing tools. |
 | `vez::Cite` | `vez: cite` | — | Search a bibliography and insert citations. | Writing tools → Citations and bibliography or … → Citations. |

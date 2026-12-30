@@ -155,7 +155,7 @@ foreach($welcome in 'crates/onboarding/src/onboarding.rs','crates/workspace/src/
 $modules = @(python "$PSScriptRoot/builder/core.py" modules)
 if ($LASTEXITCODE -or !$modules.Count) { throw 'Could not load editor modules' }
 foreach ($rel in $modules) {
-    if ($rel -cnotmatch '^crates/[a-z_]+/src/([a-z0-9_]+\.rs)$') { throw "Invalid module $rel" }
+    if ($rel -cnotmatch '^crates/[a-z_]+/src/([a-z0-9_]+\.rs|chemical_names\.tsv)$') { throw "Invalid module $rel" }
     $name = $Matches[1]
     if (Test-Path -LiteralPath "$Source/$rel") { throw "Upstream already has $rel" }
     Write-IfDifferent $rel (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)

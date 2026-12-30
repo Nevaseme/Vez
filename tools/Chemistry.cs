@@ -29,14 +29,17 @@ namespace TypstTools {
         string Options {
             get{return (Style==0?"":", style: "+Program.Literal(Styles[Style]))+(Colors?", color: true":"");}
         }
+        internal static bool Valid(string m){
+            return !String.IsNullOrEmpty(m)&&m.Length<=256&&Regex.IsMatch(m,@"\A[A-Za-z0-9@+\-=/\\#:.%\[\]()*$~]+\z");
+        }
         static string Literal(string input){
-            string m=input.Trim();
-            Program.Check(m.Length>0&&m.Length<=256&&Regex.IsMatch(m,@"\A[A-Za-z0-9@+\-=/\\#:.%\[\]()*$~]+\z"),
-                "Enter one SMILES per molecule (1–256 characters).");
+            string m=ChemicalNames.Resolve(input);
+            Program.Check(Valid(m),"Enter one name or SMILES per molecule (1–256 characters).");
             return Program.Literal(m);
         }
         static string Side(string side){
-            var parts=side.Split('.');
+            // Keep salts consistent with the equivalent reaction SMILES.
+            var parts=side.Split('.').SelectMany(p=>ChemicalNames.Resolve(p).Split('.')).ToArray();
             Program.Check(parts.Length<=8,"Use up to eight molecules per side.");
             return String.Join(", [+], ",parts.Select(p=>"mol("+Literal(p)+")"));
         }
@@ -82,6 +85,8 @@ namespace TypstTools {
                 m.Style=Array.FindIndex(Styles,s=>code.Contains("style: \""+s+"\""));
                 if(m.Style<0)m.Style=0;
             }
+            if(m.Type<=2&&code=="#"+m.Function+"("+Program.Literal(m.Input)+")"&&
+               (ChemicalNames.Choices(m.Input)!=null||ChemicalNames.Resolve(m.Input)!=m.Input))return m;
             try{return m.Code()==code?m:null;}catch(InvalidDataException){return null;}
         }
         const string Tag="<!-- Vez SMILES ";
@@ -155,7 +160,12 @@ namespace TypstTools {
             bool svg;
             var initial=At(w,out svg);
             using(var f=new ChemistryForm(w,initial,svg)){
-                return f.ShowDialog()==DialogResult.OK?f.Result:null;
+                bool enabled=w.rdkit;
+                string result=f.ShowDialog()==DialogResult.OK?f.Result:null;
+                if(enabled==w.rdkit)return result;
+                var reply=String.IsNullOrEmpty(result)?new Dictionary<string,object>():Writing.Json.Deserialize<Dictionary<string,object>>(result);
+                reply["rdkit"]=w.rdkit;
+                return Writing.Json.Serialize(reply);
             }
         }
 
@@ -205,7 +215,9 @@ namespace TypstTools {
         readonly Label hint=new Label{AutoSize=true,Padding=new Padding(0,6,0,6)};
         readonly PictureBox diagram=new PictureBox{Dock=DockStyle.Fill,BackColor=Color.White,SizeMode=PictureBoxSizeMode.Zoom,BorderStyle=BorderStyle.FixedSingle};
         readonly TextBox code=new TextBox{ReadOnly=true,Dock=DockStyle.Fill,Multiline=true,ScrollBars=ScrollBars.Vertical,BackColor=Color.White};
-        readonly Button apply;
+        readonly Button apply,lookup;
+        internal Func<string,CancellationToken,Task<ChemicalNames.Hit[]>> Search=ChemicalNames.Search;
+        CancellationTokenSource searching;
         readonly System.Windows.Forms.Timer debounce=new System.Windows.Forms.Timer{Interval=280};
         CancellationTokenSource active;
         Task<byte[]> pending;
@@ -225,7 +237,7 @@ namespace TypstTools {
             equilibrium.Text=T("Equilibrium","平衡矢印");equilibrium.Checked=initial.Equilibrium;
             Svg.Text=T("Save as SVG","SVG として保存");Svg.Checked=svg;
             Input.Text=initial.Input;
-            Input.AccessibleName="SMILES";Style.AccessibleName=T("Style","書式");Kind.AccessibleName=T("Output","出力");
+            Input.AccessibleName=T("Name or SMILES","物質名または SMILES");Style.AccessibleName=T("Style","書式");Kind.AccessibleName=T("Output","出力");
             code.AccessibleName=T("Typst source","Typst コード");
             TopBar.Controls.AddRange(new Control[]{Kind,Style,colors,equilibrium});
             var layout=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=4,ColumnCount=1};
@@ -241,6 +253,8 @@ namespace TypstTools {
             apply=Add(Footer,w.start==w.end?T("Insert","挿入"):T("Replace","置換"),Accept,true);
             apply.Enabled=false;
             Footer.Controls.Add(Svg);
+            Add(Footer,"RDKit…",Advanced);
+            lookup=Add(Footer,"PubChem…",Lookup);
             AcceptButton=apply;
             foreach(var field in new[]{Kind,Style})field.SelectedIndexChanged+=(s,e)=>Changed();
             foreach(var field in new[]{colors,equilibrium,Svg})field.CheckedChanged+=(s,e)=>Changed();
@@ -248,6 +262,7 @@ namespace TypstTools {
             debounce.Tick+=(s,e)=>{debounce.Stop();Draw(false);};
             Shown+=(s,e)=>{Changed();Input.Focus();Input.SelectAll();};
             FormClosing+=(s,e)=>{
+                if(searching!=null)searching.Cancel();
                 Stop();
                 // Wait only for the cancelled background process to release its temporary files.
                 if(pending!=null&&!pending.IsCompleted)try{pending.Wait(1500);}catch(AggregateException){}
@@ -264,13 +279,57 @@ namespace TypstTools {
         Molecule Value(){
             return new Molecule{Type=Kind.SelectedIndex,Input=Input.Text.Trim(),Style=Style.SelectedIndex,Colors=colors.Checked,Equilibrium=equilibrium.Checked};
         }
+        void Advanced(){
+            Stop();
+            using(var f=new RdkitForm(w,Value())){
+                if(f.ShowDialog()==DialogResult.OK){Done(f.Result);return;}
+            }
+            if(ready==null)Changed();
+        }
+        async void Lookup(){
+            string query=Input.Text.Trim();
+            var choices=ChemicalNames.Choices(query);
+            if(choices!=null){
+                var name=Writing.Pick(T("Select an isomer","異性体を選択"),choices,ja);
+                if(name!=null)Input.Text=name;
+                return;
+            }
+            try{ChemicalNames.Query(query);}catch(InvalidDataException ex){Status.Text=ex.Message;return;}
+            if(MessageBox.Show(this,T("Send this name to PubChem (NCBI)?","この名前を PubChem (NCBI) に送信しますか？")+
+                "\n\n"+query,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            Stop();
+            lookup.Enabled=false;
+            Status.Text=T("Searching PubChem…","PubChem を検索しています…");
+            using(var job=new CancellationTokenSource()){
+                searching=job;
+                try{
+                    var hits=await Search(query,job.Token);
+                    if(job.IsCancellationRequested||IsDisposed)return;
+                    if(hits.Length==0){
+                        Status.Text=T("No match. Try an English name or enter SMILES.","該当なし。英語名か SMILES をお試しください。");
+                        return;
+                    }
+                    var label=Writing.Pick(T("PubChem — confirm the compound","PubChem — 物質を確認"),hits.Select(h=>h.Label),ja);
+                    if(label!=null)Input.Text=hits.First(h=>h.Label==label).SMILES;
+                    else Changed();
+                }catch(Exception){
+                    if(!job.IsCancellationRequested&&!IsDisposed)Status.Text=T("PubChem unavailable. Local names and SMILES still work.","PubChem に接続できません。内蔵の名前と SMILES は使えます。");
+                }finally{
+                    searching=null;
+                    if(!IsDisposed)lookup.Enabled=true;
+                }
+            }
+        }
         void Changed(){
+            if(searching!=null)searching.Cancel();
             Stop();
             Style.Visible=colors.Visible=Kind.SelectedIndex==0;
+            lookup.Visible=Kind.SelectedIndex<=2;
+            lookup.Text=ChemicalNames.Choices(Input.Text)==null?"PubChem…":T("Isomer…","異性体…");
             equilibrium.Visible=Kind.SelectedIndex==3;
             hint.Text=Kind.SelectedIndex==3?T("Reaction SMILES   CCO>>CC=O","反応 SMILES   CCO>>CC=O"):
-                Kind.SelectedIndex==4?T("SMILES   One molecule per line (2–12)","SMILES   1 行に 1 分子（2～12 分子）"):
-                T("SMILES   e.g. CCO or c1ccccc1","SMILES   例　CCO、c1ccccc1");
+                Kind.SelectedIndex==4?T("Names or SMILES   One per line (2–12)","物質名または SMILES   1 行に 1 分子（2～12 分子）"):
+                T("Name or SMILES   e.g. ethanol or CCO","物質名または SMILES   例　エタノール、ethanol、CCO");
             if(diagram.Image!=null){diagram.Image.Dispose();diagram.Image=null;}
             ready=null;apply.Enabled=false;
             code.Clear();Status.Text="";
@@ -280,11 +339,14 @@ namespace TypstTools {
                 Status.Text=Svg.Checked?T("The SVG will be saved with your figures.","指定の画像フォルダーに SVG を保存します。"):
                     T("The first drawing downloads the Typst package.","初回のみ Typst パッケージを取得します。");
                 debounce.Start();
-            }catch(InvalidDataException ex){Status.Text=ex.Message;}
+            }catch(InvalidDataException ex){
+                Status.Text=ja?(ChemicalNames.Choices(Input.Text)!=null?"「異性体」から構造を選択してください。":
+                    "名前または SMILES を確認してください。辞書にない物質は英語名で PubChem を検索できます。"):ex.Message;
+            }
         }
         void Accept(){
             var value=Value();
-            if(ready!=value.Code())return;
+            if(ready==null||ready!=value.Code())return;
             if(Svg.Checked)Draw(true);
             else Finish(value,value.Code());
         }

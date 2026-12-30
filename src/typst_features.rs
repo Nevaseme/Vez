@@ -189,6 +189,19 @@ fn flag(data: &mut VezSettings, feature: Feature) -> &mut Option<bool> {
     }
 }
 
+pub fn set_rdkit(enabled: bool, cx: &mut App) {
+    update_switch("rdkit", false, enabled, cx);
+}
+
+fn update_switch(key: &'static str, default: bool, value: bool, cx: &mut App) {
+    update_vez(cx, move |data, parent| {
+        let inherited = parent.writing_switch(key).and_then(|v| *v).unwrap_or(default);
+        if let Some(slot) = data.writing_switch(key) {
+            *slot = (value != inherited).then_some(value);
+        }
+    });
+}
+
 fn set_flag(feature: Feature, enabled: bool, cx: &mut App) {
     update_vez(cx, move |data, parent| {
         *flag(data, feature) =
@@ -1085,16 +1098,7 @@ fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
                 .label(tr(title, translated))
                 .tooltip(move |_, cx| writing_help(key, cx))
                 .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
-                    let value = *next == ToggleState::Selected;
-                    update_vez(cx, move |data, parent| {
-                        let inherited = parent
-                            .writing_switch(key)
-                            .and_then(|v| *v)
-                            .unwrap_or(default);
-                        if let Some(slot) = data.writing_switch(key) {
-                            *slot = (value != inherited).then_some(value);
-                        }
-                    });
+                    update_switch(key, default, *next == ToggleState::Selected, cx);
                     cx.notify();
                 })),
         );

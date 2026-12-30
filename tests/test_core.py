@@ -38,7 +38,7 @@ class SourceBundle(unittest.TestCase):
         ).splitlines()
         self.assertCountEqual(copied, core.EDITOR_MODULES)
         names = {Path(path).name for path in copied}
-        self.assertEqual(names, {p.name for p in (core.ROOT / "src").glob("*.rs")})
+        self.assertEqual(names, {"chemical_names.tsv"} | {p.name for p in (core.ROOT / "src").glob("*.rs")})
         self.assertEqual(len(core.EDITOR_MODULES), len(set(core.EDITOR_MODULES)))
 
 
