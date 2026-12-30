@@ -58,7 +58,7 @@ function Invoke-EditorButton([string]$Label,[string]$Type='Button',[int]$Index=0
         for($i=0;;$i++){
             $direction=Get-SettingsScroll $button.Y $button.Height $scrollTop $bottom
             if(!$direction){break}
-            if($i -ge 40){
+            if($i -ge 120){
                 throw "Could not scroll to $Label at y=$($button.Y), viewport=$scrollTop..$bottom"
             }
             $app.Scroll($scrollX,$scrollY,$direction)
@@ -273,11 +273,10 @@ function Open-VezSettings {
 function Test-UpdateButtons {
     $inSettings=$true
     $window=Open-VezSettings
-    $first=Wait-EditorButton '^Check for Updates$'
+    $first=Wait-EditorButton '^Edit settings\.json$'
     $scrollTop=$first.Y-[int]($first.Height/2)
-    $anchor=Wait-EditorButton '^Choose version…$'
-    $scrollX=$anchor.X
-    $scrollY=$anchor.Y
+    $scrollX=$first.X
+    $scrollY=$first.Y+80
     function Invoke-Update([string]$Label,[string]$Expected){
         $file="$install\requests.txt"
         $count=@(Get-Content -LiteralPath $file).Count
@@ -303,15 +302,15 @@ function Test-UpdateButtons {
         Wait-PreviewControl "closing $Label" { $app.Popup() -eq [IntPtr]::Zero } | Out-Null
     }
     Invoke-Update 'Check for Updates' '--probe'
-    Invoke-Update 'Choose version…' '--versions 1'
+    Invoke-Update 'Choose version' '--versions 1'
     Wait-EditorButton '^Test release one$' | Out-Null
     Cancel-Update 'Test release one'
     Invoke-Update 'Next' '--versions 2'
     Wait-EditorButton '^Test release two$' | Out-Null
     Invoke-Update 'Previous' '--versions 1'
     Wait-EditorButton '^Test release one$' | Out-Null
-    Invoke-EditorButton '^Choose version…$'
-    foreach($label in 'Switch to Vez 0\.0\.1','Replace existing Zed…','Open official Zed by default…','Repair…'){
+    Invoke-EditorButton '^Choose version$'
+    foreach($label in 'Switch to Vez 0\.0\.1','Replace existing Zed','Open official Zed by default','Repair'){
         Cancel-Update $label
     }
     Invoke-Update 'Create desktop shortcut' '--shortcut'
@@ -342,9 +341,8 @@ function Test-SettingsButtons {
     $window=Open-VezSettings
     $first=Wait-EditorButton '^Edit settings\.json$'
     $scrollTop=$first.Y-[int]($first.Height/2)
-    $manual=Wait-EditorButton '^Manual$'
-    $scrollX=$manual.X
-    $scrollY=$manual.Y
+    $scrollX=$first.X
+    $scrollY=$first.Y+80
     $json="$cfg\settings.json"
     $choices=[ordered]@{'Show once'='reveal_once';'Resume following'='resume_follow';'Select word'=$null}
     foreach($name in $choices.Keys){
@@ -356,10 +354,10 @@ function Test-SettingsButtons {
     }
     # Select an alternative before restoring the default of each option.
     # Only button groups in the Vez page of the disposable profile qualify.
-    $allowed='^(Keep text|Cite in text|References only|IEEE|APA|Chicago|MLA|Manual|With title|On save|As you type|Next to source|Project target folder|Save only|Open in Vez|Default app|Ask|typstyle|typstfmt|Off|On|80|100|120|160|2|4|8|None|Fill|Sentence|step|stepless|paged|html|bundle|singleFile|lockDatabase|auto|onPowerSaving)$'
+    $allowed='^(Keep text|Cite in text|References only|IEEE|APA|Chicago|MLA|Manual|With title|On save|As you type|Next to source|Project target folder|Save only|Open in Vez|Default app|Ask|typstyle|typstfmt|Off|On|80|100|120|160|2|4|8|None|Fill|Sentence|In stages|All at once|Pages|HTML|Bundle|Single file|Project database|Automatic|On battery saver)$'
     $buttons=@(Get-PreviewElements | Where-Object {$_.Type -eq 'ControlType.Button' -and $_.Name})
     $unknown=@($buttons.Name | Where-Object {
-        $_ -notmatch $allowed -and $_ -notmatch '^(Expand|Collapse|Edit settings\.json|\./|Select word|Show once|Resume following)$'
+        $_ -notmatch $allowed -and $_ -notmatch '^(Expand|Collapse|Edit settings\.json|Same folder|Select word|Show once|Resume following)$'
     })
     if($unknown){throw "Unclassified settings buttons: $($unknown -join ', ')"}
     $rows=@($buttons | Where-Object {$_.Name -match $allowed} | Sort-Object Y,X)
@@ -380,7 +378,7 @@ function Test-SettingsButtons {
     Wait-PreviewControl 'export trigger JSON' {
         (Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).lsp.tinymist.settings.exportPdf -eq 'onDocumentHasTitle'
     } | Out-Null
-    Invoke-EditorButton '^\./$'
+    Invoke-EditorButton '^Same folder$'
     Close-TestDialog 'Relative folder (e.g. figures/images, blank for root)'
     Invoke-EditorButton '^Edit settings\.json$'
     Wait-PreviewControl 'open settings.json' { $app.Titles() -match 'settings\.json' } | Out-Null

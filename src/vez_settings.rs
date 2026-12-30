@@ -153,6 +153,7 @@ section!(VezSettings, "vez", {
 
 section!(VezPreviewSettings, "vez.preview", {
     follow: bool => "Follow the source cursor when a Live preview opens. Enabled by default.",
+    always_follow: bool => "Keep the current line centered in Live. Scrolling pauses movement until you next click, type or move the cursor in the source.",
     pause_on_scroll: bool => "Pause following when you scroll Live. Use the crosshair to return to the cursor. Enabled by default.",
     click_only: bool => "Follow clicks in the source but keep the page still while typing or moving with arrow keys.",
     source_double_click: VezDoubleClick => "Double-click to select a word (select_word, default), center the clicked location in Live without changing Follow (reveal_once) or center it and turn on Follow (resume_follow). Drag to select text when using either jump mode.",
@@ -305,6 +306,21 @@ mod tests {
             json!({
                 "preview":{"dark":true},"writing":{"lists":false},"pdf":{"separate_window":true}
             })
+        );
+    }
+
+    #[test]
+    fn continuous_follow_keeps_individual_preferences() {
+        let (parsed, _) = parse_json::<VezSettings>(
+            r#"{"preview":{"always_follow":true,"follow":false,"click_only":true,"pause_on_scroll":false}}"#,
+        );
+        let mut settings = parsed.unwrap();
+        let preview = settings.preview.as_mut().unwrap();
+        assert_eq!(preview.always_follow, Some(true));
+        preview.always_follow = None;
+        assert_eq!(
+            serde_json::to_value(settings).unwrap(),
+            json!({"preview":{"follow":false,"click_only":true,"pause_on_scroll":false}})
         );
     }
 

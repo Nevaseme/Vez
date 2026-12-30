@@ -286,6 +286,7 @@ pub(super) struct Live {
     source: PathBuf,
     visible: bool,
     ready: Cell<Option<smol::channel::Sender<()>>>,
+    pub(super) navigation_id: u64,
     last_cursor: Option<(PathBuf, lsp::Position, u64)>,
     follow: bool,
     pending: Option<CursorTarget>,
@@ -585,6 +586,7 @@ impl Live {
             source,
             visible: true,
             ready: Cell::new(ready),
+            navigation_id: 0,
             last_cursor: None,
             follow,
             pending: None,
@@ -683,7 +685,7 @@ impl Live {
         {
             self.last_cursor = Some((path.clone(), pos, self.revision));
             self.hint = None;
-            self.show_cursor(point, true, false, cx);
+            self.show_cursor(point, true, sync, cx);
             return false;
         }
         if local_only {
@@ -855,7 +857,7 @@ impl Live {
         &mut self,
         point: (usize, f32, f32),
         mark: bool,
-        center: bool,
+        sync: CursorSync,
         cx: &mut Context<Self>,
     ) {
         if !mark {
@@ -864,7 +866,7 @@ impl Live {
         self.pending = Some(CursorTarget {
             point,
             mark,
-            center,
+            center: sync.auto_center(cx.global::<Features>().always_follow),
         });
         self.apply_jump(cx);
     }
@@ -1173,7 +1175,7 @@ impl Live {
                     if reveal.is_some() {
                         self.history.record(self.layout.bookmark());
                     }
-                    self.show_cursor(pos, true, reveal == Some(CursorSync::DoubleClick), cx);
+                    self.show_cursor(pos, true, reveal.unwrap_or(CursorSync::Follow), cx);
                 }
                 return;
             }
@@ -1220,7 +1222,7 @@ impl Live {
                     }
                     // A compiler position is a scroll hint. Only a verified
                     // source-to-glyph mapping is precise enough for a ring.
-                    self.show_cursor(point, mark, reveal == Some(CursorSync::DoubleClick), cx);
+                    self.show_cursor(point, mark, reveal.unwrap_or(CursorSync::Follow), cx);
                 }
                 return;
             }
@@ -1746,8 +1748,12 @@ impl Live {
     // Called only for user navigation, never for zoom, reflow or a
     // source-to-preview jump. Stop accepting late replies immediately.
     fn navigated(&mut self, cx: &mut Context<Self>) {
+        // A pending keystroke can still be waiting for its debounce timer.
+        // Even with continuous following, a later manual scroll wins.
+        self.navigation_id = self.navigation_id.wrapping_add(1);
         if self.session.is_some()
             && cx.global::<Features>().pause_on_scroll
+            && !cx.global::<Features>().always_follow
             && (self.follow || self.reveal_until.is_some() || self.pending.is_some())
             && let Some((owner, _)) = self.origin.clone()
         {
@@ -2162,12 +2168,11 @@ impl Render for Live {
             );
         }
         if let Some((owner, _)) = floating {
-            body = body.child(
-                h_flex()
-                    .justify_end()
-                    .px_2()
-                    .child(follow_button(owner.clone(), self.follow)),
-            );
+            body = body.child(h_flex().justify_end().px_2().child(follow_button(
+                owner.clone(),
+                self.follow,
+                cx.global::<Features>().always_follow,
+            )));
         }
         if let Some(issue) = self.issue.as_ref() {
             let at = issue.clone();

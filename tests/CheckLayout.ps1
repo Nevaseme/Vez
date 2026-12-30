@@ -38,7 +38,13 @@ foreach($scale in 1,1.25,1.5,2){
 # Replay a split that was created but has no accessible controls until
 # the test focuses it. Check the actual test keymap, in order.
 $driver=Get-Content "$PSScriptRoot/PreviewClicks.ps1" -Raw
-$bindings=($driver -split "'" | Where-Object { $_.StartsWith('[{"bindings":') } | ConvertFrom-Json).bindings
+$maps=($driver -split "'" | Where-Object { $_.StartsWith('[{"bindings":') } | ConvertFrom-Json).bindings
+$bindings=@($maps | Where-Object f8 -eq 'typst::OpenPreviewToTheSide')
+$session=@($maps | Where-Object f9 -eq 'zed::Quit')
+if($bindings.Count -ne 1 -or $session.Count -ne 1 -or $session[0].f8 -ne 'editor::Delete' -or $session[0].f6 -ne 'workspace::Save'){
+    throw 'Check the preview and session test keymaps'
+}
+$bindings=$bindings[0]
 $app=[pscustomobject]@{actions=[Collections.Generic.List[string]]::new()}
 $app | Add-Member ScriptMethod Key {
     param($code)

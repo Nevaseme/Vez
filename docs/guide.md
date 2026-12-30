@@ -34,7 +34,7 @@ $ x = (x_1 + x_2) / 2 $
 <a id="save"></a>
 ## Save and read a PDF
 
-**Ctrl+S** saves your source. Click **Save PDF** in the preview (under **…** in narrow panes). To export on every save, choose **Ctrl+, → General → Vez → PDF export → On save**. This includes automatic saves.
+**Ctrl+S** saves your source. Click **Save PDF** in the preview (under **…** in narrow panes). To export on every save, choose **Ctrl+, → General → Vez → Automatic PDF export → On save**. This includes automatic saves.
 
 **Ctrl+O** opens an existing PDF in a tab. **Ctrl+Alt+O** opens one in a separate window by default. [Read and annotate PDFs](features.md#reader).
 

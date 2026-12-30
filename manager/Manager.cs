@@ -63,7 +63,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.3.2";
+    internal const string AppVersion="0.3.3";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -244,7 +244,8 @@ internal static partial class Manager {
         try{if(Due(state??State()))StartWorker("auto");}
         catch(Exception){ /* A failed check must never interrupt an editing session. */ }
     }
-    internal static void Launch(string path){
+    internal static void Launch(string path){Launch(path,false);}
+    static void Launch(string path,bool resumeSession){
         var state=State();
         bool tabs=state.tabs;
         if(tabs&&state.current==null)throw new Exception(I18n.T("Vez をインストールしてください。","Install Vez first."));
@@ -259,6 +260,9 @@ internal static partial class Manager {
             start.EnvironmentVariables["ZED_TYPST_MANAGED"]="1";
             start.EnvironmentVariables.Remove("ZED_SERVER_URL");
             start.Arguments="--user-data-dir "+Quote(Integrated?ProfilePath(ReadIntegration()):Data);
+            // Older editors and official Zed do not understand this private flag.
+            if(resumeSession&&ControllerVersion(state.Active())>=new Version(3,0,3,3))
+                start.Arguments+=" --vez-restore-session";
         }
         if(!String.IsNullOrEmpty(path)){
             path=Path.GetFullPath(path);
@@ -911,10 +915,11 @@ internal static partial class Manager {
             file=PickEditor(null);
             if(file==null){Launch(null);return 0;}
         }
-        if(operation=="restart")operation="finish";
+        bool resumeSession=operation=="restart";
+        if(resumeSession)operation="finish";
         int result=Run(operation,null,file);
         if(result!=0||Pending)throw new IOException(I18n.T("他の Zed ウィンドウを閉じてから再試行してください。","Close other Zed windows and try again."));
-        Launch(null);
+        Launch(null,resumeSession);
         return 0;
     }
     internal static bool OpenEditor(string flag) {

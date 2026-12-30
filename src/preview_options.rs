@@ -12,6 +12,7 @@ pub enum Feature {
     LowRam,
     ClickOnly,
     PauseOnScroll,
+    AlwaysFollow,
     Follow,
     CursorRing,
     SaveOnly,
@@ -28,6 +29,7 @@ impl Feature {
             Self::EditPdf => "edit-pdf.on",
             Self::Draft => "draft.off",
             Self::LowRam => "low-ram.off",
+            Self::AlwaysFollow => "always-follow",
             Self::PauseOnScroll => "pause-on-scroll",
             Self::ClickOnly => "click-only.on",
             Self::Follow => "follow.off",
@@ -47,6 +49,7 @@ impl Feature {
             Self::JapaneseUi
                 | Self::DarkPreview
                 | Self::EditPdf
+                | Self::AlwaysFollow
                 | Self::ClickOnly
                 | Self::SaveOnly
                 | Self::Statistics
@@ -97,7 +100,7 @@ mod tests {
     fn cursor_and_refresh_settings_are_independent() {
         let dir = std::env::temp_dir().join(format!("vez-scroll-{}", std::process::id()));
         assert!(Follow.enabled(None) && CursorRing.enabled(None) && Partial.enabled(None));
-        assert!(!ClickOnly.enabled(None) && !SaveOnly.enabled(None));
+        assert!(!AlwaysFollow.enabled(None) && !ClickOnly.enabled(None) && !SaveOnly.enabled(None));
         ClickOnly.save(&dir, true).unwrap();
         CursorRing.save(&dir, false).unwrap();
         SaveOnly.save(&dir, true).unwrap();

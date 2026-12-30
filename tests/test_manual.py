@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import re
 import unittest
 
 import manual
@@ -12,6 +13,29 @@ class Manual(unittest.TestCase):
     def test_reference(self):
         result = manual.check(self.files.copy())
         print(manual.summary(result), "in English and Japanese")
+
+    def test_choice_help(self):
+        # Every preset must explain what the selected value does, in both languages.
+        help_text = manual.read("src/setting_help.rs")
+        ui = manual.read("src/typst_features.rs")
+        for path, (_, _, options) in manual.settings().items():
+            if path == "languages.Typst.format_on_save":
+                key = "format_on_save"
+            elif path.startswith(manual.SERVER):
+                key = path.removeprefix(manual.SERVER)
+            else:
+                continue
+            if key in ("exportPdf", "outputPath"):
+                continue  # The export buttons use their IDs below.
+            for option in re.findall(r"`([^`]+)`", options):
+                value = "_" if option.isdigit() else f'"{option}"'
+                arm = re.escape(f'("{key}", {value})')
+                self.assertRegex(help_text, arm + r'\s*=>\s*tr\(\s*"[^"]+",\s*"[^"]+"', path)
+        for button in re.findall(r'(?<!\w)\(\s*"((?:pdf|doi|bib)-[\w-]+)",', ui):
+            self.assertRegex(ui, f'"{button}"' + r'\s*=>\s*tr\(\s*"[^"]+",\s*"[^"]+"', button)
+        switches = manual.read("src/vez_i18n.rs").split("pub const SWITCHES:")[1].split("];")[0]
+        for key in manual.quoted(switches)[2::5]:
+            self.assertIn(f'"{key}" =>', help_text)
 
     def test_omissions_and_stale_items(self):
         for name, catalog in (("commands", manual.cli()), ("actions", manual.commands()), ("settings", manual.settings())):

@@ -107,6 +107,71 @@ typst-syntax = "=0.15.1"
 '@
 $manifest = Add-At $manifest "[target.'cfg(target_os = ""windows"")'.dependencies]" ($lf + $deps)
 $main = Read-Original 'crates/zed/src/main.rs'
+# Only the update handoff overrides the normal startup preference. Keep Zed's
+# own shutdown, serialization, workspace ordering and dirty-buffer policy.
+$main = Add-At $main '    user_data_dir: Option<String>,' ($lf+'    #[arg(long, hide = true)]'+$lf+'    vez_restore_session: bool,')
+$main = Add-At $main 'mod zed;' ($lf+'static VEZ_RESTORE_SESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);')
+$main = Add-At $main '    let args = Args::parse();' ($lf+'    VEZ_RESTORE_SESSION.store(args.vez_restore_session, std::sync::atomic::Ordering::Relaxed);')
+$restore = @'
+    let updating = VEZ_RESTORE_SESSION.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if updating {
+        restore_behavior = workspace::RestoreOnStartupBehavior::LastSession;
+    }
+'@
+$main = Add-At $main '    if last_session_id.is_none()' ($restore+$lf) -Before
+# File-only windows have serialized buffers too. Include them for this
+# restart only, without changing recent projects or accepting missing files.
+$persist = 'crates/workspace/src/persistence.rs'
+$db = Read-Original $persist
+$paths = @'
+        Self::existing_roots(paths, fs, false).await
+    }
+
+    async fn existing_roots(paths: &[PathBuf], fs: &dyn Fs, allow_files_only: bool) -> bool {
+'@
+$db = Add-At $db 'async fn all_paths_exist_with_a_directory(paths: &[PathBuf], fs: &dyn Fs) -> bool {' ($lf+$paths)
+$session = @'
+        self.session_locations(last_session_id, last_session_window_stack, fs, false).await
+    }
+
+    pub async fn session_locations(
+        &self,
+        last_session_id: &str,
+        last_session_window_stack: Option<Vec<WindowId>>,
+        fs: &dyn Fs,
+        allow_files_only: bool,
+    ) -> Result<Vec<SessionWorkspace>> {
+'@
+$db = Add-At $db '    ) -> Result<Vec<SessionWorkspace>> {' ($lf+$session)
+function Replace-RestoreStep([string]$Body, [string]$Before, [string]$After) {
+    if ($Body.IndexOf($Before) -lt 0 -or $Body.IndexOf($Before) -ne $Body.LastIndexOf($Before)) {
+        throw "Upstream changed the workspace restore logic: $Before"
+    }
+    return $Body.Replace($Before, $After)
+}
+$db = Replace-RestoreStep $db ('        any_dir'+$lf+'    }') ('        allow_files_only || any_dir'+$lf+'    }')
+$db = Replace-RestoreStep $db 'paths.is_empty() || Self::all_paths_exist_with_a_directory(paths.paths(), fs).await' 'paths.is_empty() || Self::existing_roots(paths.paths(), fs, allow_files_only).await'
+Write-IfDifferent $persist $db
+$call = @'
+                let mut locations = workspace::last_session_workspace_locations(
+                    &db,
+                    &last_session_id,
+                    last_session_window_stack,
+                    app_state.fs.as_ref(),
+                )
+                .await
+'@
+$updatedCall = @'
+                let mut locations = db.session_locations(
+                    &last_session_id,
+                    last_session_window_stack,
+                    app_state.fs.as_ref(),
+                    updating,
+                )
+                .await
+                .log_err()
+'@
+$main = Replace-RestoreStep $main $call $updatedCall
 $main = Add-At $main '    let args = Args::parse();' ($lf+'    #[cfg(target_os = "windows")]'+$lf+'    let args = { let mut args = args; if args.user_data_dir.is_none() { args.user_data_dir = typst_preview::managed_profile(); } args };')
 $main = Add-At $main 'mod zed;' ($lf + '#[cfg(target_os = "windows")]' + $lf + 'mod typst_preview;')
 $main = Add-At $main '        settings::init(cx);' ('        #[cfg(target_os = "windows")]' + $lf + '        typst_preview::init_settings(cx);' + $lf + '        #[cfg(not(target_os = "windows"))]' + $lf) -Before

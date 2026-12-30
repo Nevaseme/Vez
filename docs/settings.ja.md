@@ -29,6 +29,7 @@
 | --- | --- | --- | --- | --- |
 | `vez.japanese_ui` | boolean | `false` | `true`, `false` | メニューや設定のうち対応している部分を日本語にします（試験機能）。 |
 | `vez.preview.follow` | boolean | `true` | `true`, `false` | Live を開いたときに、原稿のカーソルに追従します。 |
+| `vez.preview.always_follow` | boolean | `false` | `true`, `false` | カーソルを動かすたびに該当する行を Live の中央に表示します。手動でスクロールした後は、次に原稿を操作すると中央に戻ります。 |
 | `vez.preview.pause_on_scroll` | boolean | `true` | `true`, `false` | 手動でスクロールしたら追従を一時停止します。照準ボタンで再開できます。 |
 | `vez.preview.click_only` | boolean | `false` | `true`, `false` | 原稿をクリックしたときだけ追従します。入力や矢印キーでは移動しません。 |
 | `vez.preview.source_double_click` | string | `select_word` | `select_word`, `reveal_once`, `resume_follow` | 順に、単語を選択、追従の状態を保って Live の中央に表示、中央に表示して追従をオン。移動を選んだ場合、文字の選択はドラッグで行います。 |

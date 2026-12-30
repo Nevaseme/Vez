@@ -53,7 +53,10 @@ namespace TypstTools {
                     alloc=WebUtility.HtmlDecode(Regex.Replace(alloc,"<[^>]+>",""));
                     Show("Tinymist · Server",Str(primary,"root")+"\r\n"+Writing.Json.Serialize(Get(primary,"fontPaths"))+"\r\n"+alloc.Trim());break;
                 }
-                case "tm-summary":Show("Document summary",Summary(w));break;
+                case "tm-summary":
+                    Show(w.japanese?"原稿の統計":"Document summary",Summary(w),
+                        w.japanese?"Ctrl+A で全文を選択し、Ctrl+C でコピーできます。":"Press Ctrl+A to select the entire report, then Ctrl+C to copy it.");
+                    break;
                 case "tm-profile":case "tm-test":case "tm-cov":Show("Tinymist",Profile(w,mode));break;
                 case "tm-font":
                     using(var fonts=new Fonts(w))return fonts.ShowDialog()==DialogResult.OK?fonts.Result:null;
@@ -167,29 +170,70 @@ namespace TypstTools {
             var bytes=Convert.FromBase64String(raw);
             using(var stream=new FileStream(path,FileMode.CreateNew))stream.Write(bytes,0,bytes.Length);
         }
+        static string Counts(string text,bool ja){
+            int chars=new StringInfo(text).LengthInTextElements;
+            int words=NativePdf.WordCount(text);
+            if(ja)return chars.ToString("N0")+" 文字、約 "+words.ToString("N0")+" 語";
+            return chars.ToString("N0")+(chars==1?" character":" characters")+
+                " · about "+words.ToString("N0")+(words==1?" word":" words");
+        }
         internal static string Summary(Writing w){
+            bool ja=w.japanese;
             var report=new StringBuilder();
-            if(w.diagnostics!=null&&w.diagnostics.Length==2)report.AppendLine("Active file   "+w.diagnostics[0]+" errors   "+w.diagnostics[1]+" warnings");
-            if(w.elapsed.HasValue)report.AppendLine("Last compile notifications   "+w.elapsed+" ms");
+            var source=Path.GetFileName(w.file);
+            var main=Path.GetFileName(String.IsNullOrEmpty(w.main)?w.file:w.main);
+            report.AppendLine((ja?"組版後の文書全体":"Typeset document")+(String.IsNullOrEmpty(main)?"":"   "+main));
+            if(w.page>0)report.AppendLine(w.page+(ja?" ページ":w.page==1?" page":" pages"));
             if(w.encoded!=null){
                 string text=Program.Utf8.GetString(Convert.FromBase64String(w.encoded));
-                report.AppendLine("Compiled text   "+new StringInfo(text).LengthInTextElements+" characters   "+NativePdf.WordCount(text)+" words");
+                report.AppendLine((ja?"文書全体　":"Document text   ")+Counts(text,ja));
+                report.AppendLine(ja?"組版後のテキストを、空白と改行を含めて数えています。":
+                    "Counts include spaces and line breaks in the typeset text.");
             }
             if(w.end>w.start){
                 string selected=w.text.Substring(w.start,w.end-w.start);
-                report.AppendLine("Selection   "+new StringInfo(selected).LengthInTextElements+" characters   "+NativePdf.WordCount(selected)+" words");
+                report.AppendLine((ja?"原稿の選択範囲（Typst の記法を含む）　":"Selected source (including Typst markup)   ")+Counts(selected,ja));
             }
-            report.AppendLine().AppendLine("Fonts");
-            foreach(var font in w.used??new object[0]){
-                report.AppendLine(Str(font,"fullName")+"  "+Str(font,"style")+"  "+Str(font,"weight")+"  × "+Str(font,"uses")+"   "+Path.GetFileName(Str(font,"firstOccurFile"))+"  "+Str(font,"firstOccurLine"));
+            if(w.encoded!=null||w.end>w.start)report.AppendLine(ja?"語数は概算です。日本語の文章では文字数を目安にしてください。":
+                "Word counts are estimates. For languages without spaces between words, use the character count.");
+            if(w.diagnostics!=null&&w.diagnostics.Length==2){
+                report.AppendLine().AppendLine((ja?"編集中のファイル":"Active file")+(String.IsNullOrEmpty(source)?"":"   "+source));
+                report.AppendLine(ja?"エラー "+w.diagnostics[0]+" 件、警告 "+w.diagnostics[1]+" 件":
+                    "Errors   "+w.diagnostics[0]+"     Warnings   "+w.diagnostics[1]);
+            }
+            if(w.elapsed.HasValue)report.AppendLine().AppendLine((ja?
+                "直近の組版時間（開始通知から終了通知まで）　":
+                "Last compilation (measured between notifications)   ")+w.elapsed+" ms");
+            var used=w.used??new object[0];
+            report.AppendLine().AppendLine(ja?"使用フォント":"Fonts used in the document");
+            if(used.Length==0)report.AppendLine(ja?"フォントの情報を取得できませんでした。":"No font information was available.");
+            foreach(var font in used){
+                string name=Str(font,"fullName"),style=Str(font,"style"),weight=Str(font,"weight");
+                if(name.Length==0)name=Str(font,"family");
+                if(name.Length==0)continue;
+                report.Append("• ").Append(name);
+                if(style.Length>0&&style!="normal")report.Append("  ").Append(style);
+                if(weight.Length>0)report.Append(ja?"　太さ ":"  ·  weight ").Append(weight);
+                string uses=Str(font,"uses");
+                if(uses.Length>0)report.Append(ja?"　使用回数 ":"  ·  uses ").Append(uses);
+                var file=Path.GetFileName(Str(font,"firstOccurFile"));
+                int line;
+                if(!String.IsNullOrEmpty(file)){
+                    report.Append(ja?"　最初に使った箇所 ":"  ·  first used in ").Append(file);
+                    if(int.TryParse(Str(font,"firstOccurLine"),out line)&&line>0)
+                        report.Append(ja?" の "+line+" 行目":", line "+line);
+                }
+                report.AppendLine();
             }
             var found=new HashSet<string>((w.families??new object[0]).Select(x=>Str(x,"name")),StringComparer.OrdinalIgnoreCase);
             if(w.checkFonts!=false&&found.Count>0){
+                var missing=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach(Match match in Regex.Matches(w.text,"\\bfont\\s*:\\s*(?:\\([^)]*\\)|\"[^\"]+\")")){
                     foreach(Match name in Regex.Matches(match.Value,"\"([^\"]+)\"")){
-                        if(!found.Contains(name.Groups[1].Value))report.AppendLine("Check font   "+name.Groups[1].Value);
+                        if(!found.Contains(name.Groups[1].Value))missing.Add(name.Groups[1].Value);
                     }
                 }
+                if(missing.Count>0)report.AppendLine().AppendLine(ja?"編集中のファイルで指定したフォントのうち、Tinymist が見つけられなかったもの":"Font names in the active file not found by Tinymist").AppendLine(String.Join(", ",missing));
             }
             return report.ToString();
         }
@@ -222,10 +266,22 @@ namespace TypstTools {
             }
             protected override void Dispose(bool disposing){if(disposing&&sample!=null)sample.Dispose();base.Dispose(disposing);}
         }
-        static void Show(string title,string text){
+        internal class ReportBox:TextBox {
+            protected override bool ProcessCmdKey(ref Message message,Keys key){
+                if(key!=(Keys.Control|Keys.A))return base.ProcessCmdKey(ref message,key);
+                SelectAll();
+                return true;
+            }
+        }
+        static void Show(string title,string text,string shortcut=null){
+            bool wrap=shortcut!=null;
             using(var form=new Form{Text=title+" — Vez",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(760,490),AutoScaleMode=AutoScaleMode.Dpi}){
-                var body=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10),Text=(text??"").Replace("\r\n","\n").Replace("\n","\r\n")};
-                form.Controls.Add(body);form.ShowDialog();
+                var body=new ReportBox{Dock=DockStyle.Fill,AccessibleName=title,ReadOnly=true,Multiline=true,ScrollBars=wrap?ScrollBars.Vertical:ScrollBars.Both,WordWrap=wrap,
+                    Font=wrap?new Font(SystemFonts.MessageBoxFont.FontFamily,10):new Font("Consolas",10),Text=(text??"").Replace("\r\n","\n").Replace("\n","\r\n")};
+                form.Controls.Add(body);
+                if(wrap)form.Controls.Add(new Label{Dock=DockStyle.Bottom,AutoSize=true,Padding=new Padding(5),Text=shortcut});
+                form.Shown+=(s,e)=>{body.Focus();body.Select(0,0);};
+                form.ShowDialog();
             }
         }
         static string Package(Writing w,bool create){

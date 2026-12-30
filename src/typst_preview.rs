@@ -680,7 +680,7 @@ impl Preview {
         let reopening = restored.is_some();
         let (mode, follow, bookmark) =
             restored.unwrap_or_else(|| ("live".into(), features.follow, None));
-        let follow = follow && features.follow;
+        let follow = features.always_follow || (follow && features.follow);
         let mode = match mode.as_str() {
             "pdf" => Mode::Pdf,
             "draft" if features.draft => Mode::Draft,
@@ -749,8 +749,15 @@ impl Preview {
         }
         cx.observe_global::<Features>(|p, cx| {
             let prefs = *cx.global::<Features>();
-            if p.preferences.follow != prefs.follow && p.follow != prefs.follow {
-                p.toggle(cx);
+            if p.preferences.always_follow != prefs.always_follow
+                || (!prefs.always_follow && p.preferences.follow != prefs.follow)
+            {
+                let enabled = prefs.always_follow || prefs.follow;
+                if p.follow != enabled {
+                    p.toggle_with_sync(CursorSync::Reveal, cx);
+                } else if prefs.always_follow {
+                    p.sync_cursor(CursorSync::Reveal, cx);
+                }
             }
             if p.mode == Mode::Live
                 && (prefs.save_only != p.preferences.save_only
@@ -978,12 +985,15 @@ impl Preview {
     fn sync_cursor(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
         // While stopped, edits must neither schedule a jump nor cancel an
         // explicit one-shot reveal still waiting for a page.
-        if !sync.allowed(self.follow, self.preferences.click_only) {
+        let click_only = self.preferences.click_only && !self.preferences.always_follow;
+        if !sync.allowed(self.follow, click_only) {
             return;
         }
         let automatic = sync == CursorSync::Follow;
+        let Some(view) = &self.live else { return };
+        let live = view.read(cx);
         if self.mode != Mode::Live
-            || !self.live.as_ref().is_some_and(|v| v.read(cx).visible())
+            || !live.visible()
             || automatic
                 && self
                     .reverse_jump
@@ -997,10 +1007,8 @@ impl Preview {
         // Consecutive misses on a secondary document still get a final
         // lookup when the cursor stops. Returning to the paper is immediate.
         let quiet = automatic
-            && self
-                .live
-                .as_ref()
-                .and_then(|v| v.read(cx).unanswered_source())
+            && live
+                .unanswered_source()
                 .is_some_and(|path| {
                     self.editor
                         .upgrade()
@@ -1011,8 +1019,8 @@ impl Preview {
                 });
         // Resolve an already mapped glyph without waiting for the LSP debounce.
         // A miss moves no state forward. Re-read the editor after the delay.
-        let local =
-            automatic && !quiet && self.live.as_ref().is_some_and(|v| v.read(cx).has_anchor());
+        let local = automatic && !quiet && live.has_anchor();
+        let target = (view.entity_id(), live.navigation_id);
         self.sync_task = Some(cx.spawn(async move |this, cx| {
             for local_only in [true, false] {
                 if local_only {
@@ -1026,6 +1034,10 @@ impl Preview {
                 }
                 let Some((path, pos)) = this
                     .update(cx, |this, cx| {
+                        let view = this.live.as_ref()?;
+                        if (view.entity_id(), view.read(cx).navigation_id) != target {
+                            return None;
+                        }
                         let editor = this.editor.upgrade()?;
                         let buffer = source(&editor, cx)?;
                         // Chapters may live outside the root directory. Only rule
@@ -1075,12 +1087,10 @@ impl Preview {
                             };
                             (pos, hint)
                         });
-                        this.live
-                            .as_ref()?
-                            .update(cx, |v, cx| {
-                                v.request_cursor(&path, pos, hint, local_only, sync, cx)
-                            })
-                            .then_some((path, pos))
+                        view.update(cx, |v, cx| {
+                            v.request_cursor(&path, pos, hint, local_only, sync, cx)
+                        })
+                        .then_some((path, pos))
                     })
                     .ok()
                     .flatten()
@@ -1256,7 +1266,11 @@ impl Preview {
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.toggle_with_sync(CursorSync::Reveal, cx);
+        if self.preferences.always_follow {
+            self.sync_cursor(CursorSync::Reveal, cx);
+        } else {
+            self.toggle_with_sync(CursorSync::Reveal, cx);
+        }
     }
     fn toggle_with_sync(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
         self.follow = !self.follow;

@@ -95,6 +95,51 @@ function Close-TestDialog([string]$name){
 }
 Invoke-VezFixture desktop {
     param($test)
+    if($Only -contains 'Session'){
+        # The installer tests the helper's command line separately. Exercise
+        # the real editor with startup restoration off and a dirty buffer.
+        $env:ZED_TYPST_MANAGED=$null
+        $env:ZED_STATELESS=$null
+        $env:LOCALAPPDATA="$test\local"
+        $env:APPDATA="$test\roaming"
+        New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:APPDATA | Out-Null
+        foreach($kind in 'folder','standalone'){
+            $data="$test\$kind"
+            New-Item -ItemType Directory -Path "$data\config","$data\paper" | Out-Null
+            $src="$data\paper\session-check.txt"
+            [IO.File]::WriteAllText($src,'XYZ')
+            @{telemetry=@{diagnostics=$false;metrics=$false};disable_ai=$true;auto_update=$false
+              ensure_final_newline_on_save=$false;auto_install_extensions=@{html=$false};suggest_extensions=$false
+              restore_on_startup="none";session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$true}
+            } | ConvertTo-Json -Depth 6 | Set-Content "$data\config\settings.json" -Encoding utf8NoBOM
+            '[{"bindings":{"f6":"workspace::Save","f8":"editor::Delete","f9":"zed::Quit"}}]' |
+                Set-Content "$data\config\keymap.json" -Encoding utf8NoBOM
+            $opts='--user-data-dir "'+$data+'"'
+            $open=if($kind -eq 'folder'){'"'+$data+'\paper" "'+$src+'"'}else{'"'+$src+'"'}
+            foreach($round in 1,2){
+                $arguments=if($round -eq 1){$opts+' '+$open}else{$opts+' --vez-restore-session'}
+                $app=[PreviewDesktop]::new($editor,$arguments,"$slotDir\app")
+                try{
+                    Wait-PreviewControl "$kind session (launch $round)" {
+                        $app.Editor('session-check.txt') -ne [IntPtr]::Zero
+                    } 40 | Out-Null
+                    Start-Sleep -Milliseconds 1200
+                    if($round -eq 1){
+                        $app.Key(119) # Delete X, leaving YZ unsaved.
+                        Start-Sleep -Milliseconds 1300
+                    }else{
+                        $app.Key(117) # Save the restored buffer.
+                        Wait-PreviewControl 'saving restored contents' { [IO.File]::ReadAllText($src) -ceq 'YZ' } | Out-Null
+                    }
+                    $app.Key(120) # Quit via the normal workspace shutdown path.
+                    if(!$app.WaitForExit(20000)){throw "Could not quit after $kind launch $round"}
+                    if($round -eq 1 -and [IO.File]::ReadAllText($src) -cne 'XYZ'){throw 'Expected an unsaved edit'}
+                }finally{$app.Dispose()}
+            }
+            Write-Host "PASS restored $kind session with unsaved edits"
+        }
+        return
+    }
     $cfg="$test\data\config"
     New-Item -ItemType Directory -Path $cfg,"$test\data\extensions\installed","$test\paper" | Out-Null
     Copy-Item -LiteralPath "$slotDir\runtime\typst" -Destination "$test\data\extensions\installed" -Recurse

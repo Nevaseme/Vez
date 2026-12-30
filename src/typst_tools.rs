@@ -784,13 +784,18 @@ fn run_writing(
         }
         if tinymist {
             if mode == "tm-summary" {
-                let elapsed = ws.items_of_type::<Preview>(cx).next().and_then(|v| {
+                if let Some((elapsed, pages)) = ws.items_of_type::<Preview>(cx).find_map(|v| {
                     let p = v.read(cx);
-                    (path_of(&p.root, cx).as_ref() == Some(main.as_ref().unwrap_or(&path)))
-                        .then_some(p.compilation.elapsed)
-                        .flatten()
-                });
-                payload["elapsed"] = json!(elapsed);
+                    let info = &p.compilation;
+                    (path_of(&p.root, cx).as_ref() == Some(main.as_ref().unwrap_or(&path))
+                        && info.state == "compileSuccess")
+                        .then_some((info.elapsed, info.counts.map(|(_, _, pages)| pages)))
+                }) {
+                    payload["elapsed"] = json!(elapsed);
+                    if let Some(pages) = pages {
+                        payload["page"] = json!(pages);
+                    }
+                }
                 payload["checkFonts"] = json!(ui::vez_i18n::option("missing-fonts"));
             }
             if main.is_none()
@@ -1132,9 +1137,11 @@ impl Render for PrintedPage {
     }
 }
 
-fn follow_button(owner: WeakEntity<Preview>, following: bool) -> ui::IconButton {
+fn follow_button(owner: WeakEntity<Preview>, following: bool, always: bool) -> ui::IconButton {
     use ui::vez_i18n::label as tr;
-    let label = tr(if following {
+    let label = tr(if always {
+        "Center on cursor"
+    } else if following {
         "Pause following"
     } else {
         "Return to cursor and resume following"
@@ -1467,7 +1474,7 @@ impl Preview {
                 );
             }
             if mode == Mode::Live {
-                row = row.child(follow_button(cx.weak_entity(), self.follow));
+                row = row.child(follow_button(cx.weak_entity(), self.follow, self.preferences.always_follow));
             }
             row = row.child(
                 IconButton::new("find", IconName::MagnifyingGlass)

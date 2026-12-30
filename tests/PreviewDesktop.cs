@@ -73,6 +73,7 @@ public sealed class PreviewDesktop : IDisposable {
             process=info.process;
         } finally {CloseHandle(info.thread);if(process==IntPtr.Zero)CloseHandle(info.process);}
     }
+    public bool WaitForExit(uint timeoutMs){return WaitForSingleObject(process,timeoutMs)==0;}
     public void CheckAlive(string step){
         if(WaitForSingleObject(process,0)!=258)throw new Exception("Vez exited during "+step+" (PID "+pid+").");
     }

@@ -20,6 +20,7 @@ pub struct Features {
     pub draft: bool,
     pub low_ram: bool,
     pub follow: bool,
+    pub always_follow: bool,
     pub click_only: bool,
     pub pause_on_scroll: bool,
     pub doi_paste: VezDoiPaste,
@@ -120,6 +121,7 @@ impl Features {
             draft: preview.draft.unwrap_or(true),
             low_ram: preview.low_ram.unwrap_or(true),
             follow: preview.follow.unwrap_or(true),
+            always_follow: preview.always_follow.unwrap_or(false),
             click_only: preview.click_only.unwrap_or(false),
             pause_on_scroll: preview.pause_on_scroll.unwrap_or(true),
             source_double_click: preview.source_double_click.unwrap_or_default(),
@@ -182,6 +184,7 @@ fn flag(data: &mut VezSettings, feature: Feature) -> &mut Option<bool> {
         Feature::ClickOnly => &mut data.preview.get_or_insert_default().click_only,
         Feature::PauseOnScroll => &mut data.preview.get_or_insert_default().pause_on_scroll,
         Feature::Follow => &mut data.preview.get_or_insert_default().follow,
+        Feature::AlwaysFollow => &mut data.preview.get_or_insert_default().always_follow,
         Feature::CursorRing => &mut data.preview.get_or_insert_default().cursor_ring,
         Feature::SaveOnly => &mut data.preview.get_or_insert_default().save_only,
         Feature::Partial => &mut data.preview.get_or_insert_default().partial,
@@ -206,7 +209,10 @@ pub fn set_rdkit(enabled: bool, cx: &mut App) {
 
 fn update_switch(key: &'static str, default: bool, value: bool, cx: &mut App) {
     update_vez(cx, move |data, parent| {
-        let inherited = parent.writing_switch(key).and_then(|v| *v).unwrap_or(default);
+        let inherited = parent
+            .writing_switch(key)
+            .and_then(|v| *v)
+            .unwrap_or(default);
         if let Some(slot) = data.writing_switch(key) {
             *slot = (value != inherited).then_some(value);
         }
@@ -397,22 +403,16 @@ fn export_choices(
         .map(|&(id, value, title)| {
             Button::new(id, title)
                 .tooltip(move |_, cx| {
-                    ui::Tooltip::with_meta(
-                        format!("lsp.tinymist.settings.{key}"),
-                        None,
-                        if key == "exportPdf" {
-                            tr(
-                                "Choose when to write a PDF automatically.",
-                                "PDFの書き出しを行うタイミングを選びます。",
-                            )
-                        } else {
-                            tr(
-                                "Choose the destination for automatic exports.",
-                                "自動出力したPDFの保存先を選びます。",
-                            )
-                        },
-                        cx,
-                    )
+                    let detail = match id {
+                        "pdf-manual" => tr("Write a PDF only when you choose Save PDF.", "「PDF を保存」を選んだときだけ書き出します。"),
+                        "pdf-title" => tr("Export on save only if you set a document title with #set document. A heading alone does not count.", "文書のタイトルを設定した原稿だけ、保存時に書き出します。見出しだけでは対象になりません。"),
+                        "pdf-save" => tr("Update the PDF whenever you save, including autosaves.", "Ctrl+S や自動保存で原稿を保存するたびに PDF を更新します。"),
+                        "pdf-type" => tr("Update the PDF as you type. This may slow down large documents.", "入力中も PDF を更新します。長い原稿では動作が遅くなることがあります。"),
+                        "pdf-beside" => tr("Save the PDF next to the main Typst file.", "親原稿と同じフォルダーに PDF を保存します。"),
+                        "pdf-target" => tr("Save PDFs under target, keeping the project’s folder structure.", "プロジェクト内のフォルダー構成を保ったまま、target フォルダーに PDF を保存します。"),
+                        _ => title,
+                    };
+                    ui::Tooltip::with_meta(title, None, format!("{detail}\nlsp.tinymist.settings.{key}"), cx)
                 })
                 .toggle_state(selected == value)
                 .disabled(disabled)
@@ -492,13 +492,13 @@ fn export_settings(cx: &App) -> AnyElement {
         )
     } else {
         tr(
-            "Choose when Tinymist writes a PDF. Low RAM mode pauses automatic export.",
-            "TinymistがPDFを書き出すタイミングを選びます。省メモリモード中は自動出力が停止します。",
+            "Save a PDF manually from the preview. Automatic export is off.",
+            "自動出力はオフです。プレビューから手動で PDF を保存できます。",
         )
     };
     v_flex()
         .gap_2()
-        .child(Label::new(tr("PDF export", "PDFの出力")))
+        .child(heading(tr("Automatic PDF export", "PDF の自動出力")))
         .children(["exportPdf", "outputPath"].into_iter().filter_map(|key| {
             pdf_export::preference_issue(options, key, "never")
                 .map(|issue| preference_warning(key, issue))
@@ -559,6 +559,16 @@ fn tr(en: &'static str, ja: &'static str) -> &'static str {
     if ui::vez_i18n::enabled() { ja } else { en }
 }
 
+fn heading(title: &'static str) -> impl IntoElement {
+    v_flex()
+        .pt_3()
+        .child(Label::new(title).weight(gpui::FontWeight::BOLD))
+}
+
+fn note(text: &'static str) -> impl IntoElement {
+    Label::new(text).size(LabelSize::Small).color(Color::Muted)
+}
+
 pub(crate) fn render(
     page: &SettingsWindow,
     scroll: &ScrollHandle,
@@ -571,21 +581,33 @@ pub(crate) fn render(
     let flags = *cx.global::<Features>();
     let options = [
         (
+            Feature::AlwaysFollow,
+            flags.always_follow,
+            tr("Always follow the cursor", "カーソルに常に追従"),
+            tr(
+                "Keep the current line centered as you type, click or use the arrow keys. If you scroll away, Live returns to the cursor the next time you edit or move it.",
+                "入力、クリック、矢印キーでの移動に合わせて、該当する行を中央に表示します。手動でスクロールした後は、次に原稿を操作するまでその位置で読めます。",
+            ),
+        ),
+        (
             Feature::Follow,
             flags.follow,
-            tr("Follow the source", "原稿に追従"),
+            tr("Follow when Live opens", "Live を開いたら追従を開始"),
             tr(
-                "Start new previews with Follow enabled.",
-                "プレビューを開いたときに原稿のカーソル位置に追従します。",
+                "Scroll to the current line when it goes out of view.",
+                "カーソルに対応する行が画面外に出たときにスクロールします。",
             ),
         ),
         (
             Feature::PauseOnScroll,
             flags.pause_on_scroll,
-            tr("Pause following on scroll", "手動スクロールで追従を停止"),
             tr(
-                "Use the crosshair to return to the cursor and resume following.",
-                "照準ボタンでカーソル位置へ戻り、追従を再開します。",
+                "Pause following when I scroll",
+                "手動でスクロールしたら追従を一時停止",
+            ),
+            tr(
+                "Scroll to read another page while you write. Click the crosshair to follow the cursor again.",
+                "別のページを見ながら原稿を書けます。照準ボタンを押すとカーソルの位置に戻り、追従を再開します。",
             ),
         ),
         (
@@ -594,7 +616,7 @@ pub(crate) fn render(
             tr("Follow clicks only", "クリック時だけ追従"),
             tr(
                 "Keep the page still while typing or moving with arrow keys.",
-                "入力中や矢印キーでの移動中はページを動かしません。",
+                "入力中や矢印キーでの移動中は、表示位置を保ちます。",
             ),
         ),
         (
@@ -602,7 +624,7 @@ pub(crate) fn render(
             flags.cursor_ring,
             tr("Show cursor ring", "カーソル位置に丸を表示"),
             tr(
-                "Mark the corresponding text when jumping.",
+                "Briefly highlight where the cursor is in the typeset text.",
                 "ジャンプした箇所を一時的に丸で示します。",
             ),
         ),
@@ -615,7 +637,7 @@ pub(crate) fn render(
             ),
             tr(
                 "Keep the last saved view while typing. PDF export is separate.",
-                "入力中は保存時の表示を保ちます。PDFの自動出力とは別の設定です。",
+                "入力中は保存時の表示を保ちます。PDF の自動出力には影響しません。",
             ),
         ),
         (
@@ -623,7 +645,7 @@ pub(crate) fn render(
             flags.partial,
             tr("Partial rendering", "部分描画"),
             tr(
-                "Request visible pages first.",
+                "Render visible pages first to reduce work on long documents.",
                 "表示中のページを優先します。",
             ),
         ),
@@ -633,7 +655,7 @@ pub(crate) fn render(
             tr("Dark preview", "ダークプレビュー"),
             tr(
                 "Use dark pages in Live and PDF previews. Exported PDFs keep their original colors.",
-                "ライブとPDFの表示を暗くします。出力するPDFの色は変わりません。",
+                "Live と PDF の背景を暗くします。書き出した PDF の色は変わりません。",
             ),
         ),
         (
@@ -641,8 +663,8 @@ pub(crate) fn render(
             flags.draft,
             "Draft",
             tr(
-                "Replace heavy figures with placeholders in saved previews.",
-                "保存した原稿のプレビューでは、重い図を枠で表示します。",
+                "Show Draft in the preview menu. Draft replaces large figures with placeholders.",
+                "プレビューのメニューに「下書き」を追加します。重い図を枠で置き換えて表示します。",
             ),
         ),
         (
@@ -650,8 +672,8 @@ pub(crate) fn render(
             flags.low_ram,
             "Low RAM",
             tr(
-                "Pause Tinymist and display one rendered page at a time.",
-                "Tinymistを一時停止し、1ページずつ表示します。PDFの自動出力も停止します。",
+                "Show Low RAM in the preview menu. It displays one page at a time and pauses automatic PDF export.",
+                "プレビューのメニューに「省メモリ」を追加します。使用中は1ページずつ表示し、PDF の自動出力を停止します。",
             ),
         ),
         (
@@ -659,8 +681,8 @@ pub(crate) fn render(
             flags.edit_pdf,
             "Edit PDF (Preview)",
             tr(
-                "Select text or a numbered equation in the PDF to edit the Typst source.",
-                "PDFで文章や番号付きの数式を選択して、原稿を編集します。",
+                "Show Edit PDF in the preview menu. Changes to supported text and equations update the Typst source.",
+                "プレビューに PDF 編集モードを追加します。対応する文章や数式を編集すると、元の Typst 原稿も書き換わります。",
             ),
         ),
     ];
@@ -679,14 +701,14 @@ pub(crate) fn render(
         .gap_4()
         .overflow_y_scroll()
         .track_scroll(scroll)
-        .children(installation.map(|render| render(cx)))
         .child(h_flex().flex_wrap().gap_2().child(
             Button::new("vez-edit-settings", tr("Edit settings.json", "settings.json を編集"))
+                .tooltip(ui::Tooltip::text(tr("Edit user settings directly. Save the file to apply changes.", "ユーザー設定を直接編集します。保存すると変更が反映されます。")))
                 .on_click(cx.listener(|page, _, win, cx| page.open_current_settings_file(win, cx))),
-        ).child(Label::new(tr("Hover over an option for details.", "項目にマウスを合わせると説明が表示されます。")).size(LabelSize::Small).color(Color::Muted)))
+        ))
         .child(
             Checkbox::new("vez-ui-ja", lang)
-                .tooltip(|_,cx| ui::Tooltip::with_meta("vez.japanese_ui",None,tr("Show supported menus and controls in Japanese.", "対応するメニューやボタンを日本語で表示します。"),cx))
+                .tooltip(|_,cx| ui::Tooltip::with_meta(tr("Japanese UI", "日本語表示"), None, tr("Show supported menus and controls in Japanese.\nvez.japanese_ui", "対応するメニューやボタンを日本語で表示します。\nvez.japanese_ui"), cx))
                 .label(tr(
                     "Japanese UI (Preview) · 日本語表示",
                     "日本語表示（試験機能）",
@@ -696,7 +718,60 @@ pub(crate) fn render(
                     cx.notify();
                 })),
         )
-        .child(Label::new(tr("PDF reader", "PDFビューア")))
+        .child(heading(tr("Live preview", "ライブプレビュー")))
+        .child(double_click_choices(flags.source_double_click))
+        .children(
+            options
+                .into_iter()
+                .map(|(feature, enabled, title, description)| {
+                    let overridden = flags.always_follow && matches!(
+                        feature, Feature::Follow | Feature::PauseOnScroll | Feature::ClickOnly
+                    );
+                    let state = if enabled {
+                        ToggleState::Selected
+                    } else {
+                        ToggleState::Unselected
+                    };
+                    v_flex()
+                        .gap_1()
+                        .when(matches!(feature, Feature::Draft), |row| {
+                            row.child(heading(tr("Preview modes", "プレビューのモード")))
+                        })
+                        .child(
+                            Checkbox::new(ElementId::from(feature.marker()), state)
+                                .label(ui::vez_i18n::label(title))
+                                .disabled(overridden)
+                                .tooltip(move |_,cx| {
+                                    use Feature::*;
+                                    let key = match feature {
+                                        AlwaysFollow => "vez.preview.always_follow",
+                                        Follow => "vez.preview.follow",
+                                        PauseOnScroll => "vez.preview.pause_on_scroll",
+                                        ClickOnly => "vez.preview.click_only",
+                                        CursorRing => "vez.preview.cursor_ring",
+                                        SaveOnly => "vez.preview.save_only",
+                                        Partial => "vez.preview.partial",
+                                        DarkPreview => "vez.preview.dark",
+                                        LowRam => "vez.preview.low_ram",
+                                        Draft => "vez.preview.draft",
+                                        EditPdf => "vez.pdf.edit",
+                                        _ => "vez",
+                                    };
+                                    ui::Tooltip::with_meta(ui::vez_i18n::label(title), None, format!("{description}\n{key}"), cx)
+                                })
+                                .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
+                                    set_flag(feature, *next == ToggleState::Selected, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .when(!overridden, |row| row.child(note(description)))
+                        .when(flags.always_follow && matches!(feature, Feature::AlwaysFollow), |row| {
+                            row.child(note(tr("Turn off “Always follow the cursor” to change the next three settings.",
+                                "次の3項目は「カーソルに常に追従」をオフにすると有効になります。")))
+                        })
+                }),
+        )
+        .child(heading(tr("PDF reader", "PDF ビューア")))
         .child(
             Checkbox::new(
                 "pdf-window",
@@ -710,7 +785,10 @@ pub(crate) fn render(
                 "Open PDFs in a separate window",
                 "PDFを別ウィンドウで開く",
             ))
-            .tooltip(ui::Tooltip::text("vez.pdf.separate_window"))
+            .tooltip(|_,cx| ui::Tooltip::with_meta(
+                tr("Open PDFs in a separate window", "PDF を別ウィンドウで開く"), None,
+                tr("With this on, Ctrl+O opens PDFs in a new window. With it off, PDFs open in a tab. Ctrl+Alt+O reverses that choice.\nvez.pdf.separate_window",
+                    "オンなら Ctrl+O で別ウィンドウに、オフならタブに開きます。Ctrl+Alt+O では逆になります。\nvez.pdf.separate_window"), cx))
             .on_click(cx.listener(|_, state: &ToggleState, _, cx| {
                 set_flag(Feature::PdfWindow, *state == ToggleState::Selected, cx);
                 cx.notify();
@@ -734,54 +812,11 @@ pub(crate) fn render(
         .child(export_settings(cx))
         .child(folder_options(cx))
         .child(Label::new(tr("For project fonts and output folders, select a project in Settings.","プロジェクトごとのフォントと出力先は、設定で対象プロジェクトを選んで変更できます。")).size(LabelSize::Small).color(Color::Muted))
-        .child(language_options(cx))
-        .child(writing_settings(cx))
+        .child(heading(tr("Citations and bibliography", "引用と参考文献")))
         .child(citation_choices(flags.doi_paste, flags.bibliography_style))
-        .child(Label::new(tr("Typst preview", "Typstプレビュー")))
-        .child(double_click_choices(flags.source_double_click))
-        .children(
-            options
-                .into_iter()
-                .map(|(feature, enabled, title, description)| {
-                    let state = if enabled {
-                        ToggleState::Selected
-                    } else {
-                        ToggleState::Unselected
-                    };
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            Checkbox::new(ElementId::from(feature.marker()), state)
-                                .label(ui::vez_i18n::label(title))
-                                .tooltip(move |_,cx| {
-                                    use Feature::*;
-                                    let key = match feature {
-                                        Follow => "vez.preview.follow",
-                                        PauseOnScroll => "vez.preview.pause_on_scroll",
-                                        ClickOnly => "vez.preview.click_only",
-                                        CursorRing => "vez.preview.cursor_ring",
-                                        SaveOnly => "vez.preview.save_only",
-                                        Partial => "vez.preview.partial",
-                                        DarkPreview => "vez.preview.dark",
-                                        LowRam => "vez.preview.low_ram",
-                                        Draft => "vez.preview.draft",
-                                        EditPdf => "vez.pdf.edit",
-                                        _ => "vez",
-                                    };
-                                    ui::Tooltip::with_meta(key, None, description, cx)
-                                })
-                                .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
-                                    set_flag(feature, *next == ToggleState::Selected, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Label::new(description)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                }),
-        )
+        .child(writing_settings(cx))
+        .child(language_options(cx))
+        .children(installation.map(|render| render(cx)))
         .into_any_element()
 }
 
@@ -790,11 +825,20 @@ fn citation_choices(paste: VezDoiPaste, style: VezBibliographyStyle) -> impl Int
         v_flex().gap_1().child(Label::new(label)).child(
             h_flex().flex_wrap().gap_1().children(items.into_iter().map(|(id, title, active)| {
                 Button::new(id, title).toggle_state(active)
-                    .tooltip(move |_,cx| ui::Tooltip::with_meta(if id.starts_with("doi-") {"vez.writing.doi_paste"} else {"vez.writing.bibliography_style"}, None, if id.starts_with("doi-") {
-                        tr("Convert only a single DOI pasted in a local Typst document.", "ローカルのTypst原稿で DOI を単独で貼り付けたときに適用します。")
-                    } else {
-                        tr("Existing bibliographies keep their style.", "既存の参考文献の書式は変更しません。")
-                    },cx))
+                    .tooltip(move |_,cx| {
+                        let detail = match id {
+                            "doi-text" => tr("Paste the DOI as plain text. No lookup is sent.", "DOI を文字列のまま貼り付けます。外部への問い合わせは行いません。"),
+                            "doi-cite" => tr("Save the reference in a .bib file and insert a citation at the cursor.", "書誌情報を .bib ファイルに保存し、カーソル位置に引用を挿入します。"),
+                            "doi-refs" => tr("Add the work to the bibliography without citing it in the text.", "本文に引用を挿入せず、参考文献一覧にだけ追加します。"),
+                            "bib-ieee" => tr("Number citations in the order they appear, for example [1].", "本文で引用した順に番号を振り、[1] のように示します。"),
+                            "bib-apa" => tr("Use APA author–date citations, such as (Lee, 2025).", "著者名と年を (Lee, 2025) のように示す APA 方式を使います。"),
+                            "bib-chicago" => tr("Use Chicago author–date citations, such as (Lee 2025).", "著者名と年を (Lee 2025) のように示すシカゴ方式を使います。"),
+                            "bib-mla" => tr("Use MLA citations with the author and, when supplied, a page number.", "著者名と、指定した場合はページ番号を示す MLA 方式を使います。"),
+                            _ => title,
+                        };
+                        let key = if id.starts_with("doi-") { "vez.writing.doi_paste" } else { "vez.writing.bibliography_style" };
+                        ui::Tooltip::with_meta(title, None, format!("{detail}\n{key}"), cx)
+                    })
                     .on_click(move |_,_,cx| update_vez(cx,move |data,parent| {
                         let inherited = parent.writing.as_ref();
                         let w = data.writing.get_or_insert_default();
@@ -822,17 +866,18 @@ fn citation_choices(paste: VezDoiPaste, style: VezBibliographyStyle) -> impl Int
     };
     v_flex().gap_1()
         .child(row(tr("Paste a DOI", "DOIを貼り付けたとき"), vec![
-            ("doi-text",tr("Keep text","そのまま"),paste==VezDoiPaste::Text),
-            ("doi-cite",tr("Cite in text","本文に引用"),paste==VezDoiPaste::Cite),
-            ("doi-refs",tr("References only","参考文献だけ"),paste==VezDoiPaste::References),
+            ("doi-text",tr("Keep text","そのまま貼り付け"),paste==VezDoiPaste::Text),
+            ("doi-cite",tr("Cite in text","本文に引用を挿入"),paste==VezDoiPaste::Cite),
+            ("doi-refs",tr("References only","参考文献にだけ追加"),paste==VezDoiPaste::References),
         ]))
-        .child(Label::new(tr("Citation modes send new DOIs to doi.org and save the result in a .bib file.", "引用・参考文献への変換では、新しいDOIをdoi.orgに送信し、書誌情報を.bibに保存します。")).size(LabelSize::Small).color(Color::Muted))
-        .child(row(tr("New bibliography style","新規参考文献の書式"),vec![
+        .child(Label::new(tr("To add a reference, Vez looks up the DOI on doi.org and saves the details in a .bib file.", "引用や参考文献を追加するときは、doi.org で DOI を検索し、書誌情報を .bib ファイルに保存します。")).size(LabelSize::Small).color(Color::Muted))
+        .child(row(tr("Style for new bibliographies","参考文献一覧を新規作成するときの書式"),vec![
             ("bib-ieee","IEEE",style==VezBibliographyStyle::Ieee),
             ("bib-apa","APA",style==VezBibliographyStyle::Apa),
             ("bib-chicago","Chicago",style==VezBibliographyStyle::Chicago),
             ("bib-mla","MLA",style==VezBibliographyStyle::Mla),
         ]))
+        .child(note(tr("Existing bibliographies keep their style.", "既存の参考文献一覧の書式は変わりません。")))
 }
 
 fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
@@ -857,11 +902,11 @@ fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
                 .into_iter()
                 .map(move |(id, choice, name)| {
                     Button::new(id, name)
-                        .tooltip(move |_,cx| ui::Tooltip::with_meta("vez.preview.source_double_click", None, match choice {
+                        .tooltip(move |_,cx| ui::Tooltip::with_meta(name, None, format!("{}\nvez.preview.source_double_click", match choice {
                             SelectWord => tr("Select a word as usual.", "通常どおり単語を選択します。"),
                             RevealOnce => tr("Center the clicked location in Live without changing Follow.", "クリックした箇所を Live の中央に表示します。追従のオン・オフは変わりません。"),
                             ResumeFollow => tr("Center the clicked location in Live and turn on Follow.", "クリックした箇所を Live の中央に表示し、追従をオンにします。"),
-                        }, cx))
+                        }), cx))
                         .toggle_state(choice == current)
                         .on_click(move |_, _, cx| {
                             update_vez(cx, move |data, parent| {
@@ -904,7 +949,7 @@ fn language_options(cx: &App) -> AnyElement {
         .and_then(|t| t.format_on_save.as_ref())
         .or(lang.defaults.format_on_save.as_ref())
         .and_then(|v| serde_json::to_value(v).ok());
-    let mut rows = v_flex().gap_2().child(Label::new("Tinymist"));
+    let mut rows = v_flex().gap_2();
     let switches: &[&str] = &["true", "false"];
     let yes = &["enable", "disable"][..];
     let fields: &[(&str, &str, &str, &[&str])] = &[
@@ -916,7 +961,7 @@ fn language_options(cx: &App) -> AnyElement {
         ),
         (
             "format_on_save",
-            tr("Format Typst on save", "保存時にTypstを整形"),
+            tr("Format Typst on save", "保存時に Typst 原稿を整形"),
             "on",
             &["on", "off"],
         ),
@@ -976,13 +1021,13 @@ fn language_options(cx: &App) -> AnyElement {
         ),
         (
             "completion.postfixUfcsLeft",
-            tr("Suggest left argument", "左引数の候補"),
+            tr("Suggest arguments before the expression", "式の前に引数を追加する候補"),
             "true",
             switches,
         ),
         (
             "completion.postfixUfcsRight",
-            tr("Suggest right argument", "右引数の候補"),
+            tr("Suggest arguments after the expression", "式の後に引数を追加する候補"),
             "true",
             switches,
         ),
@@ -1006,19 +1051,19 @@ fn language_options(cx: &App) -> AnyElement {
         ),
         (
             "exportTarget",
-            tr("Export target", "出力先の形式"),
+            tr("Output format", "出力形式"),
             "paged",
             &["paged", "html", "bundle"],
         ),
         (
             "projectResolution",
-            tr("Project resolution", "プロジェクトの判定"),
+            tr("How to find the main file", "メイン原稿の判定方法"),
             "singleFile",
             &["singleFile", "lockDatabase"],
         ),
         (
             "syntaxOnly",
-            tr("Syntax only", "構文のみ"),
+            tr("Limit analysis to syntax", "構文だけを解析"),
             "auto",
             &["auto", "enable", "disable", "onPowerSaving"],
         ),
@@ -1041,6 +1086,16 @@ fn language_options(cx: &App) -> AnyElement {
                     .unwrap_or_else(|| v.to_string())
             })
             .unwrap_or_else(|| default.to_owned());
+        let section = match key {
+            "formatterMode" => Some(tr("Source formatting", "原稿の整形")),
+            "lint.enabled" => Some(tr("Checks and fonts", "チェックとフォント")),
+            "completion.symbol" => Some(tr("Completions and hints", "入力補完とヒント")),
+            "semanticTokens" => Some(tr("Advanced Tinymist settings", "Tinymist の詳細設定")),
+            _ => None,
+        };
+        if let Some(title) = section {
+            rows = rows.child(heading(title));
+        }
         let mut row = h_flex().flex_wrap().gap_1().child(Label::new(title));
         for &value in values {
             let caption = match value {
@@ -1049,13 +1104,22 @@ fn language_options(cx: &App) -> AnyElement {
                 "none" => tr("None", "なし"),
                 "fill" => tr("Fill", "幅に合わせる"),
                 "sentence" => tr("Sentence", "文ごと"),
+                "step" => tr("In stages", "段階的に選ぶ"),
+                "stepless" => tr("All at once", "まとめて表示"),
+                "paged" => tr("Pages", "ページ形式"),
+                "html" => "HTML",
+                "bundle" => tr("Bundle", "一括出力"),
+                "singleFile" => tr("Single file", "ファイルごと"),
+                "lockDatabase" => tr("Project database", "プロジェクトごと"),
+                "auto" => tr("Automatic", "自動"),
+                "onPowerSaving" => tr("On battery saver", "省電力モード時"),
                 "onSave" => tr("On save", "保存時"),
                 "onType" => tr("As you type", "入力時"),
                 _ => value,
             };
             row = row.child(
                 Button::new(format!("tm-{key}-{value}"), caption)
-                    .tooltip(move |_, cx| language_help(key, cx))
+                    .tooltip(move |_, cx| language_help(key, value, title, cx))
                     .toggle_state(issue.is_none() && value == current)
                     .disabled(issue == Some(pdf_export::PreferenceIssue::Parent))
                     .on_click(move |_, _, cx| {
@@ -1097,7 +1161,13 @@ fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
     for &(en, ja, key, title, translated, default) in ui::vez_i18n::SWITCHES {
         if group != en {
             group = en;
-            panel = panel.child(Label::new(tr(en, ja)));
+            panel = panel.child(heading(tr(en, ja)));
+            if en == "Research tools" {
+                panel = panel.child(note(tr(
+                    "Turn on the tools you need. Extra packages are downloaded only when you approve.",
+                    "使う機能を選んでください。追加パッケージは、ダウンロードを承認したときだけ取得します。",
+                )));
+            }
         }
         let state = if ui::vez_i18n::option(key) {
             ToggleState::Selected
@@ -1107,7 +1177,7 @@ fn writing_settings(cx: &mut Context<SettingsWindow>) -> AnyElement {
         panel = panel.child(
             Checkbox::new(ElementId::from(key), state)
                 .label(tr(title, translated))
-                .tooltip(move |_, cx| writing_help(key, cx))
+                .tooltip(move |_, cx| writing_help(key, tr(title, translated), cx))
                 .on_click(cx.listener(move |_, next: &ToggleState, _, cx| {
                     update_switch(key, default, *next == ToggleState::Selected, cx);
                     cx.notify();
@@ -1121,9 +1191,10 @@ pub struct FolderPrompt(pub fn(String, &mut App) -> gpui::Task<Option<String>>);
 impl gpui::Global for FolderPrompt {}
 
 fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
-    let mut rows = v_flex()
-        .gap_2()
-        .child(Label::new(tr("After manual export", "手動の書き出し後")));
+    let mut rows = v_flex().gap_2().child(heading(tr(
+        "After a manual export",
+        "手動で書き出した後の動作",
+    )));
     for (ext, value) in ["pdf", "png", "svg"].into_iter().zip(export_actions()) {
         let mut row = h_flex()
             .flex_wrap()
@@ -1141,15 +1212,13 @@ fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
             row = row.child(
                 Button::new(format!("open-{ext}-{id}"), title)
                     .tooltip(move |_, cx| {
-                        ui::Tooltip::with_meta(
-                            format!("vez.pdf.after_{ext}"),
-                            None,
-                            tr(
-                                "Choose what opens after a manual export.",
-                                "手動で書き出したファイルをどのアプリで開くか選びます。",
-                            ),
-                            cx,
-                        )
+                        let detail = match id {
+                            "save" => tr("Save the file without opening it.", "ファイルを保存します。保存後は開きません。"),
+                            "vez" => tr("Open the exported file in Vez after saving.", "保存したファイルを Vez で開きます。"),
+                            "system" => tr("Open the saved file in the default Windows app for this format.", "保存したファイルを、その形式に関連付けられた Windows のアプリで開きます。"),
+                            _ => tr("Choose what to do after each PDF export.", "PDF を書き出すたびに、保存後の動作を選びます。"),
+                        };
+                        ui::Tooltip::with_meta(title, None, format!("{detail}\nvez.pdf.after_{ext}"), cx)
                     })
                     .toggle_state(value == id)
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -1169,18 +1238,18 @@ fn folder_options(cx: &mut Context<SettingsWindow>) -> AnyElement {
                 Button::new(
                     "choose-image-dir",
                     if images.is_empty() {
-                        "./".to_owned()
+                        tr("Same folder", "同じフォルダー").to_owned()
                     } else {
                         images.clone()
                     },
                 )
                 .tooltip(|_, cx| {
                     ui::Tooltip::with_meta(
-                        "vez.writing.image_folder",
+                        tr("Where to save pasted images", "貼り付けた画像の保存先"),
                         None,
                         tr(
-                            "Use a relative folder such as figures/plots.",
-                            "図/実験 のような相対フォルダーを指定します。",
+                            "Enter a folder such as figures/plots. Leave it blank to use the source folder or project root.\nvez.writing.image_folder",
+                            "図/実験 などのサブフォルダーを指定します。空欄なら、原稿と同じフォルダーかプロジェクトの直下に保存します。\nvez.writing.image_folder",
                         ),
                         cx,
                     )
@@ -1245,16 +1314,25 @@ fn project_settings(
                 "vez-project-json",
                 tr("Edit .zed/settings.json", ".zed/settings.json を編集"),
             )
+            .tooltip(ui::Tooltip::text(tr(
+                "Edit the settings file in this project. Changes override your user settings here.",
+                "このプロジェクトの設定ファイルを開きます。ここで指定した項目はユーザー設定より優先されます。",
+            )))
             .on_click(cx.listener(|page, _, win, cx| page.open_current_settings_file(win, cx))),
         )
         .child(Label::new(tr(
-            "Project · Tinymist",
-            "プロジェクト · Tinymist",
+            "Tinymist settings for this project",
+            "このプロジェクトの Tinymist 設定",
         )));
     if store.error_for_file(file.to_settings()).is_some()
         || options.is_some_and(|v| !v.is_object() && !v.is_null())
     {
-        return rows.child("Check .zed/settings.json").into_any_element();
+        return rows
+            .child(tr(
+                "Fix the errors in .zed/settings.json before editing project settings.",
+                "先に .zed/settings.json のエラーを修正してください。",
+            ))
+            .into_any_element();
     }
     for field in [
         "exportPdf",
@@ -1276,7 +1354,11 @@ fn project_settings(
                 tr("User", "ユーザー")
             };
             let value = if field == "inputs" {
-                format!("{} inputs", setting.as_object().map_or(0, |v| v.len()))
+                format!(
+                    "{} {}",
+                    setting.as_object().map_or(0, |v| v.len()),
+                    tr("inputs", "件の入力値")
+                )
             } else {
                 setting.to_string()
             };
@@ -1293,7 +1375,10 @@ fn project_settings(
             .is_none_or(|list| list.iter().any(|p| !p.is_string()))
     }) || paused && current.is_some()
     {
-        rows = rows.child("Check fontPaths in .zed/settings.json");
+        rows = rows.child(tr(
+            "Check fontPaths in .zed/settings.json.",
+            ".zed/settings.json の fontPaths を確認してください。",
+        ));
     } else {
         let list: Vec<String> = fonts
             .and_then(|s| s.as_array())
@@ -1312,6 +1397,12 @@ fn project_settings(
                         tr("Disable project fonts", "プロジェクトのフォントを無効化")
                     },
                 )
+                .tooltip(ui::Tooltip::text(if paused {
+                    tr("Search these folders for fonts again.", "これらのフォルダーからフォントを読み込む設定に戻します。")
+                } else {
+                    tr("Stop searching these folders. Vez keeps the list so you can enable them again.",
+                       "フォントの検索を一時停止します。フォルダーの一覧は残るので、後から再開できます。")
+                }))
                 .on_click(move |_, win, cx| {
                     edit_project(target.clone(), win, cx, move |opts| {
                         let (from, to) = if paused {
@@ -1331,7 +1422,12 @@ fn project_settings(
         for (i, path) in list.into_iter().enumerate() {
             let target = file.clone();
             rows = rows.child(h_flex().gap_1().child(Label::new(path.clone())).child(
-                Button::new(("remove-project-font", i), tr("Remove", "解除")).on_click(
+                Button::new(("remove-project-font", i), tr("Remove", "一覧から削除"))
+                .tooltip(ui::Tooltip::text(tr(
+                    "Remove this folder from the project’s search paths. The font files stay on disk.",
+                    "このフォルダーを検索先から外します。フォントファイルは削除しません。",
+                )))
+                .on_click(
                     move |_, win, cx| {
                         let path = path.clone();
                         edit_project(target.clone(), win, cx, move |opts| {
@@ -1356,10 +1452,14 @@ fn project_settings(
             Button::new(
                 "add-project-font",
                 tr(
-                    "Add project font folder…",
-                    "プロジェクトにフォントフォルダーを追加…",
+                    "Add project font folder",
+                    "プロジェクトにフォントフォルダーを追加",
                 ),
             )
+            .tooltip(ui::Tooltip::text(tr(
+                "Search an additional folder for fonts in this project only.",
+                "このプロジェクトで使うフォントの検索先を追加します。",
+            )))
             .disabled(paused)
             .on_click(cx.listener(move |_, _, win, cx| {
                 let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -1405,14 +1505,21 @@ fn project_settings(
         .and_then(|s| s.get("outputPath"))
         .is_some_and(|v| !v.is_string());
     if invalid {
-        rows = rows.child("Check outputPath in .zed/settings.json");
+        rows = rows.child(tr(
+            "Check outputPath in .zed/settings.json.",
+            ".zed/settings.json の outputPath を確認してください。",
+        ));
     }
     let clear = file.clone();
     rows.child(
         Button::new(
             "project-output",
-            tr("Automatic PDF folder…", "PDF の自動出力先…"),
+            tr("Set PDF export folder", "PDF の自動出力先を指定"),
         )
+        .tooltip(ui::Tooltip::text(tr(
+            "Enter a folder relative to the project root. Leave it blank to save PDFs in the root folder.",
+            "プロジェクト内の保存先を指定します。空欄ならプロジェクトの直下に PDF を保存します。",
+        )))
         .disabled(invalid)
         .on_click(cx.listener(move |_, _, win, cx| {
             let Some(prompt) = cx.try_global::<FolderPrompt>().map(|p| p.0) else {
@@ -1443,8 +1550,12 @@ fn project_settings(
     .child(
         Button::new(
             "clear-project-output",
-            tr("Use user export location", "ユーザーの出力先を使用"),
+            tr("Use the folder from user settings", "ユーザー設定の出力先に戻す"),
         )
+        .tooltip(ui::Tooltip::text(tr(
+            "Remove this project’s export folder setting. Existing PDFs stay where they are.",
+            "このプロジェクト専用の出力先を解除します。すでに保存した PDF は移動しません。",
+        )))
         .disabled(invalid)
         .on_click(move |_, win, cx| {
             edit_project(clear.clone(), win, cx, |opts| {

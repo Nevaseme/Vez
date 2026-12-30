@@ -298,6 +298,7 @@ try{
 Assert-ExplorerMenu $false
 Invoke-Client explorer-on
 Invoke-Client after-exit 0 $list.Id 'restart'
+if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -Raw) -notmatch ' --vez-restore-session\s*$'){throw 'Update did not request session restoration'}
 if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne "$env:ZTM_TEST_ROOT\versions\$($before.current.directory)\app\Zed.exe"){throw 'Restart selected the wrong executable'}
 $first=$before.current.directory
 $tool="$env:ZTM_TEST_ROOT\versions\$first\app\TypstTools.exe"
@@ -312,7 +313,7 @@ if($PreviewClicks){
     Add-Type -AssemblyName System.Windows.Forms
     if([Windows.Forms.SystemInformation]::UserInteractive){
         $failures=@()
-        foreach($group in 'Tools','Reader','Preview','Settings','Updates'){
+        foreach($group in 'Tools','Reader','Preview','Settings','Updates','Session'){
             & pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/PreviewClicks.ps1" -Slot "$env:ZTM_TEST_ROOT\versions\$first" -Only $group
             if($LASTEXITCODE){$failures+=$group}
         }
@@ -746,6 +747,7 @@ Assert-SingleManager
 if((Read-State).installDir -ne $destination -or !(Test-Path "$destination\Zed-Typst-Manager.exe") -or
     !(Test-Path "$env:ZTM_TEST_ROOT\integration.json")){throw 'Recovery lost program folder or integration'}
 Invoke-Client after-exit 0 $list.Id 'official'
+if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -Raw) -match ' --vez-restore-session'){throw 'Private restart flag reached official Zed'}
 if((Get-FileHash $fixture).Hash -ne $originalHash -or (Test-Path $record)){throw 'Post-reinstall restore mismatch'}
 if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne $fixture){throw 'Restore did not launch the original editor'}
 Write-Output 'PASS reinstall after complete loss of program and profile, exact official restore'

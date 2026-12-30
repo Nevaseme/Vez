@@ -497,7 +497,10 @@ fn after_exit(op: &'static str, window: &mut Window, cx: &mut App) {
     let root = i.root.clone();
     let (detail, accept, cancel) = if op == "restart" {
         (
-            Some(i.restart_detail()),
+            Some(format!("{}\n{}", i.restart_detail(), i.t(
+                "Vez will reopen your projects and tabs after the update.",
+                "更新後に、開いていたプロジェクトとタブを復元します。",
+            ))),
             i.t("Restart to Update", "再起動して更新"),
             i.t("Later", "後で"),
         )
@@ -639,6 +642,10 @@ fn controls(cx: &mut App) -> AnyElement {
     let active = i.state["tabs"] == true;
     let update_button = Button::new("typst-update", t("Check for Updates", "更新を確認"))
         .style(ButtonStyle::Filled)
+        .tooltip(Tooltip::text(t(
+            "Check for a newer release without downloading it.",
+            "新しいバージョンがあるか確認します。ダウンロードは開始しません。",
+        )))
         .disabled(busy || !active)
         .on_click(|_, w, cx| check(w, cx));
     let enabled = i.state["auto"] == true && i.state["downloadOptIn"] == true;
@@ -656,6 +663,7 @@ fn controls(cx: &mut App) -> AnyElement {
     let mut panel = v_flex()
         .w_full()
         .gap_2()
+        .child(Label::new(t("Updates", "アップデート")).weight(gpui::FontWeight::BOLD))
         .child(
             h_flex()
                 .flex_wrap()
@@ -688,14 +696,23 @@ fn controls(cx: &mut App) -> AnyElement {
                 "更新を自動でダウンロード",
             ))
             .disabled(busy || !active)
+            .tooltip(Tooltip::text(t("If this is off, Vez waits for you to click Update before downloading.", "オフにすると、「更新」を押すまでダウンロードを開始しません。")))
             .on_click(move |_, _, cx| run(if enabled { "pause" } else { "resume" }, cx)),
+        )
+        .child(
+            Label::new(t("Vez checks for updates about every six hours while open, even when automatic downloads are off.",
+                "自動ダウンロードがオフでも、Vez の起動中は約6時間ごとに更新を確認します。")).size(LabelSize::Small).color(Color::Muted),
         )
         .child(
             h_flex()
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("typst-versions", t("Choose version…", "バージョンを選択…"))
+                    Button::new("typst-versions", t("Choose version", "バージョンを選択"))
+                        .tooltip(Tooltip::text(t(
+                            "Browse available releases. Vez asks for confirmation before installing one.",
+                            "インストールできるバージョンの一覧を表示します。変更前に確認画面が開きます。",
+                        )))
                         .disabled(busy || ready)
                         .on_click(|_, _, cx| {
                             if cx.global_mut::<Installation>().history.take().is_some() {
@@ -771,15 +788,20 @@ fn controls(cx: &mut App) -> AnyElement {
         "最新版で修復しますか？ 原稿と設定は残ります。",
     );
     let target = if i.integrated {
-        t("Restore official Zed…", "公式 Zed に戻す…")
+        t("Restore official Zed", "公式 Zed に戻す")
     } else {
-        t("Replace existing Zed…", "既存の Zed に導入…")
+        t("Replace existing Zed", "既存の Zed に導入")
     };
     let installation = h_flex()
         .flex_wrap()
         .gap_2()
         .child(
             Button::new("typst-integration", target)
+                .tooltip(Tooltip::text(if i.integrated {
+                    t("Restore the original Zed and choose which settings to keep.", "公式 Zed を復元します。引き継ぐ設定は復元時に選べます。")
+                } else {
+                    t("Choose a Zed installation to replace. Vez keeps the original so you can restore it.", "置き換える Zed を選びます。復元できるよう元の実行ファイルを保存します。")
+                }))
                 .disabled(busy)
                 .on_click(move |_, w, cx| after_exit(action, w, cx)),
         )
@@ -787,7 +809,7 @@ fn controls(cx: &mut App) -> AnyElement {
             p.child(
                 Button::new(
                     "import-profile",
-                    t("Import Zed settings…", "公式 Zed の設定を取り込む…"),
+                    t("Import Zed settings", "公式 Zed の設定を取り込む"),
                 )
                 .disabled(busy || ready)
                 .on_click(|_, w, cx| after_exit("import-profile", w, cx)),
@@ -795,7 +817,7 @@ fn controls(cx: &mut App) -> AnyElement {
         })
         .when(!i.integrated, |p| {
             let label = if active {
-                t("Open official Zed by default…", "起動先を公式 Zed に変更…")
+                t("Open official Zed by default", "起動先を公式 Zed に変更")
             } else {
                 t("Use Vez", "起動先を戻す")
             };
@@ -814,13 +836,14 @@ fn controls(cx: &mut App) -> AnyElement {
         .child(
             Button::new(
                 "typst-shortcut",
-                t("Create desktop shortcut", "デスクトップに作成"),
+                t("Create desktop shortcut", "デスクトップにショートカットを作成"),
             )
             .disabled(busy)
             .on_click(|_, _, cx| run("shortcut", cx)),
         )
         .child(
-            Button::new("typst-repair", t("Repair…", "修復…"))
+            Button::new("typst-repair", t("Repair", "修復"))
+                .tooltip(Tooltip::text(t("Reinstall the latest release and keep your settings and documents.", "原稿と設定を残したまま、最新版を再インストールします。")))
                 .disabled(busy || ready)
                 .on_click(move |_, w, cx| confirm("repair", repair_message, w, cx)),
         );
@@ -853,6 +876,10 @@ fn controls(cx: &mut App) -> AnyElement {
                     "Setup: 日本語"
                 },
             )
+            .tooltip(Tooltip::text(t(
+                "Change the language of Setup and update dialogs. The editor has its own language setting.",
+                "セットアップと更新ダイアログの言語を切り替えます。エディタの表示言語は「日本語表示」で変更できます。",
+            )))
             .disabled(busy)
             .on_click(|_, _, cx| run("language", cx)),
         )
@@ -863,7 +890,10 @@ fn controls(cx: &mut App) -> AnyElement {
             )
         });
     panel
-        .child(Label::new(t("Installation", "インストール")))
+        .child(
+            Label::new(t("Installation and recovery", "インストールと復元"))
+                .weight(gpui::FontWeight::BOLD),
+        )
         .child(installation)
         .child(links)
         .into_any_element()

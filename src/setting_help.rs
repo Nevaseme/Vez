@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Display JSON paths on hover without adding a line to every checkbox.
-fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
+fn writing_help(key: &str, title: &'static str, cx: &mut App) -> gpui::AnyView {
     let ((path, description), ja) = match key {
         "auto-root" => (
             settings::VezPreviewSettings::help("auto_root"),
@@ -152,93 +152,197 @@ fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
         ),
         _ => return ui::Tooltip::with_meta("Vez", None, key.to_owned(), cx),
     };
-    ui::Tooltip::with_meta(path, None, tr(description, ja), cx)
+    ui::Tooltip::with_meta(title, None, format!("{}\n{path}", tr(description, ja)), cx)
 }
 
-fn language_help(key: &'static str, cx: &mut App) -> gpui::AnyView {
+fn language_help(
+    key: &'static str,
+    value: &'static str,
+    title: &'static str,
+    cx: &mut App,
+) -> gpui::AnyView {
     let path = if key == "format_on_save" {
         "languages.Typst.format_on_save".to_owned()
     } else {
         format!("lsp.tinymist.settings.{key}")
     };
-    let explanation = match key {
-        "formatterMode" => tr(
-            "Choose the formatter for Typst source files.",
-            "Typst の整形に使うツールを選びます。",
+    let help = match (key, value) {
+        ("formatterMode", "typstyle") => tr(
+            "Format Typst source with Typstyle. Set the line width and indentation below.",
+            "Typstyle で原稿を整形します。下の項目で行の長さと字下げを調整できます。",
         ),
-        "format_on_save" => tr(
-            "Format the source whenever you save. PDF export is independent.",
-            "保存のたびに原稿を整形します。PDF の自動出力とは別の設定です。",
+        ("formatterMode", "typstfmt") => tr(
+            "Use Typstfmt for formatting. Its spacing and line breaks may differ from Typstyle’s.",
+            "Typstfmt で原稿を整形します。Typstyle とは空白や改行の入れ方が異なります。",
         ),
-        "formatterPrintWidth" => tr(
-            "Set the target line length for the formatter.",
-            "自動整形で折り返す行の長さの目安を指定します。",
+        ("formatterMode", "disable") => tr(
+            "Turn off Tinymist’s formatter, including formatting on save.",
+            "Tinymist による整形を停止します。保存時にも整形しません。",
         ),
-        "formatterIndentSize" => tr(
-            "Set the number of spaces per indentation level.",
-            "字下げ1段分のスペース数を指定します。",
+        ("format_on_save", "on") => tr(
+            "Run the configured formatter each time a Typst file is saved.",
+            "Typst ファイルを保存するたびに、選んだ整形ツールで原稿を整えます。",
         ),
-        "formatterProseWrap" => tr(
-            "Keep manual line breaks, wrap to the target width, or start each sentence on a new line.",
-            "段落の改行を維持するか、指定幅または文ごとに折り返します。",
+        ("format_on_save", "off") => tr(
+            "Save your text as written. You can still format it manually.",
+            "入力したまま保存します。必要なときは手動で整形できます。",
         ),
-        "lint.enabled" => tr(
-            "Report potential problems even when the document compiles.",
-            "組版できる原稿でも、修正を検討した方がよい箇所を知らせます。",
+        ("formatterPrintWidth", _) => tr(
+            "Target line length in the source. This does not change the width of the printed page.",
+            "原稿を整形するときの1行の長さの目安です。印刷する紙面の幅は変わりません。",
         ),
-        "lint.when" => tr(
-            "Run lint checks on save or while typing.",
-            "静的チェックを保存時に行うか、入力中にも行うか選びます。",
+        ("formatterIndentSize", _) => tr(
+            "Number of spaces per indentation level when formatting the source.",
+            "整形時に、字下げ1段につき使うスペースの数です。",
         ),
-        "systemFonts" => tr(
-            "Allow Tinymist to use fonts installed on this computer.",
-            "PC にインストール済みのフォントを組版で使います。",
+        ("formatterProseWrap", "none") => tr(
+            "Keep the line breaks you put in paragraphs.",
+            "段落内の改行をそのまま残します。",
         ),
-        "completion.symbol" => tr(
-            "Choose whether to complete a symbol in stages or in one step.",
-            "記号の候補を段階的に選ぶか、一度で補完するか選びます。",
+        ("formatterProseWrap", "fill") => tr(
+            "Reflow paragraphs to fit the chosen line width.",
+            "指定した行の長さに合わせて段落内の改行を入れ直します。",
         ),
-        "completion.postfix" => tr(
-            "Offer completions after an expression followed by a dot.",
-            "式の後にピリオドを入力すると補完候補を表示します。",
+        ("formatterProseWrap", "sentence") => tr(
+            "Start each sentence on a new line in the source.",
+            "原稿を整形するときに文ごとに改行します。",
         ),
-        "completion.postfixUfcs" => tr(
-            "Offer functions that can take the preceding expression as an argument.",
+        ("lint.enabled", "true") => tr(
+            "Flag potential problems even if the document compiles.",
+            "組版に成功しても、見直したほうがよい箇所を知らせます。",
+        ),
+        ("lint.enabled", "false") => tr(
+            "Skip lint checks. Typst still reports compilation errors.",
+            "追加のチェックを省きます。組版エラーは引き続き表示します。",
+        ),
+        ("lint.when", "onSave") => tr(
+            "If linting is on, check the file when you save.",
+            "静的チェックがオンの場合、原稿の保存時に検査します。",
+        ),
+        ("lint.when", "onType") => tr(
+            "If linting is on, check edits before you save.",
+            "静的チェックがオンの場合、保存を待たずに入力中も検査します。",
+        ),
+        ("systemFonts", "true") => tr(
+            "Use fonts installed on this computer as well as project fonts.",
+            "プロジェクトのフォントに加え、この PC のフォントも組版に使います。",
+        ),
+        ("systemFonts", "false") => tr(
+            "Ignore system fonts. Check the preview for substitutions.",
+            "この PC のシステムフォントを使いません。書体が変わることがあります。",
+        ),
+        ("completion.symbol", "step") => tr(
+            "Choose a base symbol first, then its variants.",
+            "まず記号を選び、次にその記号の向きや種類を選びます。",
+        ),
+        ("completion.symbol", "stepless") => tr(
+            "Show symbol variants in the same list as the base symbol.",
+            "記号の向きや種類の違いも最初の候補一覧に表示します。",
+        ),
+        ("completion.postfix", "true") => tr(
+            "Suggest ways to transform an expression when you type a dot after it.",
+            "式の後にピリオドを入力すると、その式に使える操作を表示します。",
+        ),
+        ("completion.postfix", "false") => tr(
+            "Hide postfix shortcuts after a dot.",
+            "ピリオドに続けて使う後置補完の候補を非表示にします。",
+        ),
+        ("completion.postfixUfcs", "true") => tr(
+            "Suggest functions that can take the preceding expression as an argument.",
             "直前の式を引数にできる関数を候補に表示します。",
         ),
-        "completion.postfixUfcsLeft" => tr(
-            "Offer calls with room for an argument before the expression.",
-            "直前の式より前に引数を追加できる候補を表示します。",
+        ("completion.postfixUfcs", "false") => tr(
+            "Hide suggestions that turn an expression into a function call.",
+            "直前の式を関数呼び出しに変換する候補を非表示にします。",
         ),
-        "completion.postfixUfcsRight" => tr(
-            "Offer calls with room for an argument after the expression.",
-            "直前の式より後ろに引数を追加できる候補を表示します。",
+        ("completion.postfixUfcsLeft", "true") => tr(
+            "Suggest calls where you can add an argument before the expression.",
+            "直前の式より前に引数を追加できる関数呼び出しを提案します。",
         ),
-        "inlayHints.packageVersionStatus" => tr(
-            "Show version hints next to imported packages.",
-            "読み込むパッケージの横にバージョン情報を表示します。",
+        ("completion.postfixUfcsLeft", "false") => tr(
+            "Hide calls that need an argument before the expression.",
+            "式の前に引数が必要な候補を非表示にします。",
         ),
-        "semanticTokens" => tr(
-            "Color identifiers according to their role in the document.",
-            "関数や変数の役割に応じて原稿を色分けします。",
+        ("completion.postfixUfcsRight", "true") => tr(
+            "Suggest calls where you can add an argument after the expression.",
+            "直前の式の後ろに引数を追加できる関数呼び出しを提案します。",
         ),
-        "compileStatus" => tr(
-            "Let Tinymist report compilation progress to the editor.",
-            "組版の進行状況を Tinymist からエディタに通知します。",
+        ("completion.postfixUfcsRight", "false") => tr(
+            "Hide calls that need an argument after the expression.",
+            "式の後ろに引数が必要な候補を非表示にします。",
         ),
-        "exportTarget" => tr(
-            "Choose paged output, HTML or a bundle for Tinymist exports.",
-            "Tinymist の出力形式をページ形式、HTML、バンドルから選びます。",
+        ("inlayHints.packageVersionStatus", "true") => tr(
+            "Show version hints next to imported packages in the editor.",
+            "原稿で読み込んだパッケージの横にバージョン情報を表示します。",
         ),
-        "projectResolution" => tr(
-            "Choose how Tinymist identifies the project for each source file.",
-            "原稿が属するプロジェクトを Tinymist が判定する方法を選びます。",
+        ("inlayHints.packageVersionStatus", "false") => tr(
+            "Hide package version hints without changing any imports.",
+            "パッケージの指定はそのままで、バージョン情報の表示を隠します。",
         ),
-        "syntaxOnly" => tr(
-            "Limit analysis to syntax. Some completions and diagnostics may be unavailable.",
-            "解析を構文に限定します。一部の補完や診断が使えなくなります。",
+        ("semanticTokens", "enable") => tr(
+            "Use Tinymist’s analysis to color functions and variables by their role.",
+            "Tinymist の解析結果に基づいて関数や変数を色分けします。",
         ),
-        _ => "Tinymist",
+        ("semanticTokens", "disable") => tr(
+            "Use the editor’s syntax highlighting without Tinymist’s extra colors.",
+            "エディタ標準の構文による色分けだけを使います。",
+        ),
+        ("compileStatus", "enable") => tr(
+            "Receive progress, counts and timing when Tinymist supplies them.",
+            "Tinymist から組版の進み具合や文字数、所要時間を受け取ります。",
+        ),
+        ("compileStatus", "disable") => tr(
+            "Stop progress notifications. Page counts and timings may be unavailable.",
+            "組版の通知を停止します。ページ数や所要時間を取得できない場合があります。",
+        ),
+        ("exportTarget", "paged") => tr(
+            "Lay out the document as pages for printing and PDF export.",
+            "印刷や PDF 出力に適したページ単位で組版します。",
+        ),
+        ("exportTarget", "html") => tr(
+            "Build HTML for the web. Page-specific features may be unavailable.",
+            "Web 用に HTML を生成します。ページ単位の機能が使えない場合があります。",
+        ),
+        ("exportTarget", "bundle") => tr(
+            "Build a bundle for a project with multiple outputs.",
+            "複数のファイルを出力するプロジェクトで、成果物をまとめて生成します。",
+        ),
+        ("projectResolution", "singleFile") => tr(
+            "Treat the current file as a standalone document unless a main file is pinned.",
+            "親原稿を固定していない場合、現在のファイルを単独の原稿として扱います。",
+        ),
+        ("projectResolution", "lockDatabase") => tr(
+            "Use Tinymist’s project records to find the main document for this file.",
+            "Tinymist のプロジェクト情報を使って、このファイルを読み込む親原稿を探します。",
+        ),
+        ("syntaxOnly", "auto") => tr(
+            "Let Tinymist decide when to limit analysis to syntax.",
+            "構文だけを解析するタイミングを Tinymist に任せます。",
+        ),
+        ("syntaxOnly", "enable") => tr(
+            "Check only syntax. Some completions and diagnostics will be unavailable.",
+            "構文だけを解析します。補完やエラー表示の一部が使えなくなります。",
+        ),
+        ("syntaxOnly", "disable") => tr(
+            "Allow full analysis for completions and diagnostics.",
+            "補完やエラー表示のために、構文に加えて式の意味も解析します。",
+        ),
+        ("syntaxOnly", "onPowerSaving") => tr(
+            "Limit analysis to syntax while battery saver is on.",
+            "省電力モード中だけ解析を構文に限定します。",
+        ),
+        _ => title,
     };
-    ui::Tooltip::with_meta(path, None, explanation, cx)
+    let detail = match key {
+        "formatterPrintWidth" => format!(
+            "{} {value}\n{help}\n{path}",
+            tr("Target length", "1行の目安")
+        ),
+        "formatterIndentSize" => format!(
+            "{} {value}\n{help}\n{path}",
+            tr("Spaces per level", "スペースの数")
+        ),
+        _ => format!("{help}\n{path}"),
+    };
+    ui::Tooltip::with_meta(title, None, detail, cx)
 }

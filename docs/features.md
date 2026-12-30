@@ -59,7 +59,11 @@ Open **… → Figures, tables & equations**. Use **Find** to filter headings an
 <a id="navigation"></a>
 ## Moving between the source and preview
 
-When Follow is on, clicking or typing in the source scrolls Live only if the corresponding line is out of view. Edits still appear while following is paused. Choose **… → Show cursor once** to jump to the cursor without resuming. To keep following after you scroll, turn off **Typst preview → Pause following on scroll**.
+By default, Live scrolls only when the current line moves out of view. Scroll the preview yourself to read another page while you write. Your edits still appear. Click the crosshair to resume following, or choose **… → Show cursor once** to jump back just once.
+
+To keep the current line in the middle of the preview, turn on **Ctrl+, → General → Vez → Live preview → Always follow the cursor**. You can still scroll to another page. The next time you click, type or move the cursor in the source, Live centers the corresponding line again. Near the start or end of the document, it scrolls as far as it can.
+
+While this setting is on, Vez ignores **Follow when Live opens**, **Pause following when I scroll** and **Follow clicks only**. Turn it off to use your previous settings again.
 
 **Double-click in the source** defaults to **Select word**. Choose **Show once** to jump to the clicked location without changing whether Live follows the cursor. Choose **Resume following** to jump and keep following. Both options center the target vertically, even if it is already visible. Near the start or end of the document, Vez scrolls as far as possible. Drag to select text. Double-click still selects a word when the corresponding Live preview isn't visible.
 
@@ -68,7 +72,7 @@ For comparison across pages, turn on **Follow clicks only**. Typing and arrow ke
 <a id="export"></a>
 ## PDF export
 
-Select **Ctrl+, → General → Vez → PDF export → On save** to write a PDF on **Ctrl+S** and on auto-save. See the [project example](settings.md#examples). **Manual** is the default. **As you type** also exports unsaved changes.
+Select **Ctrl+, → General → Vez → Automatic PDF export → On save** to write a PDF on **Ctrl+S** and on auto-save. See the [project example](settings.md#examples). **Manual** is the default. **As you type** also exports unsaved changes.
 
 Choose the source folder or the project’s `target` folder under **Automatic export location**. Automatic export works without an open preview and pauses when Low RAM stops Tinymist.
 
@@ -278,7 +282,9 @@ Open **File → Typst** for fonts, symbols, references, templates, exports and d
 
 Use **Template gallery** to browse Typst Universe or enter a package name. Select a destination for the new project. Retrieving a template may require a network connection. **Packages** creates or opens a local package for reusable definitions. For a built-in report, thesis or slides, use **vez: new document**.
 
-Choose **Document summary** to check counts and missing fonts. **Font browser** lets you filter to fonts used in the document, inspect sample text and insert a name. **Add font folder** adds a user search path. In project settings you can pause, re-enable or remove a path. Use **Insert symbol** to choose a character, its `#sym` reference or its math name. Use **Insert label reference** to select a known label.
+**Document summary** shows the character count for the typeset document, including spaces and line breaks. If you selected text in the editor, the second count includes the Typst markup in your selection. Word counts are approximate. Errors and warnings refer to the active file. The report also lists the fonts used and flags missing fonts when that check is on. Press **Ctrl+A**, then **Ctrl+C** to copy the report.
+
+**Font browser** lets you filter to fonts used in the document, inspect sample text and insert a name. **Add font folder** adds a user search path. In project settings you can pause, re-enable or remove a path. Use **Insert symbol** to choose a character, its `#sym` reference or its math name. Use **Insert label reference** to select a known label.
 
 <a id="troubleshooting"></a>
 ### Inspect a slow or failing document
@@ -336,6 +342,8 @@ For separate installations, Setup can add **Open with Vez** to the File Explorer
 
 Vez checks for releases at startup and while open, about six hours after the previous check. When a release is available, click **Update** on the right of the title bar to download it. Once ready, click **Update** again and choose **Restart to Update** or **Later**. If you choose **Later**, the update takes effect the next time you open Vez.
 
+**Restart to Update** reopens your projects and tabs, even if you normally start with an empty window. Vez restores unsaved edits when `session.restore_unsaved_buffers` is on (the default). If you turned it off, follow the save prompts before restarting. Your usual startup settings still apply the next time you launch Vez.
+
 To check now, choose **☰ → Check for Updates** or use the **Help** or **Vez** menu. This finds newer releases even when a downloaded update is waiting for a restart.
 
 Automatic downloads are off by default during the beta, including when upgrading from earlier versions. Turn on **Settings → Vez → Download updates automatically** to enable them. Switching releases with **Choose version…** pauses automatic downloads.
@@ -353,6 +361,6 @@ If an update fails, open **Update log** and check the last attempt. **Install fo
 
 If you installed separately, open Zed directly. If you used **Open official Zed by default…**, choose **Switch to Vez** in Setup to reset your shortcut.
 
-If you replaced Zed, choose **Settings → Vez → Restore official Zed…** before updating or reinstalling Zed separately. When asked about imported settings, **Yes** copies your changes back to Zed, **No** keeps the original settings and **Cancel** stops the restore.
+If you replaced Zed, choose **Ctrl+, → General → Vez → Installation and recovery → Restore official Zed** before updating or reinstalling Zed separately. When asked about imported settings, **Yes** copies your changes back to Zed, **No** keeps the original settings and **Cancel** stops the restore.
 
 If the editor cannot start, run the [latest Setup](../README.md) or open **Windows Settings → Apps → Installed apps → Vez → Modify** to repair or restore it. Uninstall restores a replaced Zed first and keeps your documents and settings.

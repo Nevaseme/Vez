@@ -610,6 +610,10 @@ pub enum CursorSync {
 }
 
 impl CursorSync {
+    pub fn auto_center(self, always: bool) -> bool {
+        always || self == Self::DoubleClick
+    }
+
     pub fn allowed(self, following: bool, click_only: bool) -> bool {
         matches!(self, Self::Reveal | Self::DoubleClick)
             || (following && (self == Self::Click || !click_only))
@@ -2226,6 +2230,21 @@ mod tests {
         l.resize(620., 800., 2., (0., 0.));
         assert_eq!(l.top(100), GAP + 121800.);
     }
+    #[test]
+    fn always_follow_centers_typing_clicks_and_manual_reveals() {
+        use CursorSync::*;
+        let mut l = sample();
+        for action in [Follow, Click, Reveal, DoubleClick] {
+            assert_eq!(action.auto_center(false), action == DoubleClick);
+            l.y = l.top(5) + 20.;
+            l.reveal_at(5, 120., 130., action.auto_center(true));
+            assert_eq!(
+                l.hit(l.left() + 120., l.height * 0.5),
+                Some((5, 120., 130.))
+            );
+        }
+    }
+
     #[test]
     fn explicit_centering_is_repeatable_and_respects_document_edges() {
         let mut l = sample();

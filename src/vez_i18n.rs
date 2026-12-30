@@ -348,6 +348,7 @@ pub fn japanese(text: &str) -> Option<&'static str> {
         "Go to page (Ctrl+G)" => "ページに移動（Ctrl+G）",
         "Find (Ctrl+F)" => "検索（Ctrl+F）",
         "Follow the source cursor" => "原稿のカーソルに追従",
+        "Center on cursor" => "カーソル位置を中央に表示",
         "Pause following" => "追従を停止",
         "Return to cursor and resume following" => "カーソル位置に戻って追従を再開",
         "Show cursor once" => "現在のカーソル位置を表示",
