@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from datetime import datetime, timezone
+import io
 import json
 from pathlib import Path
 import shutil
@@ -73,15 +74,43 @@ class SourceBundle(unittest.TestCase):
         for digest in [pins["windows_zip"], pins["windows_exe"], *pins["archives"].values()]:
             self.assertRegex(digest, "^[0-9a-f]{64}$")
 
+    def check_bundle(self, sources, skip=None, change=None):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            for module, source in sources:
+                if module != skip:
+                    content = (core.ROOT / source).read_bytes().replace(b"\r\n", b"\n")
+                    z.writestr("editor/" + module, b"changed" if module == change else content.replace(b"\n", b"\r\n"))
+        with zipfile.ZipFile(data) as z:
+            core.verify_editor_sources(z)
 
-    def test_added_rust_sources_are_packaged(self):
+    def test_module_list(self):
         copied = subprocess.check_output(
             [sys.executable, str(core.ROOT / "builder/core.py"), "modules"], text=True
         ).splitlines()
         self.assertCountEqual(copied, core.EDITOR_MODULES)
-        names = {Path(path).name for path in copied}
-        self.assertEqual(names, {"chemical_names.tsv"} | {Path(f).name for f in core.RESEARCH_FILES} | {p.name for p in (core.ROOT / "src").glob("*.rs")})
-        self.assertEqual(len(core.EDITOR_MODULES), len(set(core.EDITOR_MODULES)))
+        self.assertEqual(len(copied), len(set(copied)))
+
+    def test_editor_source_bundle(self):
+        # Use the manifest consumed by Apply.ps1 and the verifier used by Package.py.
+        sources = json.loads(subprocess.check_output(
+            [sys.executable, str(core.ROOT / "builder/core.py"), "modules", "--with-source"]
+        ))
+        self.assertCountEqual(sources.keys(), core.EDITOR_MODULES)
+        self.assertEqual(set(sources.values()), set(core.RESEARCH_FILES) | {"src/chemical_names.tsv"} |
+                         {"src/" + p.name for p in (core.ROOT / "src").glob("*.rs")})
+        for module, source in sources.items():
+            self.assertEqual(Path(module).name, Path(source).name)
+        self.check_bundle(sources.items())
+
+    def test_reject_missing_or_mismatched_sources(self):
+        for name in ("typst_preview.rs", "vez_research/writing.py", "vez_research/portable.tsv"):
+            with self.subTest(name=name):
+                target = "crates/zed/src/" + name
+                with self.assertRaisesRegex(ValueError, "Missing.*" + name):
+                    self.check_bundle(core.EDITOR_SOURCES, skip=target)
+                with self.assertRaisesRegex(ValueError, "mismatch.*" + name):
+                    self.check_bundle(core.EDITOR_SOURCES, change=target)
 
 
 class Routing(unittest.TestCase):

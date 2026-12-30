@@ -9,29 +9,21 @@ $comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreC
 if (-not $Source.StartsWith($build + [IO.Path]::DirectorySeparatorChar, $comparison)) {
     throw "Expected a checkout under $build"
 }
-function Write-IfDifferent([string]$Name, [string]$Body) {
-    $path = Join-Path $Source $Name
-    if ((Test-Path -LiteralPath $path) -and [IO.File]::ReadAllText($path).Replace([string][char]13,'') -ceq $Body) { return }
-    [IO.File]::WriteAllText($path,$Body,[Text.UTF8Encoding]::new($false))
-}
 $python = if (Get-Command python -ErrorAction Ignore) { 'python' } else { 'python3' }
 & $python "$PSScriptRoot/builder/patches.py" $Source
 if ($LASTEXITCODE) { throw 'Could not integrate Vez into this Zed revision' }
-$modules = @(& $python "$PSScriptRoot/builder/core.py" modules)
-if ($LASTEXITCODE -or !$modules.Count) { throw 'Could not load editor modules' }
+$modules = & $python "$PSScriptRoot/builder/core.py" modules --with-source | ConvertFrom-Json
+if ($LASTEXITCODE -or !$modules.PSObject.Properties.Name) { throw 'Could not load editor modules' }
 $research = Join-Path $Source 'crates/zed/src/vez_research'
 New-Item -ItemType Directory -Path $research -ErrorAction Stop | Out-Null
-foreach ($rel in $modules) {
-    if ($rel -cmatch '^crates/zed/src/vez_research/([a-z_]+\.(?:py|tsv))$') {
-        $name = $Matches[1]
-        $dir = if ($name -in @('rdkit_worker.py','writing.py')) { 'tools' } else { 'tools/research' }
-        Write-IfDifferent $rel (Get-Content -LiteralPath "$PSScriptRoot/$dir/$name" -Raw)
-        continue
-    }
-    if ($rel -cnotmatch '^crates/[a-z_]+/src/([a-z0-9_]+\.rs|chemical_names\.tsv)$') { throw "Invalid module $rel" }
-    $name = $Matches[1]
+foreach ($entry in $modules.PSObject.Properties) {
+    $rel = $entry.Name
+    $file = $entry.Value
+    if ($rel -cnotmatch '^crates/(?:[a-z_]+/src/(?:[a-z0-9_]+\.rs|chemical_names\.tsv)|zed/src/vez_research/[a-z_]+\.(?:py|tsv))$' -or
+        $file -cnotmatch '^(?:src/(?:[a-z0-9_]+\.rs|chemical_names\.tsv)|tools/(?:research/)?[a-z_]+\.(?:py|tsv))$' -or
+        [IO.Path]::GetFileName($rel) -cne [IO.Path]::GetFileName($file)) { throw "Invalid module $rel from $file" }
     if (Test-Path -LiteralPath "$Source/$rel") { throw "Upstream already has $rel" }
-    Write-IfDifferent $rel (Get-Content -LiteralPath "$PSScriptRoot/src/$name" -Raw)
+    [IO.File]::Copy("$PSScriptRoot/$file", "$Source/$rel")
 }
 Write-Host "Applied Typst and Markdown previews to $Source"
 if ($env:OS -eq 'Windows_NT') {

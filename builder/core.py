@@ -33,8 +33,8 @@ PREVIEW_MODULES = (
 RESEARCH_FILES = ("tools/writing.py", "tools/rdkit_worker.py", *(
     "tools/research/" + name for name in ("portable.py", "portable.tsv", "common.py", "charts.py",
                                           "diagrams.py", "crystals.py", "spectra.py", "algebra.py")))
-EDITOR_MODULES = tuple(
-    f"crates/{crate}/src/{name}"
+EDITOR_SOURCES = tuple(
+    (f"crates/{crate}/src/{name}", f"src/{name}")
     for crate, names in (
         ("zed", PREVIEW_MODULES),
         ("cli", ("pdf_worker.rs", "pdf_engine.rs", "pdf_inspect.rs")),
@@ -44,7 +44,8 @@ EDITOR_MODULES = tuple(
         ("markdown", ("markdown_math.rs", "math_delimiters.rs", "math_raster.rs")),
     )
     for name in names
-) + tuple("crates/zed/src/vez_research/" + Path(f).name for f in RESEARCH_FILES)
+) + tuple(("crates/zed/src/vez_research/" + Path(f).name, f) for f in RESEARCH_FILES)
+EDITOR_MODULES = tuple(module for module, _ in EDITOR_SOURCES)
 EDITOR_INPUTS = (*RESEARCH_FILES, "src", "Apply.ps1", "patches", "builder/patches.py", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",
@@ -54,6 +55,17 @@ PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+def verify_editor_sources(archive, root=ROOT):
+    entries = set(archive.namelist())
+    require(len(entries) == len(archive.infolist()), "Duplicate editor source")
+    for module, source in EDITOR_SOURCES:
+        name = "editor/" + module
+        require(name in entries, "Missing editor source " + module)
+        expected = (root / source).read_bytes().replace(b"\r\n", b"\n")
+        require(archive.read(name).replace(b"\r\n", b"\n") == expected,
+                f"Editor source mismatch: {module} vs {source}. Rebuild the editor.")
 
 
 def sha(path):
@@ -236,13 +248,16 @@ if __name__ == "__main__":
     check.add_argument("--scheduled", action="store_true")
     commands.add_parser("check-publication")
     commands.add_parser("seal")
-    commands.add_parser("modules")
+    commands.add_parser("modules").add_argument("--with-source", action="store_true")
     commands.add_parser("check-package")
     commands.add_parser("restore").add_argument("tag")
     args = parser.parse_args()
     stage = ROOT / "out/core"
     if args.action == "modules":
-        print(*EDITOR_MODULES, sep="\n")
+        if args.with_source:
+            print(json.dumps(dict(EDITOR_SOURCES)))
+        else:
+            print(*EDITOR_MODULES, sep="\n")
     elif args.action == "seal":
         seal(stage)
     elif args.action == "restore":
