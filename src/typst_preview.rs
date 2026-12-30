@@ -17,7 +17,6 @@ use gpui::{
 use language::Buffer;
 use lsp::{LanguageServer, LanguageServerName};
 use project::Project;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 use settings_ui::typst_features::Features;
 use ui::prelude::*;
@@ -36,6 +35,13 @@ mod figures;
 mod manuscript;
 #[path = "preview_root.rs"]
 mod preview_root;
+#[path = "compile_report.rs"]
+mod compile_report;
+#[path = "document_report.rs"]
+mod document_report;
+#[path = "preview_platform.rs"]
+mod preview_platform;
+use preview_platform::executable;
 #[path = "server_activity.rs"]
 mod server_activity;
 #[path = "typst_dap.rs"]
@@ -165,6 +171,7 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     typst_dap::init(cx);
+    #[cfg(windows)]
     schedule_updates(cx);
     cx.set_global(editor::hover_popover::ReferencePreview(
         reference_hover,
@@ -232,7 +239,13 @@ pub fn init(cx: &mut App) {
     tools_init(cx);
 }
 
+#[cfg(not(windows))]
+fn integrated_paths() -> Option<&'static (PathBuf, PathBuf)> {
+    None
+}
+
 // Only program files move. Profiles and the restore record stay per user.
+#[cfg(windows)]
 fn program_dir(root: &std::path::Path) -> PathBuf {
     let custom = std::fs::read(root.join("state.json"))
         .or_else(|_| {
@@ -258,6 +271,7 @@ fn program_dir(root: &std::path::Path) -> PathBuf {
 }
 
 // The executable, tools and profile must refer to a single integration record.
+#[cfg(windows)]
 fn integrated_paths() -> Option<&'static (PathBuf, PathBuf)> {
     static SLOT: std::sync::OnceLock<Option<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
     SLOT.get_or_init(|| {
@@ -308,7 +322,7 @@ pub fn managed_profile() -> Option<String> {
 pub fn init_settings(cx: &mut App) {
     let mut options = json!({"settings":{"exportPdf":"never","compileStatus":"enable"}});
     if let Some((slot, _)) = integrated_paths() {
-        let binary = slot.join("runtime").join("tinymist.exe");
+        let binary = executable(&slot.join("runtime"), "tinymist");
         options["binary"] = json!({"path":binary,"arguments":["lsp"]});
     }
     let defaults = settings::default_settings().replacen(
@@ -332,6 +346,7 @@ fn application_dir() -> std::io::Result<PathBuf> {
 
 // One timer per editor process, never one per window or preview. Only a
 // managed installation can opt in. The updater rechecks consent and the lock.
+#[cfg(windows)]
 fn schedule_updates(cx: &mut App) {
     let integrated = integrated_slot();
     if integrated.is_none()

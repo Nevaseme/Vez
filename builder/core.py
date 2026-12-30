@@ -18,7 +18,7 @@ TARGET = "x86_64-pc-windows-msvc"
 TAG = r"v(\d+\.\d+\.\d+)-r[1-9][0-9]{0,16}"
 PACKAGE = "Zed-Typst-Windows-x64.zip"
 SOURCES = ("editor-sources.zip", "dependency-sources.zip")
-CORE = ("app/Zed.exe", "app/bin/zed.exe", "app/conpty.dll", "app/x64/OpenConsole.exe",
+CORE = ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/conpty.dll", "app/x64/OpenConsole.exe",
         "licenses/LICENSE-APACHE", "licenses/LICENSE-GPL", "licenses/dependency-notices.zip",
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
@@ -26,7 +26,7 @@ PREVIEW_MODULES = (
     "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
+    "pdf_reader.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
@@ -34,6 +34,7 @@ EDITOR_MODULES = tuple(
     f"crates/{crate}/src/{name}"
     for crate, names in (
         ("zed", PREVIEW_MODULES),
+        ("cli", ("pdf_worker.rs", "pdf_engine.rs", "pdf_inspect.rs")),
         ("settings_content", ("vez_settings.rs", "vez_folder.rs")),
         ("settings_ui", ("typst_features.rs", "preview_options.rs", "pdf_export.rs", "setting_help.rs")),
         ("ui", ("vez_i18n.rs", "vez_folder.rs")),
@@ -44,7 +45,7 @@ EDITOR_MODULES = tuple(
 EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",
-                  "builder/Build-Tools.ps1", "builder/Package.py", "builder/Package.ps1")
+                  "builder/Build-Tools.ps1", "builder/Package.py", "builder/Runtime.ps1", "builder/Package.ps1")
 
 
 def require(ok, reason):

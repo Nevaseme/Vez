@@ -48,11 +48,11 @@ if($LASTEXITCODE){throw 'Toolchain installation failed'}
 Push-Location $src
 try{
     $elapsed=[Diagnostics.Stopwatch]::StartNew()
-    cargo build --release --timings -j $Jobs -p zed --bin zed -p cli --bin cli @renderOptions
+    cargo build --release --timings -j $Jobs -p zed --bin zed -p cli --bin cli --bin vez-pdf @renderOptions
     if($LASTEXITCODE -and !$MeasureOnly -and $env:RUSTC_WRAPPER -eq 'sccache'){
         Write-Warning 'Cached build failed. Retrying Cargo once without sccache.'
         Remove-Item Env:RUSTC_WRAPPER
-        cargo build --release --timings -j $Jobs -p zed --bin zed -p cli --bin cli @renderOptions
+        cargo build --release --timings -j $Jobs -p zed --bin zed -p cli --bin cli --bin vez-pdf @renderOptions
     }
     if($LASTEXITCODE){throw 'Zed build failed'}
     $seconds=[Math]::Round($elapsed.Elapsed.TotalSeconds,1)
@@ -70,6 +70,7 @@ $target="$build\target\release"
 $stage="$root\out\core"
 New-Item -ItemType Directory -Force "$stage\app\bin","$stage\app\x64","$stage\licenses" |Out-Null
 Copy-Item "$target\zed.exe" "$stage\app\Zed.exe"
+Copy-Item "$target\vez-pdf.exe" "$stage\app\vez-pdf.exe"
 Copy-Item "$target\cli.exe" "$stage\app\bin\zed.exe"
 Copy-Item "$target\conpty.dll" "$stage\app"
 Copy-Item "$target\x64\OpenConsole.exe" "$stage\app\x64"

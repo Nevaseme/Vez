@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// node tests/Live.cjs <tinymist.exe> (Node 22+). Never write into a user project.
+// node tests/Live.cjs <tinymist.exe> [vez-pdf.exe] (Node 22+). Never write into a user project.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -78,7 +78,7 @@ async function checkPdf(previousPdf) {
         return Buffer.concat([size, bytes]);
     }
     function frame(file, page, width, data) {
-        const out = run(["pdf-frame",file,String(page),String(width)], data);
+        const [out] = frames(file, [Buffer.concat([packet(false,page,width), data || Buffer.alloc(0)])]);
         const end = 4 + out.readUInt32LE();
         const [count,w,h,glyphs,links] = JSON.parse(out.subarray(4,end).toString());
         assert.equal(count, 2);
@@ -91,12 +91,11 @@ async function checkPdf(previousPdf) {
     fs.writeFileSync(saved, pdf);
     const second = frame(saved,1,256);
     assert.match(second.text,/Alpha/);
-    const hits = JSON.parse(run(["pdf-search",saved,"0","0"],pack(Buffer.from("alpha"))));
+    const hits = JSON.parse(frames(saved,[packet(true,0,0,null,"alpha")])[0]);
     assert.equal(hits.length,1);
     assert.equal(hits[0][0],1);
     assert.equal(second.text.slice(hits[0][1],hits[0][2]), "Alpha");
-    const lookup = query => JSON.parse(run(["pdf-search","-","0","0"],
-        Buffer.concat([pack(pdf),pack(Buffer.from(query))])));
+    const lookup = query => JSON.parse(frames("-",[packet(true,0,0,pdf,query)])[0]);
     const live = lookup("alpha");
     assert.equal(live.length,1);
     assert.deepEqual(live[0].slice(0,5),hits[0].slice(0,5));
@@ -107,7 +106,7 @@ async function checkPdf(previousPdf) {
     assert.equal(unsaved[0][0],1);
     // A broken pipe must not silently turn "alphabet" into a hit for "alpha".
     const truncated = pack(Buffer.from("alphabet")).subarray(0, 4 + 5);
-    assert.throws(() => run(["pdf-search",saved,"0","0"],truncated),
+    assert.throws(() => run(["pdf-worker",saved],Buffer.concat([Buffer.from([1]),Buffer.alloc(8),truncated])),
         err => Number.isInteger(err.status) && err.status !== 0);
     // A single worker must preserve message boundaries and
     // use the current document for every request. Compare with one-shot output.
@@ -134,9 +133,9 @@ async function checkPdf(previousPdf) {
         return replies;
     }
     const replies = frames(path.toNamespacedPath(saved), [packet(false,1,256),packet(true,0,0,null,"alpha"),packet(false,0,0)]);
-    assert.deepEqual(replies[0],run(["pdf-frame",saved,"1","256"]));
+    assert.deepEqual(replies[0],frames(saved,[packet(false,1,256)])[0]);
     assert.deepEqual(JSON.parse(replies[1]),hits);
-    assert.deepEqual(replies[2],run(["pdf-frame",saved,"0","0"]));
+    assert.deepEqual(replies[2],frames(saved,[packet(false,0,0)])[0]);
     // Dark preview requests the image bounds but leaves the PDF and pixels intact.
     const [dark] = frames(saved, [packet(3,1,256)]);
     const darkEnd = 4 + dark.readUInt32LE(0);
@@ -212,7 +211,7 @@ See @chart
     const selected = frames("-",[packet(true,0,0,pdf,"alpha"),packet(false,1,0,edited),
         packet(true,0,0,edited,"UnsavedBeta")]);
     assert.deepEqual(JSON.parse(selected[0]),live);
-    assert.deepEqual(selected[1],run(["pdf-frame","-","1","0"],pack(edited)));
+    assert.deepEqual(selected[1],frames("-",[packet(false,1,0,edited)])[0]);
     assert.deepEqual(JSON.parse(selected[2]),[]);
     for (const broken of [Buffer.from([2]),packet(false,0,0,pdf).subarray(0,-3),
         packet(true,0,0,pdf,"alpha").subarray(0,-1)]) {

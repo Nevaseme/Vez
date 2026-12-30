@@ -69,8 +69,8 @@ async fn run_configured(
     force: bool,
     compiler: &Value,
 ) -> Result<String> {
-    let exe = application_dir()?.join("TypstTools.exe");
-    ensure!(exe.is_file(), "TypstTools.exe is missing. Reinstall Vez.");
+    let exe = executable(&application_dir()?, "TypstTools");
+    ensure!(exe.is_file(), "TypstTools is missing. Reinstall Vez.");
     let output = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)
         .env("VEZ_COMPILE_OPTIONS", compiler.to_string())
@@ -282,8 +282,8 @@ writing_actions! {
 // never on the command line. Accept a single bounded edit against its version.
 async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
     use smol::io::{AsyncReadExt, AsyncWriteExt};
-    use std::process::Stdio;
-    let exe = application_dir()?.join("TypstTools.exe");
+    use util::command::Stdio;
+    let exe = executable(&application_dir()?, "TypstTools");
     let [pdf, png, svg] = settings_ui::typst_features::export_actions();
     let mut child = util::command::new_command(&exe)
         .current_dir(exe.parent().context("Missing app directory")?)
@@ -724,8 +724,15 @@ fn run_writing(
                 } else {
                     start
                 };
-                payload["start"] = json!(b.offset_to_offset_utf16(start).0);
-                payload["end"] = json!(b.offset_to_offset_utf16(end).0);
+                // Only the Windows dialogs use UTF-16 offsets. Native reports
+                // can slice the immutable UTF-8 source snapshot directly.
+                if mode == "tm-summary" {
+                    payload["start"] = json!(start);
+                    payload["end"] = json!(end);
+                } else {
+                    payload["start"] = json!(b.offset_to_offset_utf16(start).0);
+                    payload["end"] = json!(b.offset_to_offset_utf16(end).0);
+                }
                 payload["text"] = Value::String(contents);
             } else {
                 let point = |offset| {
@@ -883,7 +890,7 @@ fn run_writing(
             payload["compiler"] = options;
         }
         let res = if mode.starts_with("tm-") {
-            tinymist_tool(mode, payload, language_server).await
+            tinymist_tool(mode, payload, language_server, cx).await
         } else {
             writing_request(
                 if mode == "reader-alternate" {

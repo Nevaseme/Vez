@@ -21,6 +21,8 @@ anyhow = "1"
 base64 = "0.22"
 rayon = "1.8"
 serde_json = "1"
+regex = "1"
+unicode-segmentation = "1"
 resvg = { version = "=0.49.0", default-features = false, features = ["raster-images"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 $syntax
@@ -31,6 +33,7 @@ $deps
 #[path = "../../src/preview_root.rs"] mod preview_root;
 #[path = "../../src/chemistry.rs"] mod chemistry;
 #[path = "../../src/preview_options.rs"] mod preview_options;
+#[path = "../../src/document_report.rs"] mod document_report;
 #[path = "../../src/server_activity.rs"] mod server_activity;
 #[path = "../../src/pdf_export.rs"] mod pdf_export;
 #[path = "../../src/vez_i18n.rs"] mod vez_i18n;

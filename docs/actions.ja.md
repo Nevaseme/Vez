@@ -97,7 +97,7 @@
 | `vez::CopyAnsiHighlight` | `vez: copy ansi highlight` | — | ANSI 色付きで原稿をコピーする。 | 「ANSI色付きでコピー」。選択がなければ全体。 |
 | `vez::DebugTypst` | `vez: debug typst` | — | Tinymist でデバッグを始める。 | 保存して「Typstのデバッグ」。 |
 | `vez::ProfileDocument` | `vez: profile document` | — | 組版に時間のかかる処理を調べる。 | 組版時間の分析を有効にし、保存後に「組版時間を測定」。 |
-| `vez::ProfileServer` | `vez: profile server` | — | 編集時のサーバー通信を記録する。 | 「言語サーバーの通信を測定」。OK で終了。 |
+| `vez::ProfileServer` | `vez: profile server` | — | 編集時のサーバー通信を記録する。 | 「言語サーバーの通信を測定」を選び、記録中のウィンドウを閉じると結果が表示されます。 |
 | `vez::ServerStatistics` | `vez: server statistics` | — | 作業フォルダー、フォント検索先、サーバー統計を確認する。 | Tinymist 起動中に「サーバーの統計」。 |
 | `vez::FileCoverage` | `vez: file coverage` | — | 原稿の実行範囲を調べる。 | 保存して「ファイルのカバレッジ」。 |
 | `vez::TestCoverage` | `vez: test coverage` | — | テストを実行してカバレッジを表示する。 | テスト原稿を保存して「テストのカバレッジ」。 |

@@ -27,6 +27,11 @@ function Write-IfDifferent([string]$Name, [string]$Body) {
     [IO.File]::WriteAllText($path,$Body,[Text.UTF8Encoding]::new($false))
 }
 $lf = [string][char]10
+# Build the isolated reader from the same lockfile and license inventory.
+$cliManifest = Read-Original 'crates/cli/Cargo.toml'
+$cliManifest = Add-At $cliManifest '[dependencies]' ($lf+'libloading = "=0.8.9"'+$lf+'serde_json.workspace = true')
+$cliManifest += $lf+'[[bin]]'+$lf+'name = "vez-pdf"'+$lf+'path = "src/pdf_worker.rs"'+$lf
+Write-IfDifferent 'crates/cli/Cargo.toml' $cliManifest
 # Use the single-instance CLI channel even on a cold start. Windows normally
 # sends no environment. Consume this marker before opening the workspace.
 $client = Read-Original 'crates/cli/src/main.rs'
@@ -101,8 +106,11 @@ command_palette_hooks.workspace = true
 async-tungstenite.workspace = true
 base64.workspace = true
 image.workspace = true
+tempfile.workspace = true
 resvg = { version = "=0.49.0", default-features = false, features = ["raster-images"] }
 raw-window-handle = "0.6"
+unicode-segmentation.workspace = true
+regex = { workspace = true, features = ["unicode"] }
 typst-syntax = "=0.15.1"
 '@
 $manifest = Add-At $manifest "[target.'cfg(target_os = ""windows"")'.dependencies]" ($lf + $deps)

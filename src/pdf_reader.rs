@@ -326,12 +326,11 @@ impl PdfSurface {
         use std::hash::{Hash, Hasher};
         let mut hash = std::hash::DefaultHasher::new();
         path.hash(&mut hash);
-        Some(
-            PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-                .join("ZedTypst")
-                .join("reading")
-                .join(format!("{:016x}.json", hash.finish())),
-        )
+        #[cfg(windows)]
+        let data = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("ZedTypst");
+        #[cfg(not(windows))]
+        let data = paths::data_dir().join("vez");
+        Some(data.join("reading").join(format!("{:016x}.json", hash.finish())))
     }
     fn stamp(path: &std::path::Path) -> Option<(u64, u128)> {
         let m = path.metadata().ok()?;

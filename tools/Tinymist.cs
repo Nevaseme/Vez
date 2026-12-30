@@ -44,20 +44,6 @@ namespace TypstTools {
         internal static string Run(Writing w,string mode){
             var rows=w.rows??new object[0];
             switch(mode){
-                case "tm-activity":Show("Tinymist · Requests",w.report as string);break;
-                case "tm-ast":Show("Typst syntax",w.report as string);break;
-                case "tm-server":{
-                    var primary=Get(w.report,"primary");var stats=Get(primary,"stats");
-                    string alloc=Regex.Replace(Str(stats,"alloc"),@"<style[\s\S]*?</style>","",RegexOptions.IgnoreCase);
-                    alloc=Regex.Replace(alloc,@"</tr>","\r\n");alloc=Regex.Replace(alloc,"</td>","\t");
-                    alloc=WebUtility.HtmlDecode(Regex.Replace(alloc,"<[^>]+>",""));
-                    Show("Tinymist · Server",Str(primary,"root")+"\r\n"+Writing.Json.Serialize(Get(primary,"fontPaths"))+"\r\n"+alloc.Trim());break;
-                }
-                case "tm-summary":
-                    Show(w.japanese?"原稿の統計":"Document summary",Summary(w),
-                        w.japanese?"Ctrl+A で全文を選択し、Ctrl+C でコピーできます。":"Press Ctrl+A to select the entire report, then Ctrl+C to copy it.");
-                    break;
-                case "tm-profile":case "tm-test":case "tm-cov":Show("Tinymist",Profile(w,mode));break;
                 case "tm-font":
                     using(var fonts=new Fonts(w))return fonts.ShowDialog()==DialogResult.OK?fonts.Result:null;
                 case "tm-symbol":{
@@ -170,73 +156,6 @@ namespace TypstTools {
             var bytes=Convert.FromBase64String(raw);
             using(var stream=new FileStream(path,FileMode.CreateNew))stream.Write(bytes,0,bytes.Length);
         }
-        static string Counts(string text,bool ja){
-            int chars=new StringInfo(text).LengthInTextElements;
-            int words=NativePdf.WordCount(text);
-            if(ja)return chars.ToString("N0")+" 文字、約 "+words.ToString("N0")+" 語";
-            return chars.ToString("N0")+(chars==1?" character":" characters")+
-                " · about "+words.ToString("N0")+(words==1?" word":" words");
-        }
-        internal static string Summary(Writing w){
-            bool ja=w.japanese;
-            var report=new StringBuilder();
-            var source=Path.GetFileName(w.file);
-            var main=Path.GetFileName(String.IsNullOrEmpty(w.main)?w.file:w.main);
-            report.AppendLine((ja?"組版後の文書全体":"Typeset document")+(String.IsNullOrEmpty(main)?"":"   "+main));
-            if(w.page>0)report.AppendLine(w.page+(ja?" ページ":w.page==1?" page":" pages"));
-            if(w.encoded!=null){
-                string text=Program.Utf8.GetString(Convert.FromBase64String(w.encoded));
-                report.AppendLine((ja?"文書全体　":"Document text   ")+Counts(text,ja));
-                report.AppendLine(ja?"組版後のテキストを、空白と改行を含めて数えています。":
-                    "Counts include spaces and line breaks in the typeset text.");
-            }
-            if(w.end>w.start){
-                string selected=w.text.Substring(w.start,w.end-w.start);
-                report.AppendLine((ja?"原稿の選択範囲（Typst の記法を含む）　":"Selected source (including Typst markup)   ")+Counts(selected,ja));
-            }
-            if(w.encoded!=null||w.end>w.start)report.AppendLine(ja?"語数は概算です。日本語の文章では文字数を目安にしてください。":
-                "Word counts are estimates. For languages without spaces between words, use the character count.");
-            if(w.diagnostics!=null&&w.diagnostics.Length==2){
-                report.AppendLine().AppendLine((ja?"編集中のファイル":"Active file")+(String.IsNullOrEmpty(source)?"":"   "+source));
-                report.AppendLine(ja?"エラー "+w.diagnostics[0]+" 件、警告 "+w.diagnostics[1]+" 件":
-                    "Errors   "+w.diagnostics[0]+"     Warnings   "+w.diagnostics[1]);
-            }
-            if(w.elapsed.HasValue)report.AppendLine().AppendLine((ja?
-                "直近の組版時間（開始通知から終了通知まで）　":
-                "Last compilation (measured between notifications)   ")+w.elapsed+" ms");
-            var used=w.used??new object[0];
-            report.AppendLine().AppendLine(ja?"使用フォント":"Fonts used in the document");
-            if(used.Length==0)report.AppendLine(ja?"フォントの情報を取得できませんでした。":"No font information was available.");
-            foreach(var font in used){
-                string name=Str(font,"fullName"),style=Str(font,"style"),weight=Str(font,"weight");
-                if(name.Length==0)name=Str(font,"family");
-                if(name.Length==0)continue;
-                report.Append("• ").Append(name);
-                if(style.Length>0&&style!="normal")report.Append("  ").Append(style);
-                if(weight.Length>0)report.Append(ja?"　太さ ":"  ·  weight ").Append(weight);
-                string uses=Str(font,"uses");
-                if(uses.Length>0)report.Append(ja?"　使用回数 ":"  ·  uses ").Append(uses);
-                var file=Path.GetFileName(Str(font,"firstOccurFile"));
-                int line;
-                if(!String.IsNullOrEmpty(file)){
-                    report.Append(ja?"　最初に使った箇所 ":"  ·  first used in ").Append(file);
-                    if(int.TryParse(Str(font,"firstOccurLine"),out line)&&line>0)
-                        report.Append(ja?" の "+line+" 行目":", line "+line);
-                }
-                report.AppendLine();
-            }
-            var found=new HashSet<string>((w.families??new object[0]).Select(x=>Str(x,"name")),StringComparer.OrdinalIgnoreCase);
-            if(w.checkFonts!=false&&found.Count>0){
-                var missing=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach(Match match in Regex.Matches(w.text,"\\bfont\\s*:\\s*(?:\\([^)]*\\)|\"[^\"]+\")")){
-                    foreach(Match name in Regex.Matches(match.Value,"\"([^\"]+)\"")){
-                        if(!found.Contains(name.Groups[1].Value))missing.Add(name.Groups[1].Value);
-                    }
-                }
-                if(missing.Count>0)report.AppendLine().AppendLine(ja?"編集中のファイルで指定したフォントのうち、Tinymist が見つけられなかったもの":"Font names in the active file not found by Tinymist").AppendLine(String.Join(", ",missing));
-            }
-            return report.ToString();
-        }
         sealed class Fonts:ToolForm{
             Font sample;
             internal Fonts(Writing w):base("Typst fonts"){
@@ -265,24 +184,6 @@ namespace TypstTools {
                 AcceptButton=Add(Footer,"Insert font name",accept,true);list.DoubleClick+=(s,e)=>accept();
             }
             protected override void Dispose(bool disposing){if(disposing&&sample!=null)sample.Dispose();base.Dispose(disposing);}
-        }
-        internal class ReportBox:TextBox {
-            protected override bool ProcessCmdKey(ref Message message,Keys key){
-                if(key!=(Keys.Control|Keys.A))return base.ProcessCmdKey(ref message,key);
-                SelectAll();
-                return true;
-            }
-        }
-        static void Show(string title,string text,string shortcut=null){
-            bool wrap=shortcut!=null;
-            using(var form=new Form{Text=title+" — Vez",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(760,490),AutoScaleMode=AutoScaleMode.Dpi}){
-                var body=new ReportBox{Dock=DockStyle.Fill,AccessibleName=title,ReadOnly=true,Multiline=true,ScrollBars=wrap?ScrollBars.Vertical:ScrollBars.Both,WordWrap=wrap,
-                    Font=wrap?new Font(SystemFonts.MessageBoxFont.FontFamily,10):new Font("Consolas",10),Text=(text??"").Replace("\r\n","\n").Replace("\n","\r\n")};
-                form.Controls.Add(body);
-                if(wrap)form.Controls.Add(new Label{Dock=DockStyle.Bottom,AutoSize=true,Padding=new Padding(5),Text=shortcut});
-                form.Shown+=(s,e)=>{body.Focus();body.Select(0,0);};
-                form.ShowDialog();
-            }
         }
         static string Package(Writing w,bool create){
             var root=Path.Combine(Program.LocalPath(w.packageDir),"local");
@@ -336,81 +237,6 @@ namespace TypstTools {
                 string dir=Program.LocalPath(folder.SelectedPath);
                 Program.Check(!Directory.EnumerateFileSystemEntries(dir).Any(),"Select an empty folder.");
                 return Writing.Json.Serialize(new{spec,directory=dir});
-            }
-        }
-
-        // trace-lsp sends a stream of framed JSON messages. Timing records
-        // are paired on each worker thread; inclusive times can overlap.
-        internal static string Timings(string stream){
-            foreach(var packet in Regex.Split(stream,@"Content-Length: \d+\r?\n\r?\n")){
-                if(String.IsNullOrWhiteSpace(packet))continue;
-                var msg=Writing.Json.DeserializeObject(packet);
-                var trace=Str(Get(msg,"result"),"tracingData");
-                if(trace.Length==0)continue;
-                var frames=new Dictionary<string,Stack<KeyValuePair<string,double>>>();
-                var times=new Dictionary<string,double>();
-                var counts=new Dictionary<string,int>();
-                foreach(var ev in Writing.Json.Deserialize<object[]>(trace)){
-                    var key=Str(ev,"pid")+"."+Str(ev,"tid");
-                    if(!frames.ContainsKey(key))frames[key]=new Stack<KeyValuePair<string,double>>();
-                    var stack=frames[key];double t=Convert.ToDouble(Get(ev,"ts"),CultureInfo.InvariantCulture);
-                    string ph=Str(ev,"ph"),name=Str(ev,"name");double elapsed;
-                    if(ph=="B"){stack.Push(new KeyValuePair<string,double>(name,t));continue;}
-                    if(ph=="E"&&stack.Count>0){var top=stack.Pop();name=top.Key;elapsed=t-top.Value;}
-                    else if(ph=="X")elapsed=Convert.ToDouble(Get(ev,"dur"),CultureInfo.InvariantCulture);
-                    else continue;
-                    if(!times.ContainsKey(name)){times[name]=0;counts[name]=0;}
-                    times[name]+=elapsed;counts[name]++;
-                }
-                return "Inclusive time (ms)    Calls    Operation\r\n"+String.Join("\r\n",times.OrderByDescending(k=>k.Value)
-                    .Select(k=>String.Format(CultureInfo.InvariantCulture,"{0,19:0.000} {1,8}    {2}",k.Value/1000,counts[k.Key],k.Key)));
-            }
-            throw new InvalidDataException("No timing data returned.");
-        }
-        internal static string Profile(Writing w,string mode){
-            string exe=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,@"..\runtime\tinymist.exe"));
-            bool testing=mode=="tm-test",trace=mode=="tm-profile";
-            var file=w.main??w.file;
-            Program.Check(!w.dirty&&!w.IsDirty(file),"Save the document first.");
-            string dir=Path.Combine(Path.GetTempPath(),"vez-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            var cov=Path.Combine(dir,@"target\coverage.json");
-            try{
-                string verb=trace?"trace-lsp":testing?"test --coverage --print-coverage full":"cov";
-                var info=new ProcessStartInfo(exe,verb+(trace?Compilation.Arguments(w.root):"")+" --root "+Program.QuoteArg(w.root)+" "+Program.QuoteArg(file)){
-                    WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
-                    RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
-                var duration=Stopwatch.StartNew();
-                using(var p=Process.Start(info)){
-                    p.StandardInput.Close();
-                    var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();
-                    if(!p.WaitForExit(90000)){p.Kill();throw new TimeoutException("Tinymist timed out.");}
-                    string output=stdout.Result;
-                    string log=Regex.Replace(stderr.Result,@"\x1B\[[0-9;]*m","");
-                    if(p.ExitCode!=0)return log+"\r\n"+output;
-                    if(trace){
-                        string total="End-to-end compile including startup   "+duration.ElapsedMilliseconds+" ms\r\n";
-                        if(output.Contains("tracingData")){
-                            try{return total+Timings(output);}catch(ArgumentException){}catch(InvalidDataException){}
-                        }
-                        return total+"Tinymist did not return a complete breakdown.\r\n"+output.Substring(0,Math.Min(2048,output.Length));
-                    }
-                    var report=new StringBuilder(log).AppendLine(output);
-                    if(File.Exists(cov)){
-                        var files=Writing.Json.Deserialize<Dictionary<string,object[]>>(Writing.Read(cov,16777216));
-                        foreach(var item in files){
-                            report.AppendLine(item.Key);
-                            foreach(var range in item.Value)report.AppendLine("  "+Writing.Json.Serialize(range));
-                            if(item.Value.Length==0)report.AppendLine("  No instrumented expressions");
-                        }
-                    }
-                    return report.ToString();
-                }
-            }finally{
-                if(File.Exists(cov))File.Delete(cov);
-                foreach(var tmp in new[]{Path.GetDirectoryName(cov),dir}){
-                    if(Directory.Exists(tmp)&&!Directory.EnumerateFileSystemEntries(tmp).Any())Directory.Delete(tmp);
-                }
             }
         }
     }

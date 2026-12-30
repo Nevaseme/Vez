@@ -97,7 +97,7 @@ This `keymap.json` example adds a one-time jump.
 | `vez::CopyAnsiHighlight` | `vez: copy ansi highlight` | — | Copy highlighted source with ANSI escapes. | Copy ANSI highlight. With no selection, copies the file. |
 | `vez::DebugTypst` | `vez: debug typst` | — | Start a Tinymist debugging session. | Save changes, then Debug Typst. |
 | `vez::ProfileDocument` | `vez: profile document` | — | Measure compilation time and inspect expensive steps. | Enable timing. Save first, then Profile document. |
-| `vez::ProfileServer` | `vez: profile server` | — | Record server requests while you edit. | Profile language server. Click OK to stop. |
+| `vez::ProfileServer` | `vez: profile server` | — | Record server requests while you edit. | Profile language server. Close the recording window to see the results. |
 | `vez::ServerStatistics` | `vez: server statistics` | — | Inspect the project root, font paths and server metrics. | Server statistics. Requires Tinymist. |
 | `vez::FileCoverage` | `vez: file coverage` | — | Run Tinymist coverage on the document. | Save the file, then File coverage. |
 | `vez::TestCoverage` | `vez: test coverage` | — | Run Typst tests and show coverage. | Save a test document, then Test coverage. |

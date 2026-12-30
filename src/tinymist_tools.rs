@@ -198,13 +198,98 @@ impl Render for DocumentStatus {
     }
 }
 
+// Each report is a separate read-only GPUI editor, with the user's normal
+// selection and copy bindings. It is not a project tab or a dirty buffer.
+struct ToolReport {
+    editor: Entity<Editor>,
+    hint: &'static str,
+}
+
+impl Render for ToolReport {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .bg(cx.theme().colors().editor_background)
+            .child(div().flex_1().min_h_0().w_full().child(self.editor.clone()))
+            .child(
+                div().px_3().py_2().child(
+                    Label::new(self.hint)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            )
+    }
+}
+
+async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext) -> Result<()> {
+    let ja = ui::vez_i18n::enabled();
+    let (en, jp) = match mode {
+        "tm-summary" => ("Document summary", "原稿の統計"),
+        "tm-ast" => ("Typst syntax tree", "Typst の構文木"),
+        "tm-server" => ("Tinymist server statistics", "Tinymist サーバーの統計"),
+        "tm-activity" => ("Tinymist requests", "Tinymist の通信記録"),
+        "tm-record" => ("Recording Tinymist requests", "Tinymist の通信を記録中"),
+        "tm-profile" => ("Compilation time", "組版時間"),
+        "tm-test" => ("Test results", "テスト結果"),
+        _ => ("Coverage", "カバレッジ"),
+    };
+    let title = if ja { jp } else { en };
+    let recording = mode == "tm-record";
+    let (done, closed) = smol::channel::bounded(1);
+    cx.open_window(gpui::WindowOptions::default(), move |win, cx| {
+        win.set_window_title(title);
+        if recording {
+            win.on_window_should_close(cx, move |_, _| {
+                let _ = done.try_send(());
+                true
+            });
+        }
+        let editor = cx.new(|cx| {
+            let mut e = Editor::multi_line(win, cx);
+            e.set_text(text, win, cx);
+            e.set_show_gutter(false, cx);
+            e.set_show_indent_guides(false, cx);
+            e.set_soft_wrap_mode(language::language_settings::SoftWrap::EditorWidth, cx);
+            e.set_read_only(true);
+            e
+        });
+        win.focus(&editor.focus_handle(cx), cx);
+        let hint = match (ja, recording, cfg!(target_os = "macos")) {
+            (true, true, _) => "このウィンドウを閉じると記録を終了します。",
+            (false, true, _) => "Close this window to stop recording.",
+            (true, _, true) => "⌘A で全文を選択し、⌘C でコピーできます。",
+            (false, _, true) => "Press ⌘A to select the entire report, then ⌘C to copy it.",
+            (true, _, _) => "Ctrl+A で全文を選択し、Ctrl+C でコピーできます。",
+            (false, _, _) => "Press Ctrl+A to select the entire report, then Ctrl+C to copy it.",
+        };
+        cx.new(|_| ToolReport { editor, hint })
+    })
+    .await?;
+    if recording {
+        closed.recv().await.ok();
+    }
+    Ok(())
+}
+
 async fn tinymist_tool(
-    mode: &str,
+    mode: &'static str,
     mut data: Value,
     server: Option<Arc<LanguageServer>>,
+    cx: &mut gpui::AsyncWindowContext,
 ) -> Result<Value> {
     if matches!(mode, "tm-profile" | "tm-cov" | "tm-test") {
-        return writing_request(mode, data).await;
+        let report = cx
+            .background_executor()
+            .spawn(async move {
+                let runtime = application_dir()?
+                    .parent()
+                    .context("Missing Vez runtime")?
+                    .join("runtime");
+                compile_report::run(&executable(&runtime, "tinymist"), mode, &data).await
+            })
+            .await?;
+        show_report(mode, report, cx).await?;
+        return Ok(Value::Null);
     }
     let server =
         server.context("Tinymist is not running. Check the Typst extension and project trust.")?;
@@ -233,14 +318,18 @@ async fn tinymist_tool(
                     stats.observe(matches!(kind, lsp::IoKind::StdIn), message, Instant::now());
                 }
             });
-            let _ =
-                writing_request("tm-record", json!({"japanese":ui::vez_i18n::enabled()})).await?;
+            let instructions = if ui::vez_i18n::enabled() {
+                "原稿に戻り、調べたい操作を行ってください。記録を終えると、通信の回数や応答時間が表示されます。"
+            } else {
+                "Return to the document and try the actions you want to measure. Stop recording to see request counts and response times."
+            };
+            show_report("tm-record", instructions.to_owned(), cx).await?;
             drop(guard);
             data["report"] = json!(
                 profile
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Could not read profile"))?
-                    .summary()
+                    .summary(ui::vez_i18n::enabled())
             );
         }
         "tm-pin" | "tm-unpin" => {
@@ -369,6 +458,27 @@ async fn tinymist_tool(
             return Ok(json!({"open":dir.join(entry)}));
         }
         _ => anyhow::bail!("Unknown Tinymist action"),
+    }
+    if matches!(mode, "tm-summary" | "tm-server" | "tm-ast" | "tm-activity") {
+        let summary = mode == "tm-summary";
+        let stats = mode == "tm-server";
+        let report = cx
+            .background_executor()
+            .spawn(async move {
+                if summary {
+                    document_report::summary(&data)
+                } else if stats {
+                    document_report::server(&data["report"], data["japanese"] == true)
+                } else {
+                    match data["report"].take() {
+                        Value::String(s) => Ok(s),
+                        other => Ok(serde_json::to_string_pretty(&other)?),
+                    }
+                }
+            })
+            .await?;
+        show_report(mode, report, cx).await?;
+        return Ok(Value::Null);
     }
     writing_request(mode, data).await
 }

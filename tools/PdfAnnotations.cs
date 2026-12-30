@@ -45,7 +45,7 @@ namespace TypstTools {
         static void AddMark(IntPtr pg,IntPtr text,Mark mark,string id){
             var boxes=new List<float[]>();
             int pos=0;
-            // The same filtered glyph indices as Frame(), including non-BMP characters.
+            // The same filtered glyph indices as the PDF reader, including non-BMP characters.
             for(int i=0,n=Math.Min(100000,FPDFText_CountChars(text));i<n&&pos<mark.to;i++){
                 uint c=FPDFText_GetUnicode(text,i);
                 double l,r,b,t;

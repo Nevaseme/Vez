@@ -90,11 +90,19 @@ impl ServerActivity {
             row.3 = row.3.max(elapsed);
         }
     }
-    pub fn summary(&self) -> String {
-        let mut report = format!(
-            "Sent {} bytes   Received {} bytes   Large messages skipped {}\n\nMessages  Replies  Mean (ms)   Max (ms)  Method\n",
-            self.bytes[1], self.bytes[0], self.skipped
-        );
+    pub fn summary(&self, ja: bool) -> String {
+        let sent = self.bytes[1];
+        let received = self.bytes[0];
+        let skipped = self.skipped;
+        let mut report = if ja {
+            format!(
+                "送信 {sent} バイト　受信 {received} バイト　サイズ超過で除外 {skipped} 件\n\n送受信数   応答数   平均 (ms)  最長 (ms)  メソッド\n"
+            )
+        } else {
+            format!(
+                "Sent {sent} bytes   Received {received} bytes   Oversized messages skipped: {skipped}\n\nMessages  Replies  Mean (ms)   Max (ms)  Method\n"
+            )
+        };
         for (name, &(count, n, sum, max)) in &self.methods {
             let times = if n > 0 {
                 format!(
@@ -155,6 +163,6 @@ mod tests {
         assert_eq!(view.methods["completion"], (1, 1, 21000, 21000));
         assert_eq!(view.methods["hover"].3, 7000);
         assert_eq!(view.skipped, 1);
-        assert!(!view.summary().contains("private"));
+        assert!(!view.summary(false).contains("private") && view.summary(true).contains("受信"));
     }
 }

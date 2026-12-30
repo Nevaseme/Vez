@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace TypstTools {
     // Helpers serve one request per process. Reuse the same font and input
-    // choices for saved PDFs, image export, drafts and timing reports.
+    // choices for saved PDFs, image export and drafts.
     internal sealed class Compilation {
         public string[] fonts {get;set;}
         public bool? system {get;set;}
@@ -48,15 +48,10 @@ namespace TypstTools {
         public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
         public string layoutToken {get;set;}
-        public int[] diagnostics {get;set;}
-        public long? elapsed {get;set;}
-        public bool? checkFonts {get;set;}
         public object[] rows {get;set;}
         public object[] families {get;set;}
         public object[] used {get;set;}
-        public object report {get;set;}
         public string packageDir {get;set;}
-        public string encoded {get;set;}
         public string output {get;set;}
         public int page {get;set;}
         public string fileStamp {get;set;}
@@ -216,10 +211,6 @@ namespace TypstTools {
                 mode=selected==label?"chemistry":selected==science?"research":Menu[selected];
             }
             if(mode=="font-dir")return Tinymist.AddFonts();
-            if(mode=="tm-record"){
-                Info(japanese?"計測中です。原稿に戻って編集し、計測を終えたら OK を押してください。":"Recording Tinymist activity. Edit the document, then click OK to stop.");
-                return null;
-            }
             if(mode=="find-entry"){
                 string q=Ask(japanese?"見出し・ラベルを検索（空欄で解除）":"Find heading or label (empty to clear)",text??"");
                 return q==null?null:Json.Serialize(new{query=q});

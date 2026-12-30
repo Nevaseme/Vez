@@ -35,7 +35,7 @@ struct LiveDocument {
 }
 
 struct IdlePdf {
-    child: smol::process::Child,
+    child: util::command::Child,
     path: PathBuf,
     since: Instant,
     _expiry: Task<()>,
@@ -90,9 +90,9 @@ impl PdfWorker {
         }
         Ok(bytes)
     }
-    fn start(path: &std::path::Path) -> Result<smol::process::Child> {
-        use std::process::Stdio;
-        let exe = application_dir()?.join("TypstTools.exe");
+    fn start(path: &std::path::Path) -> Result<util::command::Child> {
+        use util::command::Stdio;
+        let exe = executable(&application_dir()?, "vez-pdf");
         Ok(util::command::new_command(&exe)
             .current_dir(exe.parent().context("No app folder")?)
             .arg("pdf-worker")
@@ -105,7 +105,7 @@ impl PdfWorker {
     }
 
     async fn exchange(
-        child: &mut smol::process::Child,
+        child: &mut util::command::Child,
         index: usize,
         width: u32,
         input: Option<&[u8]>,

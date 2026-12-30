@@ -37,6 +37,13 @@ impl gpui::Global for Features {}
 pub struct Installation(pub fn(&mut App) -> AnyElement);
 impl gpui::Global for Installation {}
 
+// Only the Windows installer used the legacy feature flags.
+#[cfg(not(windows))]
+fn directory() -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(windows)]
 fn directory() -> Option<std::path::PathBuf> {
     Some(
         std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)

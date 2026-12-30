@@ -324,13 +324,13 @@ if($PreviewClicks){
 }
 # Node is a test driver only. The installed preview talks to Tinymist in Rust.
 if((Get-Command node -ErrorAction SilentlyContinue) -and (node -p 'typeof WebSocket') -eq 'function'){
-    node "$PSScriptRoot\Live.cjs" "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe" $tool
+    node "$PSScriptRoot\Live.cjs" "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe" "$env:ZTM_TEST_ROOT\versions\$first\app\vez-pdf.exe"
     if($LASTEXITCODE){throw 'Live preview protocol failed'}
 }elseif($env:GITHUB_ACTIONS -eq 'true'){
     throw 'The release must pass the Live protocol test. Use Node with WebSocket support.'
 }else{Write-Output 'Live protocol test needs Node with WebSocket support'}
 $nativeApp="$env:ZTM_TEST_ROOT\versions\$first\app"
-if(!(Test-Path "$nativeApp\pdfium.dll") -or (Test-Path "$nativeApp\pdfjs") -or (Test-Path "$nativeApp\WebView2Loader.dll")){throw 'Invalid native PDF package'}
+if(!(Test-Path "$nativeApp\vez-pdf.exe" -PathType Leaf) -or !(Test-Path "$nativeApp\pdfium.dll") -or (Test-Path "$nativeApp\pdfjs") -or (Test-Path "$nativeApp\WebView2Loader.dll")){throw 'Invalid native PDF package'}
 Write-Output 'PASS native PDF runtime'
 $keys="$env:ZTM_TEST_ROOT\data\config\keymap.json"
 function Test-PreviewKeys {

@@ -290,7 +290,7 @@ Use **Template gallery** to browse Typst Universe or enter a package name. Selec
 ### Inspect a slow or failing document
 
 1. Open the main document and choose **File → Typst → Tinymist → Pin main file** if the compiler keeps switching documents. **Unpin main file** releases it.
-2. Save changes and run **Profile document** to inspect timings. For the language server, choose **Profile language server**, edit the document and click **OK** to stop recording. **Server statistics** shows the root, font paths and available statistics.
+2. Save changes and run **Profile document** to inspect timings. For the language server, choose **Profile language server**, edit the document, then close the recording window to see the results. **Server statistics** shows the root, font paths and available statistics.
 3. For unexpected syntax, select the expression and choose **View syntax tree**. **Copy ANSI highlight** copies color escapes for a terminal. Without a selection both actions use the whole file.
 4. **Debug Typst** starts a debugging session for a saved source. **File coverage** and **Test coverage** run Tinymist on saved files. They require suitable source or tests. When a tool fails, check **Language server logs**. Try **Clear Tinymist cache** and **Restart Tinymist**, then refresh Live.
 

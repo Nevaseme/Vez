@@ -35,20 +35,6 @@ struct Panel {
 // after an SVG export. Use a unique, short-lived sibling so that the same
 // compiler can resolve the paper, including its unsaved chapters. Only the
 // filename and query go here. Never overwrite an existing file.
-fn query_file(path: &std::path::Path, text: &str) -> std::io::Result<std::fs::File> {
-    use std::io::Write as _;
-    use std::os::windows::fs::OpenOptionsExt as _;
-    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
-    const HIDDEN_TEMPORARY: u32 = 0x102;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .attributes(HIDDEN_TEMPORARY)
-        .custom_flags(DELETE_ON_CLOSE)
-        .open(path)?;
-    file.write_all(text.as_bytes())?;
-    Ok(file)
-}
 async fn reference_positions(server: Arc<LanguageServer>, root: &std::path::Path) -> Result<Spots> {
     use base64::Engine as _;
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -71,7 +57,7 @@ async fn reference_positions(server: Arc<LanguageServer>, root: &std::path::Path
         name.replace('\\', "\\\\").replace('"', "\\\""),
         key
     );
-    let scratch = query_file(&path, &text)?;
+    let scratch = preview_platform::query_file(&path, &text)?;
     let data = command(
         &server,
         "tinymist.exportQuery",

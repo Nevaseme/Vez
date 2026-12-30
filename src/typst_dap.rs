@@ -58,10 +58,11 @@ impl DebugAdapter for Tinymist {
         if !configuration["root"].is_string() {
             configuration["root"] = json!(delegate.worktree_root_path());
         }
-        let binary = application_dir()?
+        let runtime = application_dir()?
             .parent()
             .context("Missing Vez runtime")?
-            .join("runtime/tinymist.exe");
+            .join("runtime");
+        let binary = super::executable(&runtime, "tinymist");
         ensure!(binary.is_file(), "Tinymist is missing");
         Ok(DebugAdapterBinary {
             command: Some(binary.to_string_lossy().into_owned()),

@@ -8,12 +8,6 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
-        sealed class TestReport:Tinymist.ReportBox {
-            internal bool SelectWithShortcut(){
-                var msg=new Message();
-                return base.ProcessCmdKey(ref msg,Keys.Control|Keys.A);
-            }
-        }
         static void TestFigures(string root,string file) {
             const string cells="#table(\n  columns: 2,\n  [#text(\"名前\")], [#text(\"値\")],\n  [#text(\"改\\n行\")], [#text(\"a\\\"b\")],\n)";
             const string wrapper="#move(dx: 6.00mm, dy: 3.00mm)[#block(width: 50.00%)[#scale(50.00%, reflow: true, origin: top + left)[// vez-layout\n";
@@ -160,25 +154,6 @@ namespace TypstTools {
             ChemistryCases(root);
             DoiCases(root);
             var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
-            var profile=Writing.Json.Serialize(new{result=new{tracingData=Writing.Json.Serialize(new[]{
-                new{ph="B",name="compile",ts=0,tid=1},new{ph="B",name="layout",ts=60,tid=2},
-                new{ph="E",name="",ts=1200,tid=1},new{ph="E",name="",ts=2100,tid=2}})}});
-            var timing=Tinymist.Timings("Content-Length: "+profile.Length+"\r\n\r\n"+profile);
-            Assert(timing.Contains("1.200")&&timing.Contains("2.040")&&timing.IndexOf("layout")<timing.IndexOf("compile"),"trace per thread");
-            var summary=Tinymist.Summary(new Writing{text="日本🧪",start=0,end=4,encoded=Convert.ToBase64String(Program.Utf8.GetBytes("abc"))});
-            Assert(summary.Contains("Selected source (including Typst markup)   3 characters")&&summary.Contains("Document text   3 characters"),"Unicode document summary");
-            var jp=Tinymist.Summary(new Writing{file="part.typ",main="book.typ",japanese=true,
-                text="日本語",diagnostics=new[]{1,0},elapsed=17,page=4,used=new object[]{
-                    new Dictionary<string,object>{{"family","Example"},{"firstOccurLine",6},{"firstOccurFile","part.typ"},{"weight",400},{"uses",null}}
-                }});
-            Assert(jp.Contains("book.typ")&&jp.Contains("4 ページ")&&jp.Contains("エラー 1 件")&&jp.Contains("17 ms")&&jp.Contains("太さ 400")&&jp.Contains("part.typ の 6 行目")&&!jp.Contains("使用回数"),"localized, labeled metrics");
-            using(var report=new TestReport{ReadOnly=true,Multiline=true,Text=jp}){
-                report.Select(1,3);
-                Assert(report.SelectWithShortcut()&&report.SelectedText==jp,"Ctrl+A in read-only summary");
-            }
-            var toolInput=new Writing{file=file,root=root};
-            Assert(Tinymist.Profile(toolInput,"tm-profile").StartsWith("End-to-end compile including startup"),"profile saved file");
-            Assert(Tinymist.Profile(toolInput,"tm-cov").Contains(Path.GetFileName(file)),"coverage saved file");
             var edit=Writing.Json.Deserialize<Dictionary<string,object>>(w.Insert("測定"));
             Assert((int)edit["start"]==10&&(int)edit["end"]==13&&(string)edit["text"]=="測定","UTF-8 replacement range");
             var emoji=new Writing{text="A🧪B"};

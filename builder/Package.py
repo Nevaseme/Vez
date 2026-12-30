@@ -21,7 +21,7 @@ tools=root/".build/runtime"
 build=json.loads((core/"BUILD.json").read_text(encoding="utf-8-sig"))
 editor.verify(core, build)
 # Reject placeholder files before the installer test asks Windows to launch them.
-for name in ("app/Zed.exe", "app/bin/zed.exe", "app/x64/OpenConsole.exe", "app/conpty.dll"):
+for name in ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/x64/OpenConsole.exe", "app/conpty.dll"):
     with (core / name).open("rb") as exe:
         require(exe.read(2) == b"MZ", "Missing executable header: " + name)
         exe.seek(0x3c)
@@ -39,7 +39,7 @@ def add(name,p):
     require(name not in files and p.is_file() and not p.is_symlink(),"Missing or duplicate "+name)
     require(all(re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]*",x) for x in name.split("/")),name)
     files[name]=p
-for f in ("app/Zed.exe","app/bin/zed.exe","app/x64/OpenConsole.exe","app/conpty.dll",
+for f in ("app/Zed.exe","app/vez-pdf.exe","app/bin/zed.exe","app/x64/OpenConsole.exe","app/conpty.dll",
            "licenses/DEPENDENCIES-NOTICE.txt","licenses/LICENSE-GPL","licenses/LICENSE-APACHE",
            "licenses/dependency-notices.zip","licenses/RUST-PACKAGES.tsv"):
     if f.endswith('DEPENDENCIES-NOTICE.txt'):add(f,root/f)

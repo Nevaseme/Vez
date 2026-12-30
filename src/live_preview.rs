@@ -901,22 +901,25 @@ impl Live {
     }
     fn request_paint(&self, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(handle) = self.window else { return };
-        // Request a normal paint on the window currently showing this page.
-        // Windows can merge this with the editor's pending paint. GPUI still
-        // owns the frame rate, layout, focus and presentation.
-        let _ = handle.update(cx, |_, window, _| {
-            use windows::Win32::{Foundation::HWND, Graphics::Gdi::InvalidateRect};
-            if let Ok(handle) = HasWindowHandle::window_handle(window)
-                && let RawWindowHandle::Win32(raw) = handle.as_raw()
-            {
-                // SAFETY: Only invalidate our own live HWND on the UI thread.
-                // A normal GPUI frame will still run if the request fails.
-                unsafe {
-                    let _ = InvalidateRect(Some(HWND(raw.hwnd.get() as *mut _)), None, false);
+        #[cfg(windows)]
+        if let Some(handle) = self.window {
+            // Request a normal paint on the window currently showing this page.
+            // Windows can merge this with the editor's pending paint. GPUI still
+            // owns the frame rate, layout, focus and presentation.
+            let _ = handle.update(cx, |_, window, _| {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use windows::Win32::{Foundation::HWND, Graphics::Gdi::InvalidateRect};
+                if let Ok(handle) = HasWindowHandle::window_handle(window)
+                    && let RawWindowHandle::Win32(raw) = handle.as_raw()
+                {
+                    // SAFETY: Only invalidate our own live HWND on the UI thread.
+                    // A normal GPUI frame will still run if the request fails.
+                    unsafe {
+                        let _ = InvalidateRect(Some(HWND(raw.hwnd.get() as *mut _)), None, false);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     fn resolution(&self) -> u32 {
         // Quantise by 32 physical pixels to avoid rerasterizing on every
