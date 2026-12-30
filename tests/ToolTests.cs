@@ -8,6 +8,30 @@ using System.Windows.Forms;
 namespace TypstTools {
     internal static class Tests {
         static void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
+        static void ChemistryCases(string root){
+            var w=new Writing{root=root,file=Path.Combine(root,"chemical.typ"),chemistryFolder="images"};
+            var inputs=new[]{@"F/C=C\F","C1CCCCC1","[Na+].[Cl-]","CC(=O)O.CCO>>CC(=O)OCC.O","CCO\r\nCC(=O)O"};
+            for(int i=0;i<inputs.Length;i++){
+                var m=new Molecule{Type=i,Input=inputs[i],Style=i==0?1:0,Colors=i==0,Equilibrium=i==3};
+                string code=m.Code();
+                Assert(Molecule.Parse(code).Code()==code,"reopen expression "+i);
+                w.text="図 🧪 "+code+" 続き";w.start=w.end=w.text.IndexOf("(",StringComparison.Ordinal)+1;
+                bool svg;
+                var edit=Molecule.At(w,out svg);
+                Assert(!svg&&edit.Code()==code&&w.Selected==code,"identify expression "+i);
+                var change=Writing.Json.Deserialize<Dictionary<string,object>>(w.Edit(w.start,w.end,"#smiles(\"CCC\")","smiles"));
+                Assert((string)change["chemistry"]=="smiles"&&(int)change["start"]>=Program.Utf8.GetByteCount("図 🧪 "),"UTF-8 edit");
+                var image=m.Image(w,Program.Utf8.GetBytes("<svg></svg>"));
+                w.text=image;w.start=w.end=3;
+                Assert(Molecule.At(w,out svg).Code()==code&&svg,"recover SVG "+i);
+            }
+            foreach(string bad in new[]{"","CC\" ) #read(\"secret","CC\nC","CCO 2","C#C;"}){
+                bool blocked=false;
+                try{new Molecule{Input=bad}.Code();}catch(InvalidDataException){blocked=true;}
+                Assert(blocked,"invalid expression "+bad);
+            }
+            Assert(Molecule.Parse("#smiles(\"CCC\", scale: 2)")==null,"don't drop custom arguments");
+        }
         static void DoiCases(string dir){
             string root=Directory.CreateDirectory(Path.Combine(dir,"doi-paste")).FullName;
             var path=Path.Combine(root,"refs.bib");
@@ -42,6 +66,7 @@ namespace TypstTools {
             Assert(blocked&&requests==1,"dirty bibliography");
         }
         static void WritingCases(string root,string file,string pdf){
+            ChemistryCases(root);
             DoiCases(root);
             var w=Writing.Json.Deserialize<Writing>(Writing.Json.Serialize(new {file,root,text="日本🧪abc",start=4,end=7,dirty=true}));
             var profile=Writing.Json.Serialize(new{result=new{tracingData=Writing.Json.Serialize(new[]{

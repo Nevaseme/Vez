@@ -109,7 +109,7 @@ Invoke-VezFixture desktop {
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
-    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
     [IO.File]::WriteAllText($paper,"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
     $allTests=!$Only
@@ -175,6 +175,12 @@ Invoke-VezFixture desktop {
         $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
         Write-Host "Preview client $($app.ClientSize() -join 'x')"
         Start-Sleep -Milliseconds 800
+        if($allTests -or $Only -contains 'Tools'){
+            # Test-only keymap. The empty chemistry form needs no packages or network.
+            $app.Key(117)
+            Close-TestDialog 'Chemistry'
+            $app.CheckAlive('closing the chemistry dialog')
+        }
         $app.Key(119)
         Wait-PreviewReady -Source
         $cases=[ordered]@{

@@ -192,6 +192,7 @@ section!(VezWritingSettings, "vez.writing", {
     paste: bool => "Save pasted images and insert the corresponding Typst code.",
     drop_files: bool => "Insert Typst code when dropping a supported file onto the source.",
     comments: bool => "Continue // comments on the next line when you press Enter.",
+    chemistry: bool => "Offer SMILES snippets and import typed-smiles when you type a chemistry function in a trusted Typst file.",
     lists: bool => "Continue a Typst list when you press Enter.",
     profile: bool => "Offer timing analysis for slow compilations.",
 });
@@ -236,6 +237,7 @@ impl VezSettings {
             "paste" => &mut self.writing.get_or_insert_default().paste,
             "drop" => &mut self.writing.get_or_insert_default().drop_files,
             "comments" => &mut self.writing.get_or_insert_default().comments,
+            "chemistry" => &mut self.writing.get_or_insert_default().chemistry,
             "lists" => &mut self.writing.get_or_insert_default().lists,
             "context-export" => &mut self.pdf.get_or_insert_default().context_export,
             "unused" => &mut self.checks.get_or_insert_default().unused,

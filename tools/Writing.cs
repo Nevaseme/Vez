@@ -41,6 +41,8 @@ namespace TypstTools {
     // All positions on this side are UTF-16. The editor consumes UTF-8 byte ranges.
     internal sealed class Writing {
         public string file,root,main;
+        public string chemistryFolder {get;set;}
+        public bool chemistryAtRoot {get;set;}
         public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
         public int[] diagnostics {get;set;}
@@ -71,7 +73,7 @@ namespace TypstTools {
         internal string Dir {get{return Path.GetDirectoryName(file);}}
         internal string Selected {get{return text.Substring(start,end-start);}}
         internal string Extension {get{return Path.GetExtension(file).ToLowerInvariant();}}
-        internal string Edit(int from,int to,string replacement){
+        internal string Edit(int from,int to,string replacement,string chemistry=null){
             Program.Check(from>=0&&from<=to&&to<=text.Length&&
                 (from==text.Length||!Char.IsLowSurrogate(text[from]))&&
                 (to==text.Length||!Char.IsLowSurrogate(text[to])),"Invalid edit.");
@@ -85,7 +87,9 @@ namespace TypstTools {
             if(i+j==replacement.Length&&to-from==i+j)return null;
             int offset=Program.Utf8.GetByteCount(text.Substring(0,from+i));
             int length=Program.Utf8.GetByteCount(text.Substring(from+i,to-j-from-i));
-            return Json.Serialize(new {start=offset,end=offset+length,text=replacement.Substring(i,replacement.Length-i-j)});
+            var change=replacement.Substring(i,replacement.Length-i-j);
+            if(chemistry!=null)return Json.Serialize(new {start=offset,end=offset+length,text=change,chemistry});
+            return Json.Serialize(new {start=offset,end=offset+length,text=change});
         }
         internal string Insert(string s){return Edit(start,end,s);}
         internal static string Open(string file){return Json.Serialize(new {open=file});}
@@ -197,8 +201,11 @@ namespace TypstTools {
                 return Tinymist.AfterExport("pdf",path,false);
             }
             if(mode=="writing"){
-                var selected=Pick("Writing tools",Menu.Keys);
-                if(selected==null)return null;mode=Menu[selected];
+                string label=japanese?"化学構造式・反応図 (SMILES)":"Chemistry (SMILES)";
+                var items=Menu.Keys.ToList();
+                if(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase))items.Insert(2,label);
+                var selected=Pick("Writing tools",items);
+                if(selected==null)return null;mode=selected==label?"chemistry":Menu[selected];
             }
             if(mode=="font-dir")return Tinymist.AddFonts();
             if(mode=="tm-record"){
@@ -239,6 +246,7 @@ namespace TypstTools {
             if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
+            if(mode=="chemistry")return Molecule.Run(this);
             if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
             if(mode=="saved-export"){
                 if(dirty&&!Confirm(japanese?"未保存の変更は含まれません。保存済みの原稿を書き出しますか？":"Export the saved document without unsaved changes?"))return null;

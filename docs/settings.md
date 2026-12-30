@@ -67,6 +67,7 @@ Use a relative path such as `figures/plots`. Use forward slashes and omit `..`.
 | `vez.writing.paste` | boolean | `true` | `true`, `false` | Save pasted images and insert the corresponding Typst code. |
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | Insert Typst code when dropping a supported file onto the source. |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | Continue // comments on the next line when you press Enter. |
+| `vez.writing.chemistry` | boolean | `true` | `true`, `false` | Offer SMILES snippets and add imports for top-level chemistry calls in trusted local Typst files. Turning this off keeps the chemistry dialog and existing documents available. |
 | `vez.writing.lists` | boolean | `true` | `true`, `false` | Continue a Typst list when you press Enter. |
 | `vez.writing.profile` | boolean | `true` | `true`, `false` | Offer timing analysis for slow compilations. |
 

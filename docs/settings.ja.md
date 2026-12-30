@@ -67,6 +67,7 @@
 | `vez.writing.paste` | boolean | `true` | `true`, `false` | 貼り付けた画像を保存し、原稿に画像を表示するコードを挿入します。 |
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | 対応するファイルを原稿にドロップすると、表示に必要なコードを挿入します。 |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | 行コメントの途中で Enter を押すと、次の行にも // を付けます。 |
+| `vez.writing.chemistry` | boolean | `true` | `true`, `false` | 信頼したローカルの Typst 原稿で SMILES の入力候補を表示し、本文直下の呼び出しにインポートを補います。オフでも執筆ツールと既存の原稿は使えます。 |
 | `vez.writing.lists` | boolean | `true` | `true`, `false` | 箇条書きで Enter を押すと、次の項目を続けられます。 |
 | `vez.writing.profile` | boolean | `true` | `true`, `false` | 組版に時間のかかる箇所を調べられます。 |
 

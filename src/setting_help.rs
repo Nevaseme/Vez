@@ -74,6 +74,10 @@ fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
             settings::VezWritingSettings::help("comments"),
             "行コメントの途中で Enter を押すと、次の行にも // を付けます。",
         ),
+        "chemistry" => (
+            settings::VezWritingSettings::help("chemistry"),
+            "信頼したTypst原稿で構造式の入力を補完し、必要な関数を自動でインポートします。",
+        ),
         "lists" => (
             settings::VezWritingSettings::help("lists"),
             "箇条書きで Enter を押すと、次の項目を続けられます。",

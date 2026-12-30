@@ -234,6 +234,7 @@ macro_rules! writing_actions {
 
 writing_actions! {
     WritingTools => "writing",
+    Chemistry => "chemistry",
     DocumentSummary => "tm-summary",
     FontBrowser => "tm-font",
     AddFontDirectory => "font-dir",
@@ -336,7 +337,92 @@ fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
         && b.clip_offset(end, language::Bias::Left) == end
 }
 
+fn init_chemistry(cx: &mut App) {
+    let snippets = |cx: &App| {
+        if let Some(registry) = snippet_provider::SnippetRegistry::try_global(cx) {
+            let body = if ui::vez_i18n::option("chemistry") {
+                chemistry::SNIPPETS
+            } else {
+                "{}"
+            };
+            registry
+                .register_snippets(std::path::Path::new("vez/typst.json"), body)
+                .log_err();
+        }
+    };
+    snippets(cx);
+    cx.observe_global::<Features>(move |cx| snippets(cx))
+        .detach();
+    cx.observe_new(|ed: &mut Editor, _, cx| {
+        if !ed.mode().is_full() {
+            return;
+        }
+        cx.subscribe(&cx.entity(), |editor, _, event: &EditorEvent, cx| {
+            if let EditorEvent::InputHandled { text, .. } = event
+                && text.len() <= 4096
+                && text.contains('(')
+            {
+                import_chemistry(editor, cx);
+            }
+        })
+        .detach();
+    })
+    .detach();
+}
+
+fn import_chemistry(editor: &Editor, cx: &mut Context<Editor>) {
+    if !ui::vez_i18n::option("chemistry") || editor.selections.count() != 1 || editor.read_only(cx)
+    {
+        return;
+    }
+    let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
+        return;
+    };
+    let Some(path) = path_of(&buffer, cx) else {
+        return;
+    };
+    let snap = editor.display_snapshot(cx);
+    let end = editor
+        .selections
+        .newest::<editor::MultiBufferOffset>(&snap)
+        .range()
+        .end
+        .0;
+    let b = buffer.read(cx);
+    if !valid_edit_range(b, end, end) || b.len() > 1024 * 1024 || b.has_conflict() || b.read_only()
+    {
+        return;
+    }
+    let start = b.clip_offset(end.saturating_sub(512), language::Bias::Left);
+    let prefix = b.text_for_range(start..end).collect::<String>();
+    let Some((at, name)) = chemistry::candidate(&prefix) else {
+        return;
+    };
+    let Some(project) = editor.project() else {
+        return;
+    };
+    if workspace_root(project, &path, cx).is_err() {
+        return;
+    }
+    let source = buffer.read(cx).text();
+    let Ok(header) = chemistry::import(&source, start + at, name, true) else {
+        return;
+    };
+    if !header.is_empty() {
+        buffer.update(cx, |b, cx| b.edit([(0..0, header)], None, cx));
+    }
+}
+
 fn doi_paste(editor: &Editor, text: &str, window: &mut Window, cx: &mut Context<Editor>) {
+    if text.len() <= 512 && text.starts_with('#') && chemistry::candidate(text).is_some() {
+        let weak = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            if let Some(ed) = weak.upgrade() {
+                ed.update(cx, |e, cx| import_chemistry(e, cx));
+            }
+        });
+        return;
+    }
     use settings::VezDoiPaste;
     let mode = match cx.global::<Features>().doi_paste {
         VezDoiPaste::Text => return,
@@ -465,6 +551,10 @@ fn run_writing(
             "doi-cite" | "doi-only" | "writing" | "cite" | "uncited"
         ) {
             payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
+        }
+        if matches!(mode, "writing" | "chemistry") {
+            payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
+            payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
         }
         // Tinymist already has the live document. Only send source text to
         // helpers that inspect or edit it. AST and ANSI need positions only.
@@ -767,8 +857,17 @@ fn run_writing(
                         "The document changed. Reopen the tool and review the current text."
                     );
                     ensure!(valid_edit_range(b, start, end), "Invalid edit range");
+                    let header = if let Some(function) = reply["chemistry"].as_str() {
+                        chemistry::import(&b.text(), start, function, false)?
+                    } else {
+                        String::new()
+                    };
                     buffer.update(cx, |b, cx| {
-                        b.edit([(start..end, edit.to_owned())], None, cx)
+                        if !header.is_empty() && start > 0 {
+                            b.edit([(0..0, header), (start..end, edit.to_owned())], None, cx)
+                        } else {
+                            b.edit([(start..end, header + edit)], None, cx)
+                        }
                     });
                     anyhow::Ok(())
                 })??;

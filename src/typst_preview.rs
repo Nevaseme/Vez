@@ -24,6 +24,8 @@ use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::{Workspace, item::Item};
 
+#[path = "chemistry.rs"]
+mod chemistry;
 #[path = "live_pages.rs"]
 mod live_pages;
 #[path = "live_preview.rs"]
@@ -138,6 +140,7 @@ pub fn init(cx: &mut App) {
             reply["folder"].as_str().map(str::to_owned)
         })
     }));
+    init_chemistry(cx);
     update_edit_command(cx);
     cx.observe_global::<Features>(update_edit_command).detach();
     let menu_options = |f: &Features| {

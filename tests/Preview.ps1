@@ -28,6 +28,7 @@ $deps
 @'
 #[path = "../../src/live_pages.rs"] mod live_pages;
 #[path = "../../src/preview_root.rs"] mod preview_root;
+#[path = "../../src/chemistry.rs"] mod chemistry;
 #[path = "../../src/preview_options.rs"] mod preview_options;
 #[path = "../../src/server_activity.rs"] mod server_activity;
 #[path = "../../src/pdf_export.rs"] mod pdf_export;

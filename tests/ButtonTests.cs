@@ -135,6 +135,41 @@ namespace TypstTools {
             using(var f=new OutlineForm(w.file,w.root)){Open(f);Press(f,"見出しへ移動");Check(f.Result.Contains("paper.typ"),"Outline");}
             using(var f=new OutlineForm(w.file,w.root)){Open(f);Cancel(f);}
         }
+        static void ChemistryButtons(Writing w){
+            var item=new Molecule{Input="CCO"};
+            Func<Molecule,string,System.Threading.CancellationToken,byte[]> draw=(value,format,cancel)=>{
+                if(format=="svg")return Program.Utf8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+                using(var bitmap=new Bitmap(120,90))
+                using(var memory=new MemoryStream()){
+                    bitmap.Save(memory,System.Drawing.Imaging.ImageFormat.Png);
+                    return memory.ToArray();
+                }
+            };
+            Action<Func<bool>> wait=ok=>{
+                var timer=Stopwatch.StartNew();
+                while(!ok()&&timer.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(12);}
+                Check(ok(),"Chemistry controls not ready");
+            };
+            using(var f=new ChemistryForm(w,item,false){Render=draw}){
+                Open(f);
+                f.Kind.SelectedIndex=3;
+                f.Input.Text="CCO>>CC=O";
+                wait(()=>((Button)f.AcceptButton).Enabled);
+                Press(f,"Insert");Check(f.Result.Contains("reaction"),"Insert reaction");
+            }
+            using(var f=new ChemistryForm(w,item,false){Render=draw}){
+                Open(f);Press(f,"Cancel");Check(f.Result=="","Chemistry cancel");
+            }
+            var q=new Writing{file=w.file,root=w.root,text="CCO",end=3,japanese=true};
+            using(var f=new ChemistryForm(q,item,false){Render=draw}){
+                Open(f);f.Svg.Checked=true;
+                wait(()=>((Button)f.AcceptButton).Enabled);
+                Press(f,"置換");
+                wait(()=>!f.Visible);
+                Check(f.Result.Contains("structure-"),"Replace with SVG");
+            }
+            using(var f=new ChemistryForm(q,item,false){Render=draw}){Open(f);Cancel(f);}
+        }
         static void WritingButtons(Writing w,string pdf){
             string bib=Path.Combine(w.root,"refs.bib");
             File.WriteAllText(bib,"@article{sample, title={First}, author={Roe}, year={2020}}");
@@ -238,6 +273,7 @@ namespace TypstTools {
             var w=new Writing{root=folder,file=Path.Combine(folder,"paper.typ"),text="= Paper\n\nFirst paragraph."};
             File.WriteAllText(w.file,w.text);
             TablesAndImages(w,image);
+            ChemistryButtons(w);
             WritingButtons(w,pdf);
             Spelling(w);
             Reading(pdf);

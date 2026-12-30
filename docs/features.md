@@ -146,6 +146,34 @@ Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or
 
 For `.tex` and `.qmd`, save and press **F8**. Install LaTeX or Quarto separately. Only allow trusted projects to render, as Quarto can run code from the document.
 
+<a id="chemistry"></a>
+### Draw a structure from SMILES
+
+In a saved `.typ` file, choose **… → Writing tools → Chemistry (SMILES)**. Enter `CCO` to draw ethanol. Once the structure appears, choose **Insert**. You can also select SMILES in the document before opening the dialog.
+
+To type a structure directly, enter `#smi` in the body and choose the `smiles` completion. In trusted local documents Vez adds the required imports. If you use a custom function or the import is missing, check the names against this example.
+
+```typst
+#import "@preview/typed-smiles:0.14.0": smiles, mol-formula, mol-weight
+
+#smiles("CCO")
+Formula: #mol-formula("CCO")
+Molar mass: #calc.round(mol-weight("CCO"), digits: 2) g/mol
+```
+
+| Output | Example |
+| --- | --- |
+| Structure | Enter `c1ccccc1` for benzene. Choose a style and optional atom colors. |
+| Molecular formula or molar mass | `CCO` gives C₂H₆O or approximately 46.07. The mass function returns a number. Add g/mol in your text. |
+| Reaction | Enter `CC(=O)O.CCO>>CC(=O)OCC.O`. Use `.` between molecules on the same side. Choose an equilibrium arrow if needed. |
+| Molecule grid | Enter 2–12 molecules, one per line. Each structure includes its formula and molar mass. |
+
+The dialog inserts editable Typst code by default. **Save as SVG** writes a figure in your image folder and inserts `#image(...)`. Use it to reduce memory use in large documents. Share the SVG with your document. It contains the SMILES for editing.
+
+Place the cursor in a generated call or image and open **vez: chemistry** to edit it. A changed drawing gets its own SVG so existing references still work. Edit multiline expressions or custom arguments directly in the source.
+
+The first drawing needs internet access to download [typed-smiles](https://typst.app/universe/package/typed-smiles/) and its dependencies. Drawing runs locally. Review stereochemistry and complex rings before publication. Reaction diagrams do not predict products or balance equations. You can disable snippets and automatic imports in [settings](settings.md#writing).
+
 <a id="citations"></a>
 ### Cite a source
 
