@@ -111,7 +111,7 @@ This `keymap.json` example adds a one-time jump.
 | Command ID | Palette name | Keys | Use | Where / when |
 | --- | --- | --- | --- | --- |
 | `vez::CheckForUpdates` | `vez: check for updates` | — | Check for a Vez release. | Installed editor. Help or ☰ → Check for Updates. |
-| `vez::RestartToUpdate` | `vez: restart to update` | — | Restart to apply a prepared update, or check if none is ready. | Installed editor. Click Update when available. |
+| `vez::RestartToUpdate` | `vez: restart to update` | — | Download an available release, prompt to restart if it is ready, or check for updates. | Installed editor. Click Update when available. |
 | `vez::RestoreOfficialZed` | `vez: restore official zed` | — | Restore the backed-up Zed installation. | Replacement installs only. Settings → Vez → Restore official Zed. |
 | `vez::OpenUserGuide` | `vez: open user guide` | — | Open the first-page walkthrough. | Help → Vez manual → Getting started. |
 | `vez::OpenFeatureGuide` | `vez: open feature guide` | — | Open feature instructions. | Help → Vez manual → Features. |

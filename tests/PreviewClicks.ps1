@@ -111,7 +111,12 @@ Invoke-VezFixture desktop {
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
     '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
-    [IO.File]::WriteAllText($paper,"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
+    # Edit table requires a literal table or an empty line at the caret.
+    # Put a spreadsheet-style table at the editor's initial offset.
+    $table=if(!$Only -or $Only -contains 'Tools' -or $Only -contains 'Edit table…'){
+        "#table(`n  columns: 2,`n  [#text(`"A`")], [#text(`"B`")],`n)`n`n"
+    }else{''}
+    [IO.File]::WriteAllText($paper,$table+"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
     $allTests=!$Only
     $settings=$allTests -or $Only -contains 'Settings'
     $preview=$allTests -or $Only -contains 'Preview'

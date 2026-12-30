@@ -42,7 +42,7 @@ SITES = {
 # Verify the requested operation without launching an updater, opening a
 # browser or changing the developer's default application.
 INSTALLATION = {
-    "apply-vez-update": 'after_exit("restart",',
+    "apply-vez-update": 'run("update",cx)',
     "IconName::Warning": "check(w,cx)",
     "typst-update": "check(w,cx)",
     "typst-auto": 'run(ifenabled{"pause"}else{"resume"}',
@@ -77,6 +77,8 @@ def check_sites(test, name, source):
         test.assertTrue(handler in body, f"Missing handler for {name}:{key}")
         if name == "updates.rs":
             test.assertTrue(INSTALLATION[key] in body, f"Unexpected operation for {key}")
+            if key == "apply-vez-update":
+                test.assertIn('after_exit("restart",w,cx)', body)
     return len(matches)
 
 

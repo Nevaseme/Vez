@@ -31,7 +31,7 @@ Merge the example into your existing settings. A change in the window updates th
 | `vez.preview.follow` | boolean | `true` | `true`, `false` | Follow the source cursor when a Live preview opens. Enabled by default. |
 | `vez.preview.pause_on_scroll` | boolean | `true` | `true`, `false` | Pause following when you scroll Live. Use the crosshair to return to the cursor. Enabled by default. |
 | `vez.preview.click_only` | boolean | `false` | `true`, `false` | Follow clicks in the source but keep the page still while typing or moving with arrow keys. |
-| `vez.preview.source_double_click` | string | `select_word` | `select_word`, `reveal_once`, `resume_follow` | Select a word, reveal once without changing follow mode, or reveal and resume following. In either jump mode, drag to select. |
+| `vez.preview.source_double_click` | string | `select_word` | `select_word`, `reveal_once`, `resume_follow` | Select a word, center the clicked location in Live without changing Follow, or center it and turn on Follow. In either jump mode, drag to select. |
 | `vez.preview.cursor_ring` | boolean | `true` | `true`, `false` | Briefly mark the matching position in Live when the source cursor moves. |
 | `vez.preview.save_only` | boolean | `false` | `true`, `false` | Refresh Live only after saving. This does not enable PDF export. |
 | `vez.preview.partial` | boolean | `true` | `true`, `false` | Render visible pages first to reduce work in long documents. |

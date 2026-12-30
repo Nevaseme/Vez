@@ -859,8 +859,8 @@ fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
                     Button::new(id, name)
                         .tooltip(move |_,cx| ui::Tooltip::with_meta("vez.preview.source_double_click", None, match choice {
                             SelectWord => tr("Select a word as usual.", "通常どおり単語を選択します。"),
-                            RevealOnce => tr("Jump once. If following is paused, it stays paused.", "その場所へ一度だけ移動します。停止中の追従は再開しません。"),
-                            ResumeFollow => tr("Jump and keep following the source.", "その場所へ移動し、以後も原稿に追従します。"),
+                            RevealOnce => tr("Center the clicked location in Live without changing Follow.", "クリックした箇所を Live の中央に表示します。追従のオン・オフは変わりません。"),
+                            ResumeFollow => tr("Center the clicked location in Live and turn on Follow.", "クリックした箇所を Live の中央に表示し、追従をオンにします。"),
                         }, cx))
                         .toggle_state(choice == current)
                         .on_click(move |_, _, cx| {

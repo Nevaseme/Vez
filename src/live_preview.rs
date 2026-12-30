@@ -252,6 +252,7 @@ impl Page {
 struct CursorTarget {
     point: (usize, f32, f32),
     mark: bool,
+    center: bool,
 }
 
 pub(super) struct Live {
@@ -297,7 +298,7 @@ pub(super) struct Live {
     restore_position: Option<pages::Bookmark>,
     history: pages::History,
     last_bar: Option<(usize, usize, u32, bool, bool, bool)>,
-    reveal_until: Option<Instant>,
+    reveal_until: Option<(Instant, CursorSync)>,
 }
 
 pub(super) async fn connect(
@@ -331,6 +332,7 @@ enum Lookup {
         id: Instant,
         page: usize,
         other: Option<usize>,
+        explicit: bool,
         hint: delta::CellHint,
     },
 }
@@ -384,10 +386,14 @@ async fn watch(
                                 let pos = json!({"page_no":index+1,"x":x,"y":y});
                                 socket.send(Message::Text(format!("src-point {pos}").into())).await?;
                             }
-                            Lookup::Cell { id, page, other, hint } => {
-                                let current=store.page(page);
-                                let adjacent=other.and_then(|i|store.page(i));
-                                let found=Sheet::unique_cell(current.iter().chain(&adjacent).map(Arc::as_ref),&hint);
+                            Lookup::Cell { id, page, other, hint, explicit } => {
+                                let found=if explicit {
+                                    store.find_cell(&hint)
+                                } else {
+                                    let current=store.page(page);
+                                    let adjacent=other.and_then(|i|store.page(i));
+                                    Sheet::unique_cell(current.iter().chain(&adjacent).map(Arc::as_ref),&hint)
+                                };
                                 if updates.send(Update::Cell(id, found)).await.is_err() { return Ok(()) }
                             }
                         }
@@ -650,9 +656,9 @@ impl Live {
             self.clicked = None;
             self.click_context = None;
         }
-        if sync == CursorSync::Reveal {
+        if matches!(sync, CursorSync::Reveal | CursorSync::DoubleClick) {
             self.last_cursor = None;
-            self.reveal_until = Some(Instant::now() + Duration::from_secs(2));
+            self.reveal_until = Some((Instant::now() + Duration::from_secs(2), sync));
         }
         if self.marker.position.is_some()
             && self
@@ -677,7 +683,7 @@ impl Live {
         {
             self.last_cursor = Some((path.clone(), pos, self.revision));
             self.hint = None;
-            self.show_cursor(point, true, cx);
+            self.show_cursor(point, true, false, cx);
             return false;
         }
         if local_only {
@@ -695,6 +701,7 @@ impl Live {
                     id,
                     page,
                     other,
+                    explicit: sync != CursorSync::Follow,
                     hint: cell,
                 })
                 .is_ok()
@@ -844,23 +851,34 @@ impl Live {
         }
     }
 
-    fn show_cursor(&mut self, point: (usize, f32, f32), mark: bool, cx: &mut Context<Self>) {
+    fn show_cursor(
+        &mut self,
+        point: (usize, f32, f32),
+        mark: bool,
+        center: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !mark {
             self.clear_marker(cx);
         }
-        self.pending = Some(CursorTarget { point, mark });
+        self.pending = Some(CursorTarget {
+            point,
+            mark,
+            center,
+        });
         self.apply_jump(cx);
     }
     fn apply_jump(&mut self, cx: &mut Context<Self>) {
         if let Some(CursorTarget {
             point: (index, x, y),
             mark,
+            center,
         }) = self.pending
             && self.layout.width > 0.
             && index < self.layout.total
         {
             let old = (self.layout.x, self.layout.y);
-            self.layout.jump(index, x, y);
+            self.layout.reveal_at(index, x, y, center);
             if self.pages.contains_key(&index) {
                 self.pending = None;
                 // Start at arrival even if exporting a cold page took >400ms.
@@ -1147,15 +1165,15 @@ impl Live {
                 let reveal = self
                     .reveal_until
                     .take()
-                    .is_some_and(|end| Instant::now() < end);
-                if self.follow || reveal {
+                    .and_then(|(end, sync)| (Instant::now() < end).then_some(sync));
+                if self.follow || reveal.is_some() {
                     let Some(pos) = found else {
                         return self.clear_marker(cx);
                     };
-                    if reveal {
+                    if reveal.is_some() {
                         self.history.record(self.layout.bookmark());
                     }
-                    self.show_cursor(pos, true, cx);
+                    self.show_cursor(pos, true, reveal == Some(CursorSync::DoubleClick), cx);
                 }
                 return;
             }
@@ -1172,8 +1190,8 @@ impl Live {
                 let reveal = self
                     .reveal_until
                     .take()
-                    .is_some_and(|end| Instant::now() < end);
-                if (self.follow || reveal)
+                    .and_then(|(end, sync)| (Instant::now() < end).then_some(sync));
+                if (self.follow || reveal.is_some())
                     && self.visible
                     && self
                         .clicked
@@ -1197,12 +1215,12 @@ impl Live {
                         self.anchor = None;
                         pos
                     };
-                    if reveal {
+                    if reveal.is_some() {
                         self.history.record(self.layout.bookmark());
                     }
                     // A compiler position is a scroll hint. Only a verified
                     // source-to-glyph mapping is precise enough for a ring.
-                    self.show_cursor(point, mark, cx);
+                    self.show_cursor(point, mark, reveal == Some(CursorSync::DoubleClick), cx);
                 }
                 return;
             }

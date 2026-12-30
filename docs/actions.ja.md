@@ -111,7 +111,7 @@
 | コマンド ID | パレット名 | 既定キー | 用途 | 操作・条件 |
 | --- | --- | --- | --- | --- |
 | `vez::CheckForUpdates` | `vez: check for updates` | — | 新版を確認する。 | インストール版で「ヘルプ」または「☰ → 更新を確認」。 |
-| `vez::RestartToUpdate` | `vez: restart to update` | — | 準備済みの更新を再起動して適用する。なければ更新を確認する。 | インストール版で更新準備後に「Update」。 |
+| `vez::RestartToUpdate` | `vez: restart to update` | — | 通知済みの新版をダウンロードする。準備済みなら再起動を確認し、新版が未確認なら更新を確認する。 | インストール版で更新準備後に「Update」。 |
 | `vez::RestoreOfficialZed` | `vez: restore official zed` | — | 退避した公式 Zed に戻す。 | 置き換え時のみ。「設定 → Vez → 公式 Zed に戻す」。 |
 | `vez::OpenUserGuide` | `vez: open user guide` | — | 最初の1ページの作り方を開く。 | ヘルプ → Vez マニュアル → 基本操作。 |
 | `vez::OpenFeatureGuide` | `vez: open feature guide` | — | 各機能の使い方を開く。 | ヘルプ → Vez マニュアル → 機能ガイド。 |

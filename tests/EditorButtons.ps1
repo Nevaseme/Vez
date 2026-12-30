@@ -302,7 +302,7 @@ function Test-UpdateButtons {
         }else{$app.CloseDialog($dialog)}
         Wait-PreviewControl "closing $Label" { $app.Popup() -eq [IntPtr]::Zero } | Out-Null
     }
-    Invoke-Update 'Check for Updates' '--update'
+    Invoke-Update 'Check for Updates' '--probe'
     Invoke-Update 'Choose version…' '--versions 1'
     Wait-EditorButton '^Test release one$' | Out-Null
     Cancel-Update 'Test release one'
@@ -316,15 +316,23 @@ function Test-UpdateButtons {
     }
     Invoke-Update 'Create desktop shortcut' '--shortcut'
     Invoke-Update 'Setup: 日本語' '--language'
-    # Stage a fictional update in the fixture only. Check that choosing
-    # Later doesn't exit the editor or request a handoff.
+    # A pending restart must not hide a newer release. The recording helper
+    # never installs anything, so supply each result just before its request.
     $stateFile="$install\state.json"
-    $state=Get-Content $stateFile -Raw | ConvertFrom-Json
+    $state=Get-Content $stateFile -Raw | ConvertFrom-Json -AsHashtable
     $state.current.directory='abcdef0123456789'
+    $state.availableTag='newer'
+    $state.availableLabel='Test release'
     $state | ConvertTo-Json -Depth 5 | Set-Content $stateFile -Encoding utf8NoBOM
-    Invoke-Update 'Check for Updates' '--update'
+    Invoke-Update 'Check for Updates' '--probe'
+    Wait-EditorButton '^Download Update$' | Out-Null
+    $state.current.tag=$state.availableTag
+    $state.availableTag=$null
+    $state.availableLabel=$null
+    $state | ConvertTo-Json -Depth 5 | Set-Content $stateFile -Encoding utf8NoBOM
+    Invoke-Update 'Download Update' '--update'
     Cancel-Update 'Restart to Update'
-    if(Get-Content "$install\requests.txt" | Where-Object {$_ -notmatch '^--(auto|update|versions [12]|shortcut|language)$'}){
+    if(Get-Content "$install\requests.txt" | Where-Object {$_ -notmatch '^--(auto|probe|update|versions [12]|shortcut|language)$'}){
         throw 'Cancelling a prompt triggered an installation change'
     }
     Write-Host 'PASS installation requests'

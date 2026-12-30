@@ -219,6 +219,7 @@ internal static partial class Manager {
     // The running editor owns its old slot until it exits. Keep the new
     // selection durable and retry at shutdown or on the next Manager launch.
     static void Commit(Selection s){
+        s.availableTag=null;s.availableLabel=null;
         if(Integrated){
             CheckPaths();
             var meta=ReadIntegration();

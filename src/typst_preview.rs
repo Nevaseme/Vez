@@ -437,9 +437,9 @@ fn source_double_click(editor: &Editor, cx: &Context<Editor>) -> Option<Box<dyn 
                 return;
             }
             if action == VezDoubleClick::ResumeFollow && !p.follow {
-                p.toggle(cx);
+                p.toggle_with_sync(CursorSync::DoubleClick, cx);
             } else {
-                p.sync_cursor(CursorSync::Reveal, cx);
+                p.sync_cursor(CursorSync::DoubleClick, cx);
             }
         });
     }))
@@ -1060,15 +1060,18 @@ impl Preview {
                             let mut start = point;
                             start.column = 0;
                             let offset = buffer.point_utf16_to_offset(point);
-                            let hint = live_pages::delta::Hint::new(
-                                buffer.reversed_chars_at(offset),
-                                buffer.chars_at(offset),
-                            );
+                            let column =
+                                live_pages::preview_column(buffer.text_for_range(start..point));
+                            let left = buffer.reversed_chars_at(offset);
+                            let right = buffer.chars_at(offset);
+                            let (character, hint) = if automatic {
+                                (column, live_pages::delta::Hint::new(left, right))
+                            } else {
+                                live_pages::delta::Hint::clicked(column, left, right)
+                            };
                             let pos = lsp::Position {
                                 line: point.row,
-                                character: live_pages::preview_column(
-                                    buffer.text_for_range(start..point),
-                                ),
+                                character,
                             };
                             (pos, hint)
                         });
@@ -1253,6 +1256,9 @@ impl Preview {
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.toggle_with_sync(CursorSync::Reveal, cx);
+    }
+    fn toggle_with_sync(&mut self, sync: CursorSync, cx: &mut Context<Self>) {
         self.follow = !self.follow;
         self.sync_task = None;
         cx.emit(());
@@ -1263,7 +1269,7 @@ impl Preview {
             });
         }
         if self.follow {
-            self.sync_cursor(CursorSync::Reveal, cx);
+            self.sync_cursor(sync, cx);
         }
         cx.notify();
     }

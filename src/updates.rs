@@ -78,6 +78,13 @@ impl Installation {
         }]
     }
 
+    fn available(&self) -> bool {
+        self.state["tabs"] == true
+            && self.state["availableTag"]
+                .as_str()
+                .is_some_and(|t| !t.is_empty() && Some(t) != self.active()["tag"].as_str())
+    }
+
     fn ready(&self) -> bool {
         self.state["tabs"] == true
             && self.active()["directory"]
@@ -94,6 +101,13 @@ impl Installation {
     }
 
     fn restart_detail(&self) -> String {
+        if self.available() {
+            return format!(
+                "{} → {}",
+                self.version,
+                self.state["availableLabel"].as_str().unwrap_or_default()
+            );
+        }
         let target = version(self.active());
         if target.is_empty() || target == self.version {
             self.t(
@@ -114,7 +128,11 @@ impl Installation {
         } else {
             (0x297aa0, 0x2b7da3)
         };
-        let action = self.t("Restart to Update", "再起動して更新");
+        let action = if self.available() {
+            self.t("Download Update", "更新をダウンロード")
+        } else {
+            self.t("Restart to Update", "再起動して更新")
+        };
         let label = if compact {
             self.t("Update", "更新")
         } else {
@@ -141,7 +159,13 @@ impl Installation {
                 Tooltip::with_meta(action, None, detail, cx)
             })
             .disabled(self.working)
-            .on_click(|_, w, cx| after_exit("restart", w, cx));
+            .on_click(|_, w, cx| {
+                if cx.global::<Installation>().available() {
+                    run("update", cx);
+                } else {
+                    after_exit("restart", w, cx);
+                }
+            });
         h_flex()
             .id(id)
             .flex_none()
@@ -217,7 +241,9 @@ pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx
     cx.observe_new(move |workspace: &mut Workspace, _, _| {
         workspace.register_action(|_, _: &CheckForUpdates, w, cx| check(w, cx));
         workspace.register_action(|_, _: &RestartToUpdate, w, cx| {
-            if cx.global::<Installation>().ready() {
+            if cx.global::<Installation>().available() {
+                run("update", cx);
+            } else if cx.global::<Installation>().ready() {
                 after_exit("restart", w, cx)
             } else {
                 check(w, cx)
@@ -231,7 +257,7 @@ pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx
     .detach();
 }
 
-fn check(window: &mut Window, cx: &mut App) {
+fn check(_window: &mut Window, cx: &mut App) {
     let i = cx.global_mut::<Installation>();
     if i.working {
         if i.checking {
@@ -241,27 +267,13 @@ fn check(window: &mut Window, cx: &mut App) {
         }
         return;
     }
-    if i.ready() {
-        return after_exit("restart", window, cx);
-    }
-    if i.state["usePrevious"] == true || i.state["auto"] == false {
-        confirm(
-            "update",
-            i.t(
-                "Download and use the latest release? Automatic updates will stay paused.",
-                "最新版に更新しますか？ 自動更新は停止したままです。",
-            ),
-            window,
-            cx,
-        );
-    } else {
-        run("update", cx);
-    }
+    // A manual check always asks the feed, even with a staged release.
+    run("probe", cx);
 }
 
 pub(super) fn automatic(cx: &mut App) -> Option<Task<()>> {
     let i = cx.global::<Installation>();
-    if i.state["tabs"] != true || i.state["auto"] != true || i.ready() {
+    if i.state["tabs"] != true {
         return None;
     }
     start("auto".into(), cx)
@@ -280,7 +292,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
     }
     let manual = command != "auto";
     i.working = true;
-    i.checking = matches!(command.as_str(), "auto" | "update");
+    i.checking = matches!(command.as_str(), "auto" | "probe" | "update");
     i.progress = None;
     i.feedback = (manual && i.checking).then(Instant::now);
     let progress =
@@ -294,7 +306,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
     if manual {
         i.notice = if page.is_some() {
             i.t("Loading versions…", "バージョンを取得中…")
-        } else if command == "update" {
+        } else if matches!(command.as_str(), "probe" | "update") {
             i.t("Checking for updates…", "更新を確認中…")
         } else {
             i.t("Working…", "処理中…")
@@ -384,7 +396,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
                                     .into()
                             }
                         }
-                    } else if i.ready() {
+                    } else if i.available() || i.ready() {
                         i.history = None;
                         i.restart_detail()
                     } else if !manual || command == "language" {
@@ -410,6 +422,7 @@ fn start(command: String, cx: &mut App) -> Option<Task<()>> {
             let resumed = command == "resume" && !i.error;
             if let Some(stamp) = i.feedback
                 && !i.ready()
+                && !i.available()
                 && !i.error
             {
                 cx.spawn(async move |cx| {
@@ -581,7 +594,7 @@ fn title(cx: &mut App) -> AnyElement {
             )
             .into_any_element();
     }
-    if i.ready() && !i.working {
+    if (i.available() || i.ready()) && !i.working && !(i.error && i.feedback.is_some()) {
         return i.restart_button("typst-restart", true, cx);
     }
     if i.feedback.is_some() {
@@ -624,16 +637,11 @@ fn controls(cx: &mut App) -> AnyElement {
         i.notice.clone()
     };
     let active = i.state["tabs"] == true;
-    let update_button = if ready {
-        i.restart_button("typst-update", false, cx)
-    } else {
-        Button::new("typst-update", t("Check for Updates", "更新を確認"))
-            .style(ButtonStyle::Filled)
-            .disabled(busy || !active)
-            .on_click(|_, w, cx| check(w, cx))
-            .into_any_element()
-    };
-    let enabled = i.state["auto"] == true;
+    let update_button = Button::new("typst-update", t("Check for Updates", "更新を確認"))
+        .style(ButtonStyle::Filled)
+        .disabled(busy || !active)
+        .on_click(|_, w, cx| check(w, cx));
+    let enabled = i.state["auto"] == true && i.state["downloadOptIn"] == true;
     let prev = if i.state["usePrevious"] == true {
         "current"
     } else {
@@ -642,8 +650,8 @@ fn controls(cx: &mut App) -> AnyElement {
     let previous = &i.state[prev];
     let can_switch = previous["tag"].is_string() && previous["tag"] != i.active()["tag"];
     let select_message = t(
-        "Switch versions and pause automatic updates?",
-        "版を切り替え、自動更新を一時停止しますか？",
+        "Switch versions and pause automatic downloads?",
+        "版を切り替え、自動ダウンロードを一時停止しますか？",
     );
     let mut panel = v_flex()
         .w_full()
@@ -654,7 +662,10 @@ fn controls(cx: &mut App) -> AnyElement {
                 .justify_between()
                 .gap_2()
                 .child(Label::new(i.version.clone()))
-                .child(update_button),
+                .child(update_button)
+                .when(ready || i.available(), |row| {
+                    row.child(i.restart_button("typst-apply", false, cx))
+                }),
         )
         .when(!status.is_empty(), |p| {
             p.child(Label::new(status).size(LabelSize::Small).color(if i.error {
@@ -672,7 +683,10 @@ fn controls(cx: &mut App) -> AnyElement {
                     ToggleState::Unselected
                 },
             )
-            .label(t("Automatic updates", "自動更新"))
+            .label(t(
+                "Download updates automatically",
+                "更新を自動でダウンロード",
+            ))
             .disabled(busy || !active)
             .on_click(move |_, _, cx| run(if enabled { "pause" } else { "resume" }, cx)),
         )

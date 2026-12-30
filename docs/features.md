@@ -59,9 +59,9 @@ Open **… → Figures, tables & equations**. Use **Find** to filter headings an
 <a id="navigation"></a>
 ## Moving between the source and preview
 
-Edits still appear while following is paused. Choose **… → Show cursor once** to jump to the cursor without resuming. To keep following after you scroll, turn off **Typst preview → Pause following on scroll**.
+When Follow is on, clicking or typing in the source scrolls Live only if the corresponding line is out of view. Edits still appear while following is paused. Choose **… → Show cursor once** to jump to the cursor without resuming. To keep following after you scroll, turn off **Typst preview → Pause following on scroll**.
 
-**Double-click in the source** defaults to **Select word**. Choose **Show once** to jump to the clicked location without changing whether Live follows the cursor. Choose **Resume following** to jump and keep following. With either jump option, drag to select text. Double-click still selects a word when the corresponding Live preview isn't visible.
+**Double-click in the source** defaults to **Select word**. Choose **Show once** to jump to the clicked location without changing whether Live follows the cursor. Choose **Resume following** to jump and keep following. Both options center the target vertically, even if it is already visible. Near the start or end of the document, Vez scrolls as far as possible. Drag to select text. Double-click still selects a word when the corresponding Live preview isn't visible.
 
 For comparison across pages, turn on **Follow clicks only**. Typing and arrow keys leave the page still. **Show cursor ring** marks a matching position briefly. When a source expression generates several identical values a unique match may not exist. For a long document, keep visible-page rendering on. **Refresh Live on save only** delays updates until you save.
 
@@ -334,15 +334,17 @@ You can delete Setup after installation. Launch **Vez** from Start. Press **Ctrl
 
 For separate installations, Setup can add **Open with Vez** to the File Explorer context menu. To change this later, go to **Windows Settings → Apps → Installed apps → Vez → Modify**. On Windows 11, look under **Show more options** in the context menu.
 
-Choose **☰ → Check for Updates**. With the full menu bar, choose **Help → Check for Updates** or **Vez → Check for Updates**. When an update is ready, click **Update** on the right of the title bar. Check the version and choose **Restart to Update** or **Later**. If you choose **Later**, the update takes effect the next time you open Vez.
+Vez checks for releases at startup and while open, about six hours after the previous check. When a release is available, click **Update** on the right of the title bar to download it. Once ready, click **Update** again and choose **Restart to Update** or **Later**. If you choose **Later**, the update takes effect the next time you open Vez.
 
-Automatic updates check at launch and about every six hours while the editor is open. Switching releases with **Choose version…** pauses automatic updates.
+To check now, choose **☰ → Check for Updates** or use the **Help** or **Vez** menu. This finds newer releases even when a downloaded update is waiting for a restart.
+
+Automatic downloads are off by default during the beta, including when upgrading from earlier versions. Turn on **Settings → Vez → Download updates automatically** to enable them. Switching releases with **Choose version…** pauses automatic downloads.
 
 Zed Typst and Vez 0.2.0 or earlier use release 0.2.1 to switch to the new update source. With automatic updates enabled, the next check finds the latest release. To check immediately, restart with 0.2.1 and choose **Check for Updates** again. If Manager 2.0.0 cannot connect, open the [latest Setup](../README.md) and choose **Update**. If you switch to a version without update controls, choose **Return to newer version** in Setup to use the copy saved on your PC.
 
 Setup lets you choose a program folder. Windows integration is optional. It does not change your default application. **Create desktop shortcut** adds a launcher. **Open official Zed by default** changes the shortcut target for a separate installation. **Use Vez** reverses it.
 
-In **Settings → Vez**, check the installed version and **Release notes**. **Switch to** uses a locally retained version when available. **Choose version** lists published versions. Re-enable **Automatic updates** when you want to follow releases again. **Setup: 日本語 / English** controls the installation UI separately from the editor.
+In **Settings → Vez**, check the installed version and **Release notes**. **Switch to** uses a locally retained version when available. **Choose version** lists published versions. **Setup: 日本語 / English** controls the installation UI separately from the editor.
 
 If an update fails, open **Update log** and check the last attempt. **Install folder** shows where the files are. Close other running windows before **Repair**. If prompted, use **Download Setup**. Your work is stored outside the program folder.
 

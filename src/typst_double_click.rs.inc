@@ -5,7 +5,12 @@
             && !modifiers.modified()
             && text_hitbox.is_hovered(window)
             && hint_glyph.is_none()
-            && point_for_position.as_valid().is_some()
+            // Zed represents horizontal space past the last glyph as
+            // virtual columns. Use the same end caret as a normal click.
+            && (point_for_position.as_valid().is_some()
+                || (point_for_position.previous_valid == point_for_position.next_valid
+                    && point_for_position.previous_valid.row() == point_for_position.exact_unclipped.row()
+                    && point_for_position.previous_valid.column() > 0))
         {
             cx.try_global::<crate::hover_popover::PreviewDoubleClick>()
                 .and_then(|hook| (hook.0)(editor, cx))

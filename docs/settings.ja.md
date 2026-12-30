@@ -31,7 +31,7 @@
 | `vez.preview.follow` | boolean | `true` | `true`, `false` | Live を開いたときに、原稿のカーソルに追従します。 |
 | `vez.preview.pause_on_scroll` | boolean | `true` | `true`, `false` | 手動でスクロールしたら追従を一時停止します。照準ボタンで再開できます。 |
 | `vez.preview.click_only` | boolean | `false` | `true`, `false` | 原稿をクリックしたときだけ追従します。入力や矢印キーでは移動しません。 |
-| `vez.preview.source_double_click` | string | `select_word` | `select_word`, `reveal_once`, `resume_follow` | 順に、単語を選択、一度だけ移動、移動して追従を再開。移動を選んだ場合、文字の選択はドラッグで行います。 |
+| `vez.preview.source_double_click` | string | `select_word` | `select_word`, `reveal_once`, `resume_follow` | 順に、単語を選択、追従の状態を保って Live の中央に表示、中央に表示して追従をオン。移動を選んだ場合、文字の選択はドラッグで行います。 |
 | `vez.preview.cursor_ring` | boolean | `true` | `true`, `false` | 原稿のカーソルに対応する位置に短時間だけ丸を表示します。 |
 | `vez.preview.save_only` | boolean | `false` | `true`, `false` | Live を保存時だけ更新します。PDF の自動出力は別に選びます。 |
 | `vez.preview.partial` | boolean | `true` | `true`, `false` | 長い原稿で表示中のページを優先して描画します。 |

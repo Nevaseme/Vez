@@ -155,7 +155,7 @@ section!(VezPreviewSettings, "vez.preview", {
     follow: bool => "Follow the source cursor when a Live preview opens. Enabled by default.",
     pause_on_scroll: bool => "Pause following when you scroll Live. Use the crosshair to return to the cursor. Enabled by default.",
     click_only: bool => "Follow clicks in the source but keep the page still while typing or moving with arrow keys.",
-    source_double_click: VezDoubleClick => "Double-click to select a word (select_word, default), jump once without changing follow mode (reveal_once) or jump and resume following (resume_follow). Drag to select text when using either jump mode.",
+    source_double_click: VezDoubleClick => "Double-click to select a word (select_word, default), center the clicked location in Live without changing Follow (reveal_once) or center it and turn on Follow (resume_follow). Drag to select text when using either jump mode.",
     cursor_ring: bool => "Briefly mark the matching position in Live when the source cursor moves.",
     save_only: bool => "Refresh Live only after saving. This does not enable PDF export.",
     partial: bool => "Render visible pages first to reduce work in long documents.",

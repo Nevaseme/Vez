@@ -51,6 +51,11 @@ internal sealed class Selection {
     public Slot Active(){return usePrevious?previous:current;}
     public bool tabs {get;set;}
     public bool auto {get;set;}
+    // Earlier releases enabled downloads implicitly. Beta downloads now
+    // require an explicit opt-in. Notification checks remain independent.
+    public bool downloadOptIn {get;set;}
+    public string availableTag {get;set;}
+    public string availableLabel {get;set;}
 }
 internal sealed class Note {
     public string text {get;set;}
@@ -58,7 +63,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.3.1";
+    internal const string AppVersion="0.3.2";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -72,7 +77,7 @@ internal static partial class Manager {
     // InstallDir is pinned at initial install, never inferred from a download.
     internal static string InstallDir {get;private set;}
     internal static readonly string Data=Path.Combine(Root,"data");
-    static readonly string[] Commands="install update repair auto rollback official tabs pause resume integrate import-profile finish install-here shortcut language explorer-on explorer-off".Split(' ');
+    static readonly string[] Commands="install update probe repair auto rollback official tabs pause resume integrate import-profile finish install-here shortcut language explorer-on explorer-off".Split(' ');
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
     internal static string Official {
         get {
@@ -134,10 +139,11 @@ internal static partial class Manager {
         var file=Path.Combine(Root,"state.json");
         if(!File.Exists(file)){
             InstallDir=Integrated?ProgramPath(ReadIntegration().installDir):Root;
-            return new Selection{schema=1,tabs=true,auto=true,installDir=InstallDir};
+            return new Selection{schema=1,tabs=true,auto=false,installDir=InstallDir};
         }
         var s=Feed.Read<Selection>(file);
         if(s==null||s.schema!=1)throw new InvalidDataException(I18n.T("管理ファイルが読み取れません。","Cannot read the installation records."));
+        s.auto=s.auto&&s.downloadOptIn;
         InstallDir=ProgramPath(s.installDir);
         rememberedEditor=s.officialPath;
         if(s.current!=null)s.current.PathName();
@@ -160,7 +166,7 @@ internal static partial class Manager {
         return "\""+Regex.Replace(path,@"\\+$",m=>m.Value+m.Value)+"\"";
     }
     static bool Due(Selection s) {
-        if(!s.tabs||s.current==null||!s.auto)return false;
+        if(!s.tabs||s.current==null)return false;
         var now=DateTime.UtcNow;
         var last=File.GetLastWriteTimeUtc(Path.Combine(Root,"checked"));
         if(last<=now && now-last<TimeSpan.FromHours(6))return false;
@@ -554,6 +560,22 @@ internal static partial class Manager {
         var asset=Feed.Validate(release);
         var m=Feed.Tag.Match(release.tag_name);
         if(s.current!=null){
+            if(!select&&(new Version(m.Groups[1].Value)<new Version(s.current.Version())||
+                (s.current.tag!=release.tag_name&&long.Parse(m.Groups[2].Value)<=s.current.Revision())))
+                throw new InvalidDataException(I18n.T("古いリリースへの自動切り替えを停止しました。","Automatic downgrade blocked."));
+            if(cmd=="probe"||(cmd=="auto"&&!s.auto)){
+                bool found=release.tag_name!=s.Active().tag;
+                string available=found?release.tag_name:null;
+                string label=found?Feed.Label(release):null;
+                if(s.availableTag!=available||s.availableLabel!=label){
+                    s.availableTag=available;s.availableLabel=label;
+                    Save("state.json",s);
+                }
+                Checked();
+                Progress(found?I18n.T("更新があります。","Update available.")+" "+label:
+                    I18n.T("利用できる更新はありません。","No updates available."),100);
+                return;
+            }
             if(select||(s.usePrevious&&s.current.tag==release.tag_name&&cmd!="repair")){
                 if(s.current.tag==release.tag_name||(s.previous!=null&&s.previous.tag==release.tag_name)){
                     Choose(s,s.current.tag!=release.tag_name,select);
@@ -564,10 +586,8 @@ internal static partial class Manager {
                 Checked();
                 Progress(I18n.T("利用できる更新はありません。","No updates available."),100);return;
             }
-            if(!select&&(new Version(m.Groups[1].Value)<new Version(s.current.Version())||
-                (s.current.tag!=release.tag_name&&long.Parse(m.Groups[2].Value)<=s.current.Revision())))
-                throw new InvalidDataException(I18n.T("古いリリースへの自動切り替えを停止しました。","Automatic downgrade blocked."));
         }
+        if(cmd=="probe")throw new InvalidOperationException("Install first");
         string slotId=Guid.NewGuid().ToString("N").Substring(0,16);
         var dir=Path.Combine(InstallDir,"versions",slotId);
         var archive=Path.Combine(InstallDir,"download-"+slotId+".tmp");
@@ -598,6 +618,11 @@ internal static partial class Manager {
                 old=s.previous;
                 next.picked=true;
                 s.previous=next;s.usePrevious=true;
+            }else if(Pending && Integrated && s.previous!=null && s.previous.directory==ReadIntegration().slot){
+                // Replace the staged release, retaining the running editor
+                // and its tools as the rollback target until it exits.
+                old=s.current;
+                s.current=next;s.usePrevious=false;
             }else{
                 old=s.usePrevious?s.current:s.previous;
                 s.previous=before;
@@ -623,7 +648,7 @@ internal static partial class Manager {
             if(File.Exists(update))File.Delete(update);
         }
     }
-    static string SelectedMessage {get{return I18n.T("版を切り替えました。自動更新は一時停止中です。","Version selected. Automatic updates paused.");}}
+    static string SelectedMessage {get{return I18n.T("版を切り替えました。自動ダウンロードは一時停止中です。","Version selected. Automatic downloads paused.");}}
     static void Choose(Selection s,bool previous,bool pause){
         s.usePrevious=previous;
         s.tabs=true;
@@ -677,7 +702,7 @@ internal static partial class Manager {
             if(cmd=="language"){I18n.Switch();RefreshExplorerLabel();return 0;}
             if(cmd=="explorer-on"){AddExplorerMenu(s);return 0;}
             if(cmd=="explorer-off"){RemoveExplorerMenu(true);return 0;}
-            if(Pending&&cmd!="repair"&&cmd!="official"&&cmd!="pause"&&cmd!="resume"){
+            if(Pending&&cmd!="probe"&&cmd!="update"&&cmd!="auto"&&cmd!="repair"&&cmd!="official"&&cmd!="pause"&&cmd!="resume"){
                 try{
                     if(!Finish(s,cmd=="finish")){Progress(RestartMessage,100);return 0;}
                 }catch(Exception err){
@@ -701,8 +726,8 @@ internal static partial class Manager {
                     RemoveExplorerMenu();
                     Progress(I18n.T("既存の Zed に導入しました。","Installed in the existing Zed folder."),100);break;
                 case "pause":case "resume":
-                    s.auto=cmd=="resume";Save("state.json",s);
-                    Progress(s.auto?I18n.T("自動更新を再開しました。","Automatic updates resumed."):I18n.T("自動更新を一時停止しました。","Automatic updates paused."));break;
+                    s.downloadOptIn=s.auto=cmd=="resume";Save("state.json",s);
+                    Progress(s.auto?I18n.T("自動ダウンロードを再開しました。","Automatic downloads resumed."):I18n.T("自動ダウンロードを一時停止しました。","Automatic downloads paused."));break;
                 case "official":
                     if(Official==null)throw new FileNotFoundException(I18n.T("公式 Zed が見つかりません。","Official Zed was not found."));
                     if(Integrated){

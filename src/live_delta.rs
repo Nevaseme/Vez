@@ -413,6 +413,25 @@ impl Store {
         }
         Some(())
     }
+    // Only explicit jumps look beyond the viewport. Visit one page at a
+    // time without displacing the hot page or retaining a second index.
+    pub fn find_cell(&mut self, hint: &CellHint) -> Option<Point> {
+        let active = self.snapshot.take();
+        let found = self.scan_cells(hint);
+        self.snapshot = active;
+        found
+    }
+    fn scan_cells(&mut self, hint: &CellHint) -> Option<Point> {
+        let mut found = None;
+        let mut budget = MAX_NODES * 16;
+        for index in 0..(self.history.pages.len() / 24) {
+            if let Some(s) = self.page(index) {
+                budget = budget.checked_sub(s.leaves.len() + 1)?;
+                s.match_cells(hint, &mut found)?;
+            }
+        }
+        found
+    }
     pub fn page(&mut self, index: usize) -> Option<Arc<Sheet>> {
         if self.invalid {
             return None;
@@ -622,6 +641,51 @@ impl Hint {
     }
 
     const WINDOW: usize = 96;
+
+    // Mouse positions are carets between characters, not glyphs. Resolve
+    // non-printing heading markers and closing delimiters without moving
+    // the source caret. The wire position and the local hint must agree.
+    pub fn clicked(
+        column: u32,
+        left: impl Iterator<Item = char>,
+        right: impl Iterator<Item = char>,
+    ) -> (u32, Self) {
+        let mut line: Vec<char> = left
+            .take(256)
+            .take_while(|c| !matches!(c, '\n' | '\r'))
+            .collect();
+        line.reverse();
+        let caret = line.len();
+        line.extend(right.take(256).take_while(|c| !matches!(c, '\n' | '\r')));
+        let mut pos = caret;
+        if caret == column as usize {
+            let start = line.iter().take_while(|c| c.is_whitespace()).count();
+            let markers = line[start..].iter().take_while(|&&c| c == '=').count();
+            let sep = start + markers;
+            if markers > 0
+                && line.get(sep).is_some_and(|c| c.is_whitespace())
+                && let Some(first) = line[sep..].iter().position(|c| !c.is_whitespace())
+            {
+                let title = sep + first;
+                let end = line.iter().rposition(|c| !c.is_whitespace()).unwrap();
+                pos = caret.clamp(title, end);
+            }
+        }
+        if caret > 0
+            && line[caret - 1] == '"'
+            && line[..caret - 1].contains(&'|')
+            && line[caret..]
+                .iter()
+                .all(|c| c.is_whitespace() || matches!(c, ',' | ')' | ';'))
+        {
+            pos = caret - 1;
+        }
+        let hint = Self::new(
+            line[..pos].iter().rev().copied(),
+            line[pos..].iter().copied(),
+        );
+        (column - caret as u32 + pos as u32, hint)
+    }
 
     // Some helpers take one quoted row per argument and split it at '|'.
     // Tinymist has no source span for the resulting string fragments.
@@ -1736,6 +1800,32 @@ mod tests {
         assert!(!probes.wait(later(1820)));
     }
     #[test]
+    fn markers_and_the_caret_after_a_heading_resolve_to_visible_glyphs() {
+        let target = |s: &str, col: usize| {
+            let chars: Vec<_> = s.chars().collect();
+            Hint::clicked(
+                col as u32,
+                chars[..col].iter().rev().copied(),
+                chars[col..].iter().copied(),
+            )
+        };
+        for col in 0..=3 {
+            assert_eq!(target("== 【評価】", col).0, 3);
+        }
+        assert_eq!(target("== 【評価】", 7).0, 6);
+        assert_eq!(target("== 【評価】   ", 9).0, 6);
+        assert_eq!(target("=== 😀β", 6).0, 5);
+        assert_eq!(target("a == b", 6).0, 6);
+        assert_eq!(target("== ", 2).0, 2);
+        let s = "  \"値|−1.23|4.56\",";
+        let (_, hint) = target(s, s.chars().count() - 1);
+        let cell = hint.cell().unwrap();
+        assert_eq!(
+            (cell.text.as_str(), cell.before.as_str()),
+            ("4.56", "−1.23")
+        );
+    }
+    #[test]
     fn absolute_values_and_plain_text_keep_normal_cursor_sync() {
         assert!(
             Hint::new("$ a |x".chars().rev(), "| b $".chars())
@@ -2345,6 +2435,47 @@ mod tests {
         store.entries.insert([2; 16], Node::Group(vec![text; 100]));
         store.apply(&super::super::tests::cursor_frame(2));
         assert!(store.page(0).is_none());
+    }
+
+    #[test]
+    fn offscreen_cell_jump_preserves_the_visible_page_and_rejects_duplicates() {
+        let mut store = Store::default();
+        store.entries.insert([0; 16], Node::Other);
+        for (id, text) in [(1, "sample"), (2, "4.56")] {
+            store
+                .entries
+                .insert([id; 16], Node::Text(Arc::new(test_line(text))));
+        }
+        store.entries.insert(
+            [3; 16],
+            Node::Group(vec![
+                Entry {
+                    x: 10.,
+                    y: 50.,
+                    id: [1; 16],
+                },
+                Entry {
+                    x: 95.,
+                    y: 50.,
+                    id: [2; 16],
+                },
+            ]),
+        );
+        for page in 0..6 {
+            let records = &mut store.history.pages;
+            records.extend_from_slice(&[if page == 5 { 3 } else { 0 }; 16]);
+            records.extend_from_slice(&400f32.to_le_bytes());
+            records.extend_from_slice(&300f32.to_le_bytes());
+        }
+        let current = store.page(0).unwrap();
+        let quoted = "\"sample|4.56\"";
+        let (_, hint) = Hint::clicked(quoted.len() as u32, quoted.chars().rev(), [].into_iter());
+        let cell = hint.cell().unwrap();
+        assert_eq!(store.find_cell(&cell).unwrap().0, 5);
+        assert!(Arc::ptr_eq(&current, &store.page(0).unwrap()));
+        store.history.pages[24..40].fill(3);
+        assert_eq!(store.find_cell(&cell), None);
+        assert!(Arc::ptr_eq(&current, &store.page(0).unwrap()));
     }
 
     #[test]

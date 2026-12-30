@@ -531,10 +531,15 @@ impl Layout {
         Some((x * scale, y * scale))
     }
     pub fn jump(&mut self, index: usize, x: f32, y: f32) {
+        self.reveal_at(index, x, y, false);
+    }
+    pub fn reveal_at(&mut self, index: usize, x: f32, y: f32, center: bool) {
         let s = self.size(index);
         let scale = self.width() / s.w;
         let target = self.top(index) + y * scale;
-        if target < self.y + 12. || target > self.y + self.height - 20. {
+        if center {
+            self.y = target - self.height * 0.5;
+        } else if target < self.y + 12. || target > self.y + self.height - 20. {
             self.y = target - self.height * 0.35;
         }
         let pos = self.left() + x * scale;
@@ -601,11 +606,13 @@ pub enum CursorSync {
     Follow,
     Click,
     Reveal,
+    DoubleClick,
 }
 
 impl CursorSync {
     pub fn allowed(self, following: bool, click_only: bool) -> bool {
-        self == Self::Reveal || (following && (self == Self::Click || !click_only))
+        matches!(self, Self::Reveal | Self::DoubleClick)
+            || (following && (self == Self::Click || !click_only))
     }
 
     // Each mouse selection gets a fresh ID, even at the same offset. Drags
@@ -2220,6 +2227,25 @@ mod tests {
         assert_eq!(l.top(100), GAP + 121800.);
     }
     #[test]
+    fn explicit_centering_is_repeatable_and_respects_document_edges() {
+        let mut l = sample();
+        l.jump(8, 80., 350.);
+        let before = l.y;
+        l.jump(8, 80., 380.);
+        assert_eq!(l.y, before, "visible text stays put during Follow");
+        for page in [8, 8, 27, 3] {
+            l.reveal_at(page, 80., 350., true);
+            let (index, _, y) = l.hit(l.left() + 80., l.height * 0.5).unwrap();
+            assert!((y - 350.).abs() < 0.01);
+            assert_eq!(index, page);
+            l.y += 55.;
+        }
+        l.reveal_at(0, 50., 1., true);
+        assert_eq!(l.y, 0.);
+        l.reveal_at(l.total - 1, 50., 799., true);
+        assert_eq!(l.y, l.max_y());
+    }
+    #[test]
     fn mixed_pages_source_coordinates_are_reversible() {
         let mut l = sample();
         l.jump(11, 42., 350.);
@@ -2273,6 +2299,8 @@ mod tests {
             assert!(!Click.allowed(false, click_only));
             assert!(Reveal.allowed(false, click_only));
             assert!(Reveal.allowed(true, click_only));
+            assert!(DoubleClick.allowed(false, click_only));
+            assert!(DoubleClick.allowed(true, click_only));
             assert!(Click.allowed(true, click_only));
             assert_eq!(Follow.allowed(true, click_only), !click_only);
         }

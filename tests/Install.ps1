@@ -225,7 +225,7 @@ if((Get-FileHash "$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe").Hash -ne (Get-FileH
 # Omit installDir to simulate upgrading an existing installation from before 2.4.
 $before.PSObject.Properties.Remove("installDir")
 $before |ConvertTo-Json -Depth 8|Set-Content -LiteralPath "$env:ZTM_TEST_ROOT\state.json" -Encoding utf8NoBOM
-if(!$before.tabs -or !$before.auto -or $before.current.tag -ne $tag){throw 'Wrong installed version'}
+if(!$before.tabs -or $before.auto -or $before.current.tag -ne $tag){throw 'Wrong installed version'}
 $shell=New-Object -ComObject WScript.Shell
 $legacyLink="$env:ZTM_TEST_ROOT\Programs\Zed Typst Manager.lnk"
 if(Test-Path -LiteralPath $legacyLink){throw 'Unexpected Manager entry'}
@@ -393,6 +393,14 @@ if((Read-State).current.directory -ne $first){throw 'Automatic check ran before 
 $checked="$env:ZTM_TEST_ROOT\checked"
 $retry="$env:ZTM_TEST_ROOT\retry"
 [IO.File]::SetLastWriteTimeUtc($checked,[datetime]::UtcNow.AddDays(-1))
+Invoke-Client auto
+$notice=Read-State
+if($notice.current.directory -ne $first -or $notice.auto -or $notice.availableTag -ne $newTag -or !$notice.availableLabel){
+    throw 'Default check must announce updates without installing them'
+}
+Invoke-Client probe
+if((Read-State).current.directory -ne $first -or (Read-State).availableTag -ne $newTag){throw 'Manual check installed the release'}
+[IO.File]::SetLastWriteTimeUtc($checked,[datetime]::UtcNow.AddDays(-1))
 $lastSuccess=[IO.File]::GetLastWriteTimeUtc($checked)
 $env:ZTM_TEST_OFFLINE='1'
 try{
@@ -408,11 +416,12 @@ try{
     Invoke-Client update 1
     if((Get-Item $retry).Length -ne 2){throw 'Manual retry changed automatic cooldown'}
 }finally{$env:ZTM_TEST_OFFLINE=$null}
+Invoke-Client resume
 [IO.File]::SetLastWriteTimeUtc($retry,[datetime]::UtcNow.AddMinutes(-61))
 Invoke-Client auto
 if((Test-Path $retry) -or [IO.File]::GetLastWriteTimeUtc($checked) -le $lastSuccess){throw 'Successful update did not reset backoff'}
 Write-Output 'PASS offline recovery, manual retry and bounded automatic backoff'
-if((Read-State).current.tag -ne $newTag -or (Read-State).previous.directory -ne $first){throw 'Automatic update failed'}
+if((Read-State).availableTag -or (Read-State).current.tag -ne $newTag -or (Read-State).previous.directory -ne $first){throw 'Automatic update failed'}
 if((Get-FileHash -LiteralPath $sample).Hash -ne $sampleHash -or
    (Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$((Read-State).current.directory)\example.typ")){
     throw 'Update changed the user sample or extracted the compatibility entry'
@@ -521,6 +530,13 @@ $held=[IO.File]::Open($official,'Open','Read','Read')
 try {
     Invoke-Client rollback
     if(!(Test-Path "$env:ZTM_TEST_ROOT\pending")){throw 'Did not defer while editor was locked'}
+    $laterTag="$baseTag-r$($revision+2)"
+    Set-Feed $laterTag
+    Invoke-Client probe
+    if((Read-State).availableTag -ne $laterTag -or !(Read-State).usePrevious -or !(Test-Path "$env:ZTM_TEST_ROOT\pending")){
+        throw 'Checking while a restart is pending must detect a newer release without switching'
+    }
+    Set-Feed $newTag
 }finally{$held.Dispose()}
 Invoke-Client finish
 if((Get-Content $marker -Raw|ConvertFrom-Json).profile -ne $id){throw 'Update lost the active profile'}
