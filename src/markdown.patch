@@ -208,7 +208,7 @@
                              );
                          }
                          MarkdownTag::CodeBlock { kind, .. } => {
-+                            if let Some(eq) = parsed_markdown.math.as_ref().and_then(|m| m.get(range.start)) {
++                            if let Some(eq) = parsed_markdown.math.as_ref().and_then(|m| m.get(range.start, &mut builder)) {
 +                                eq.push(&mut builder, range.clone(), true, window);
 +                                rendered_mermaid_block = true;
 +                                continue;
@@ -220,7 +220,7 @@
                      _ => log::debug!("unsupported markdown tag end: {:?}", tag),
                  },
                  MarkdownEvent::Text => {
-+                    if let Some(eq) = parsed_markdown.math.as_ref().and_then(|m| m.get(range.start)) {
++                    if let Some(eq) = parsed_markdown.math.as_ref().and_then(|m| m.get(range.start, &mut builder)) {
 +                        eq.push(&mut builder, range.clone(), false, window);
 +                        continue;
 +                    }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Display JSON paths on hover without adding a line to every checkbox.
-fn writing_help(key: &str, title: &'static str, cx: &mut App) -> gpui::AnyView {
+use super::*;
+pub(super) fn writing_help(key: &str, title: &'static str, cx: &mut App) -> gpui::AnyView {
     let ((path, description), ja) = match key {
         "auto-root" => (
             settings::VezPreviewSettings::help("auto_root"),
@@ -155,7 +156,7 @@ fn writing_help(key: &str, title: &'static str, cx: &mut App) -> gpui::AnyView {
     ui::Tooltip::with_meta(title, None, format!("{}\n{path}", tr(description, ja)), cx)
 }
 
-fn language_help(
+pub(super) fn language_help(
     key: &'static str,
     value: &'static str,
     title: &'static str,

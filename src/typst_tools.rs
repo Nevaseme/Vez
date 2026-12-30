@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
 use editor::{SelectionEffects, scroll::Autoscroll};
 use project::trusted_worktrees::TrustedWorktrees;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(super) enum Mode {
     Live,
     Pdf,
     Edit,
@@ -11,7 +12,7 @@ enum Mode {
     Page,
 }
 
-fn workspace_root(
+pub(super) fn workspace_root(
     project: &Entity<Project>,
     path: &std::path::Path,
     cx: &mut App,
@@ -35,7 +36,11 @@ fn workspace_root(
     }
 }
 
-fn compiler_options(project: &Entity<Project>, file: &std::path::Path, cx: &App) -> Value {
+pub(super) fn compiler_options(
+    project: &Entity<Project>,
+    file: &std::path::Path,
+    cx: &App,
+) -> Value {
     let Some((tree, relative)) = project.read(cx).find_worktree(file, cx) else {
         return Value::Null;
     };
@@ -54,7 +59,7 @@ fn compiler_options(project: &Entity<Project>, file: &std::path::Path, cx: &App)
     json!({"fonts":options["fontPaths"],"system":options["systemFonts"],"inputs":options["inputs"]})
 }
 
-fn has_unsaved_files(
+pub(super) fn has_unsaved_files(
     project: &Entity<Project>,
     root: &std::path::Path,
     except: Option<&Entity<Buffer>>,
@@ -86,7 +91,7 @@ fn writing_helper() -> Result<util::command::Command> {
     Ok(child)
 }
 
-async fn insert_dialog(
+pub(super) async fn insert_dialog(
     kind: &str,
     file: &std::path::Path,
     root: &std::path::Path,
@@ -139,6 +144,9 @@ fn run_editor_tool(
     let Some(path) = path_of(&buffer, cx) else {
         return;
     };
+    if kind == "table" {
+        return run_writing(ws, Some(editor), "new-table", None, window, cx);
+    }
     if kind == "export-pdf" {
         export_saved_pdf(path, ws, window, cx);
         return;
@@ -246,7 +254,7 @@ fn run_editor_tool(
     .detach_and_log_err(cx);
 }
 
-fn update_edit_command(cx: &mut App) {
+pub(super) fn update_edit_command(cx: &mut App) {
     use std::any::TypeId;
     let enabled = cx.global::<Features>().edit_pdf;
     let filter = command_palette_hooks::CommandPaletteFilter::global_mut(cx);
@@ -274,7 +282,7 @@ macro_rules! writing_actions {
     ($($name:ident => $mode:literal),+ $(,)?) => {
         actions!(vez, [TinymistLog, $($name),+]);
 
-        fn register_writing_actions(ws: &mut Workspace) {
+        pub(super) fn register_writing_actions(ws: &mut Workspace) {
             $(ws.register_action(|ws, _: &$name, win, cx| {
                 let ed = ws.item_for_action(win, cx).and_then(|i| i.act_as::<Editor>(cx));
                 writing_command(ws, ed, $mode, win, cx);
@@ -334,7 +342,7 @@ writing_actions! {
 
 // Snapshot only on explicit requests. Helpers receive text through a pipe,
 // never on the command line. Accept a single bounded edit against its version.
-async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
+pub(super) async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
     use smol::io::AsyncWriteExt;
     use util::command::Stdio;
     let [pdf, png, svg] = settings_ui::typst_features::export_actions();
@@ -372,14 +380,14 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
     Ok(reply)
 }
 
-fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
+pub(super) fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
     start <= end
         && end <= b.len()
         && b.clip_offset(start, language::Bias::Left) == start
         && b.clip_offset(end, language::Bias::Left) == end
 }
 
-fn init_chemistry(cx: &mut App) {
+pub(super) fn init_chemistry(cx: &mut App) {
     let mut registered = None;
     let mut snippets = move |cx: &App| {
         let enabled = ui::vez_i18n::option("chemistry");
@@ -460,7 +468,7 @@ fn import_chemistry(editor: &Editor, cx: &mut Context<Editor>) {
     }
 }
 
-fn sheet_paste(
+pub(super) fn sheet_paste(
     editor: &mut Editor,
     raw: &str,
     has_image: bool,
@@ -496,7 +504,12 @@ fn sheet_paste(
     Some(figures::table(raw).unwrap_or_else(|| raw.to_string()))
 }
 
-fn doi_paste(editor: &Editor, text: &str, window: &mut Window, cx: &mut Context<Editor>) {
+pub(super) fn doi_paste(
+    editor: &Editor,
+    text: &str,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) {
     if text.len() <= 512 && text.starts_with('#') && chemistry::candidate(text).is_some() {
         let weak = cx.weak_entity();
         window.defer(cx, move |_, cx| {
@@ -822,7 +835,17 @@ fn run_writing(
                 };
                 // Only the Windows dialogs use UTF-16 offsets. Native reports
                 // can slice the immutable UTF-8 source snapshot directly.
-                if mode == "tm-summary" {
+                if matches!(
+                    mode,
+                    "tm-summary"
+                        | "new-table"
+                        | "grid"
+                        | "cite"
+                        | "uncited"
+                        | "reference"
+                        | "doi-cite"
+                        | "doi-only"
+                ) {
                     payload["start"] = json!(start);
                     payload["end"] = json!(end);
                 } else {
@@ -851,12 +874,7 @@ fn run_writing(
                 .next()
                 .and_then(|p| {
                     let p = p.read(cx);
-                    if p.root == buffer
-                        || p.research
-                            .catalog
-                            .as_ref()
-                            .is_some_and(|c| c.index.contains(&path))
-                    {
+                    if p.root == buffer || p.research.contains(&path) {
                         path_of(&p.root, cx)
                     } else {
                         None
@@ -985,7 +1003,14 @@ fn run_writing(
             };
             payload["compiler"] = options;
         }
-        let res = if mode == "recovery" {
+        let res = if matches!(mode, "grid" | "new-table") {
+            edit_table(payload, mode == "new-table", &ws, cx).await
+        } else if matches!(
+            mode,
+            "cite" | "uncited" | "reference" | "doi-cite" | "doi-only"
+        ) {
+            citation_tool(mode, payload, &ws, cx).await
+        } else if mode == "recovery" {
             recover_draft(payload, &ws, cx).await
         } else if mode.starts_with("tm-") {
             tinymist_tool(mode, payload, language_server, &ws, cx).await
@@ -1122,7 +1147,7 @@ fn run_writing(
     .detach();
 }
 
-fn tools_init(cx: &mut App) {
+pub(super) fn tools_init(cx: &mut App) {
     cx.observe_new(|ws: &mut Workspace, window, _cx| {
         if window.is_none() {
             return;
@@ -1265,7 +1290,7 @@ impl PrintedOutput {
     }
 }
 
-struct PrintedPage(Arc<saved_preview::Output>);
+pub(super) struct PrintedPage(Arc<saved_preview::Output>);
 impl Render for PrintedPage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -1279,7 +1304,11 @@ impl Render for PrintedPage {
     }
 }
 
-fn follow_button(owner: WeakEntity<Preview>, following: bool, always: bool) -> ui::IconButton {
+pub(super) fn follow_button(
+    owner: WeakEntity<Preview>,
+    following: bool,
+    always: bool,
+) -> ui::IconButton {
     use ui::vez_i18n::label as tr;
     let label = tr(if always {
         "Center on cursor"
@@ -1298,8 +1327,8 @@ fn follow_button(owner: WeakEntity<Preview>, following: bool, always: bool) -> u
         })
 }
 
-struct Floating {
-    live: Option<Entity<Live>>,
+pub(super) struct Floating {
+    pub(super) live: Option<Entity<Live>>,
     raster: Option<Entity<PrintedPage>>,
 }
 
@@ -1316,7 +1345,7 @@ impl Render for Floating {
 }
 
 impl Preview {
-    fn clear_page(&mut self, cx: &mut App) {
+    pub(super) fn clear_page(&mut self, cx: &mut App) {
         self.page_cache = None;
         self.raster = None;
         if let Some(handle) = self.floating {
@@ -1348,7 +1377,7 @@ impl Preview {
         }
         self.raster = Some(page);
     }
-    fn mount_live(&mut self, view: Entity<Live>, cx: &mut Context<Self>) {
+    pub(super) fn mount_live(&mut self, view: Entity<Live>, cx: &mut Context<Self>) {
         if let Some(handle) = self.floating {
             handle
                 .update(cx, |f, _, cx| {
@@ -1421,14 +1450,14 @@ impl Preview {
         .detach();
     }
 
-    fn root_editor(&self, cx: &App) -> Option<Entity<Editor>> {
+    pub(super) fn root_editor(&self, cx: &App) -> Option<Entity<Editor>> {
         self.workspace
             .upgrade()?
             .read(cx)
             .items_of_type::<Editor>(cx)
             .find(|e| source(e, cx).as_ref() == Some(&self.root))
     }
-    fn tool(&mut self, kind: &'static str, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tool(&mut self, kind: &'static str, win: &mut Window, cx: &mut Context<Self>) {
         if matches!(kind, "refs" | "check") {
             self.research_open(kind == "check", cx);
             return;
@@ -1463,7 +1492,7 @@ impl Preview {
             });
         });
     }
-    fn tools(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn tools(&self, cx: &Context<Self>) -> impl IntoElement {
         use ui::{ContextMenu, IconButton, IconName, PopoverMenu, Tooltip};
         let mut row = h_flex().flex_wrap().w_full().px_2().py_1().gap_1();
         let owner = cx.weak_entity();
@@ -1838,7 +1867,7 @@ impl Preview {
             self.compile_pdf(win, false, cx);
         }
     }
-    fn resume(&mut self, cx: &mut App) {
+    pub(super) fn resume(&mut self, cx: &mut App) {
         let Some(registration) = self.light.take() else {
             return;
         };
@@ -1927,7 +1956,7 @@ impl Preview {
         self.pdf_note = Some("Low RAM · save to update · Live restores Tinymist".into());
         cx.notify();
     }
-    fn switch(&mut self, mode: Mode, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch(&mut self, mode: Mode, win: &mut Window, cx: &mut Context<Self>) {
         let features = cx.global::<Features>();
         if (mode == Mode::Edit && !features.edit_pdf) || (mode == Mode::Draft && !features.draft) {
             return;
@@ -1982,7 +2011,7 @@ impl Preview {
         }
         cx.notify();
     }
-    fn compile_pdf(&mut self, win: &mut Window, force: bool, cx: &mut Context<Self>) {
+    pub(super) fn compile_pdf(&mut self, win: &mut Window, force: bool, cx: &mut Context<Self>) {
         if self.mode == Mode::Live {
             return;
         }
@@ -2103,7 +2132,6 @@ impl Preview {
 }
 
 // Reading a paper doesn't replace the preview session or start a compiler.
-include!("pdf_reader.rs");
 
 // Explicitly enabled for a single open document. No per-keystroke observer.
 #[derive(Default)]
@@ -2165,7 +2193,7 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
     cx.global_mut::<DraftTimers>().0.insert(path, task);
 }
 
-fn writing_data() -> Result<PathBuf> {
+pub(super) fn writing_data() -> Result<PathBuf> {
     #[cfg(windows)]
     let data =
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Missing user data directory")?)

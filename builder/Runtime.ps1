@@ -6,7 +6,8 @@ function Get-Pinned([string]$url,[string]$path,[string]$sha){
     if((Get-FileHash -LiteralPath $path).Hash -ne $sha){throw "Unexpected checksum: $url"}
 }
 function Get-Tinymist([string]$tools){
-    Get-Pinned 'https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-x86_64-pc-windows-msvc.zip' "$tools\tinymist.zip" 'BE57E4A5776EBEBC231E9562F67454BF65F77633F5C29951E9C4DBA9A83A99D1'
+    $pin=Get-Content -Raw "$PSScriptRoot/tinymist.json" | ConvertFrom-Json
+    Get-Pinned "https://github.com/Myriad-Dreamin/tinymist/releases/download/v$($pin.version)/tinymist-x86_64-pc-windows-msvc.zip" "$tools\tinymist.zip" $pin.windows_zip
     $zip=[IO.Compression.ZipFile]::OpenRead("$tools\tinymist.zip")
     try{[IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('tinymist.exe'),"$tools\tinymist.exe",$true)}finally{$zip.Dispose()}
 }

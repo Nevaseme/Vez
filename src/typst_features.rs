@@ -939,7 +939,9 @@ fn double_click_choices(current: VezDoubleClick) -> impl IntoElement {
         )
 }
 
-include!("setting_help.rs");
+#[path = "setting_help.rs"]
+mod setting_help;
+use setting_help::{writing_help, language_help};
 
 fn language_options(cx: &App) -> AnyElement {
     let project = &SettingsStore::global(cx).merged_settings().project;

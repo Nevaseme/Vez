@@ -34,3 +34,7 @@ mod server_activity;
 mod update_schedule;
 #[path = "../../src/vez_i18n.rs"]
 mod vez_i18n;
+#[path = "../../src/writing_table.rs"]
+mod writing_table;
+#[path = "../../src/writing_library.rs"]
+mod writing_library;

@@ -51,6 +51,13 @@ mod document_files;
 mod writing_files;
 #[path = "writing_picker.rs"]
 mod writing_picker;
+#[path = "writing_table.rs"]
+mod writing_table;
+#[path = "writing_library.rs"]
+mod writing_library;
+#[path = "writing_ui.rs"]
+mod writing_ui;
+use writing_ui::{edit_table, citation_tool};
 #[path = "server_activity.rs"]
 mod server_activity;
 #[path = "typst_dap.rs"]
@@ -642,7 +649,7 @@ impl Preview {
             {
                 p.sleeping = true;
             }
-            if !ui::vez_i18n::option("panel") && p.research.panel.as_ref().is_some_and(|v| !v.check)
+            if !ui::vez_i18n::option("panel") && p.research.showing_references()
             {
                 p.research = Research::default();
             }
@@ -1280,9 +1287,27 @@ impl Render for Preview {
     }
 }
 
-include!("typst_tools.rs");
-include!("tinymist_tools.rs");
-include!("pdf_edit.rs");
-include!("preview_session.rs");
-include!("preview_actions.rs");
-include!("reference_view.rs");
+#[path = "typst_tools.rs"]
+mod typst_tools;
+use typst_tools::*;
+#[path = "tinymist_tools.rs"]
+mod tinymist_tools;
+use tinymist_tools::{CompileObservers, DocumentStatus, watch_compiler, report_window, tinymist_tool};
+pub(crate) use tinymist_tools::typst_menu;
+use server_activity::CompileInfo;
+#[path = "pdf_source.rs"]
+mod pdf_source;
+#[path = "pdf_reader.rs"]
+mod pdf_reader;
+use pdf_reader::ReadingTab;
+#[path = "pdf_edit.rs"]
+mod pdf_edit;
+#[path = "preview_session.rs"]
+mod preview_session;
+use preview_session::{preview_db, discover_documents, discover_root};
+#[path = "preview_actions.rs"]
+mod preview_actions;
+use preview_actions::{LiveIssue, export_saved_file, export_saved_pdf};
+#[path = "reference_view.rs"]
+mod reference_view;
+use reference_view::{Research, redirect_generated, reference_hover};

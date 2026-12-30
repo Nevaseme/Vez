@@ -643,8 +643,9 @@ $selected=Read-State
 $record="$($env:ZTM_TEST_ROOT)Recovery\integration.json"
 if((Get-Content $record -Raw|ConvertFrom-Json).executable -ne $fixture){throw 'Lost original editor path'}
 if(!(Test-Path $record) -or (Test-Path "$env:ZTM_TEST_ROOT\Zed.original.exe")){throw 'Missing independent recovery record'}
+$compilerVersion=(Get-Content -Raw "$PSScriptRoot/../builder/tinymist.json"|ConvertFrom-Json).version
 if($selected.installDir -ne $destination -or !(Test-Path "$destination\versions\$($selected.current.directory)\app\Zed.exe") -or
-    !(Test-Path "$destination\runtime\0.15.14\tinymist.exe") -or (Test-Path "$env:ZTM_TEST_ROOT\versions") -or
+    !(Test-Path "$destination\runtime\$compilerVersion\tinymist.exe") -or (Test-Path "$env:ZTM_TEST_ROOT\versions") -or
     !(Test-Path "$env:ZTM_TEST_ROOT\data\config\settings.json")){throw 'Custom install path not honored'}
 function Assert-EditorLink {
     $folder="$env:ZTM_TEST_ROOT\Programs"

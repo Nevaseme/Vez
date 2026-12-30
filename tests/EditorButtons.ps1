@@ -336,6 +336,10 @@ function Test-UpdateButtons {
     }
     Write-Host 'PASS installation requests'
 }
+function Get-NewEditorWindow([IntPtr[]]$Known,[IntPtr[]]$Visible){
+    $added=@($Visible | Where-Object {$_ -notin $Known -and $_ -ne [IntPtr]::Zero})
+    if($added.Count -eq 1){return $added[0]}
+}
 function Test-SettingsButtons {
     $inSettings=$true
     $window=Open-VezSettings
@@ -378,8 +382,23 @@ function Test-SettingsButtons {
     Wait-PreviewControl 'export trigger JSON' {
         (Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).lsp.tinymist.settings.exportPdf -eq 'onDocumentHasTitle'
     } | Out-Null
+    $settingsWindow=$window
+    $settingsHandle=[IntPtr]$window.Current.NativeWindowHandle
+    $known=$app.EditorWindows()
     Invoke-EditorButton '^Same folder$'
-    Close-TestDialog 'Relative folder (e.g. figures/images, blank for root)'
+    $popup=Wait-PreviewControl 'folder input' {Get-NewEditorWindow $known $app.EditorWindows()}
+    try{
+        $app.UseEditorWindow($popup)
+        $window=[Windows.Automation.AutomationElement]::FromHandle($popup)
+        Wait-EditorButton '^OK$' | Out-Null
+        Invoke-ButtonClick (Wait-EditorButton '^Cancel$')
+        Wait-PreviewControl 'closing folder input' {$popup -notin $app.EditorWindows()} | Out-Null
+    }finally{
+        $app.UseEditorWindow($settingsHandle)
+        $window=$settingsWindow
+    }
+    $app.CheckAlive('folder input')
+    Wait-EditorButton '^Same folder$' | Out-Null
     Invoke-EditorButton '^Edit settings\.json$'
     Wait-PreviewControl 'open settings.json' { $app.Titles() -match 'settings\.json' } | Out-Null
     Write-Host "PASS Vez settings ($groups button groups and source double-click)"

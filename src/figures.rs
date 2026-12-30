@@ -208,10 +208,41 @@ pub fn table(raw: &str) -> Option<String> {
     if raw.len() > 1024 * 1024 || !raw.contains(['\t', '\n', '\r']) {
         return None;
     }
+    let mut body = String::new();
+    let (rows, width) = delimited(raw, '\t', |row, col, cell| {
+        if col == 0 && row > 0 {
+            body.push('\n')
+        }
+        body.push_str(if col == 0 { "  " } else { " " });
+        body.push_str("[#text(\"");
+        for c in cell.chars() {
+            match c {
+                '\\' => body.push_str("\\\\"),
+                '"' => body.push_str("\\\""),
+                '\t' => body.push_str("\\t"),
+                '\n' => body.push_str("\\n"),
+                _ => body.push(c),
+            }
+        }
+        body.push_str("\")],");
+    })?;
+    if rows * width < 2 || body.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    Some(format!("#table(\n  columns: {width},\n{body}\n)"))
+}
+
+pub(super) fn delimited(
+    raw: &str,
+    separator: char,
+    mut emit: impl FnMut(usize, usize, String),
+) -> Option<(usize, usize)> {
+    if raw.len() > 1024 * 1024 {
+        return None;
+    }
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let raw = normalized.strip_suffix('\n').unwrap_or(&normalized);
     let mut chars = raw.chars().peekable();
-    let mut body = String::new();
     let (mut rows, mut cols, mut width) = (0, 0, 0);
     loop {
         let quoted = chars.peek() == Some(&'"');
@@ -221,45 +252,34 @@ pub fn table(raw: &str) -> Option<String> {
         }
         let mut cell = String::new();
         while let Some(&c) = chars.peek() {
-            if !quoted && matches!(c, '\t' | '\n') {
+            if !quoted && (c == separator || c == '\n') {
                 break;
             }
             chars.next();
             if quoted && c == '"' {
                 if chars.peek() == Some(&'"') {
                     chars.next();
-                } else if matches!(chars.peek(), None | Some('\t' | '\n')) {
+                } else if chars.peek().is_none_or(|c| *c == separator || *c == '\n') {
                     break;
                 } else {
                     return None;
                 }
             }
-            match c {
-                '\\' => cell.push_str("\\\\"),
-                '"' => cell.push_str("\\\""),
-                '\t' => cell.push_str("\\t"),
-                '\n' => cell.push_str("\\n"),
-                c if c.is_control() => return None,
-                _ => cell.push(c),
+            if c.is_control() && !matches!(c, '\t' | '\n') {
+                return None;
             }
+            cell.push(c);
             if quoted && chars.peek().is_none() {
                 return None;
             }
         }
-        if cols == 0 {
-            body.push_str("  ");
-        } else {
-            body.push(' ');
-        }
-        body.push_str("[#text(\"");
-        body.push_str(&cell);
-        body.push_str("\")],");
-        cols += 1;
-        if cols > 100 || body.len() > 2 * 1024 * 1024 {
+        if cols >= 100 || rows >= 5000 || (rows + 1) * (cols + 1) > 50000 {
             return None;
         }
+        emit(rows, cols, cell);
+        cols += 1;
         match chars.next() {
-            Some('\t') => continue,
+            Some(c) if c == separator => continue,
             sep => {
                 rows += 1;
                 if width == 0 {
@@ -268,7 +288,6 @@ pub fn table(raw: &str) -> Option<String> {
                 if cols != width || rows > 5000 || rows * width > 50000 {
                     return None;
                 }
-                body.push('\n');
                 cols = 0;
                 if sep.is_none() {
                     break;
@@ -276,10 +295,7 @@ pub fn table(raw: &str) -> Option<String> {
             }
         }
     }
-    if rows * width < 2 {
-        return None;
-    }
-    Some(format!("#table(\n  columns: {width},\n{body})"))
+    Some((rows, width))
 }
 
 // GPUI wraps the Windows DIB in a BMP header. Typst cannot read BMP.

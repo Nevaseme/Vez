@@ -25,8 +25,8 @@ OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
     "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
-    "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_files.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
+    "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "live_render.rs", "live_transport.rs", "live_job.rs", "arrange.rs", "native_pdf.rs",
+    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
@@ -42,10 +42,10 @@ EDITOR_MODULES = tuple(
     )
     for name in names
 )
-EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
+EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Patch.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",
-                  "builder/Build-Tools.ps1", "builder/Package.py", "builder/Runtime.ps1", "builder/Package.ps1")
+                  "builder/Build-Tools.ps1", "builder/Package.py", "builder/Runtime.ps1", "builder/tinymist.json", "builder/Package.ps1")
 
 
 def require(ok, reason):

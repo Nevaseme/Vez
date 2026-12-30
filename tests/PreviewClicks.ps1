@@ -234,10 +234,10 @@ Invoke-VezFixture desktop {
         $app.Key(119)
         Wait-PreviewReady -Source
         $cases=[ordered]@{
-            'Insert table'='表を挿入'
+            'Insert table'='^Apply table$'
             'Writing tools…'='Citations and bibliography'
-            'Citations…'='Citations'
-            'Edit table…'='Edit table'
+            'Citations…'='^Insert bibliography$'
+            'Edit table…'='^Apply table$'
             'Outline'='Paper.+main\.typ:'
             'Insert image'='画像の最適化'
         }
@@ -248,7 +248,7 @@ Invoke-VezFixture desktop {
             Write-Host "Testing preview > $name"
             $entry=Get-PreviewMenuEntry $name
             $app.Click($entry.X,$entry.Y)
-            if($name -in 'Outline','Writing tools…'){
+            if($name -in 'Outline','Writing tools…','Insert table','Edit table…','Citations…'){
                 $label=$cases[$name]
                 Wait-PreviewControl "$name picker" {
                     Get-PreviewElements | Where-Object { $_.Name -match $label } | Select-Object -First 1

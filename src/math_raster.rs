@@ -15,11 +15,22 @@ pub(super) struct Raster {
 }
 
 // Input comes from arbitrary Markdown. Only local, self-contained TeX is needed.
+#[cfg(test)]
 pub(super) fn render(
     tex: &str,
     display: bool,
     ink: [f32; 3],
     remaining_pixels: usize,
+) -> Option<Raster> {
+    render_bounded(tex, display, ink, remaining_pixels, || {})
+}
+
+pub(super) fn render_bounded(
+    tex: &str,
+    display: bool,
+    ink: [f32; 3],
+    remaining_pixels: usize,
+    on_limit: impl FnOnce(),
 ) -> Option<Raster> {
     if tex.is_empty() || tex.len() > MAX_BYTES || remaining_pixels == 0 {
         return None;
@@ -73,6 +84,7 @@ pub(super) fn render(
     }
     let pixels = width as usize * height as usize;
     if pixels > remaining_pixels.min(1024 * 1024) {
+        on_limit();
         return None;
     }
     let png = render_to_png(
@@ -113,7 +125,11 @@ mod tests {
             assert!(dark.png.starts_with(b"\x89PNG"));
             assert_ne!(dark.png, light.png, "{tex}");
             assert!(dark.width_em > 0.0 && dark.height_em > 0.0);
-            assert!(render(tex, true, [1.; 3], dark.pixels - 1).is_none());
+            let mut exceeded = false;
+            assert!(
+                render_bounded(tex, true, [1.; 3], dark.pixels - 1, || exceeded = true).is_none()
+            );
+            assert!(exceeded);
         }
         let height = |block| {
             render(r"\sum_{i=1}^n i", block, [1.; 3], usize::MAX)

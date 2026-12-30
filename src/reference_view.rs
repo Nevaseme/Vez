@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Reference tools run only after Zed has resolved a hover, or on explicit
 // request. They never change the preview's cursor, scroll history or root.
+use super::*;
 use manuscript::{Index, Kind, Place};
 use std::collections::BTreeMap as Map;
 
@@ -14,10 +15,20 @@ struct Catalog {
     diagnostics: Vec<(Place, String)>,
 }
 #[derive(Default)]
-struct Research {
+pub(super) struct Research {
     catalog: Option<Arc<Catalog>>,
     panel: Option<Panel>,
     job: Option<Task<()>>,
+}
+impl Research {
+    pub(super) fn showing_references(&self) -> bool {
+        self.panel.as_ref().is_some_and(|panel| !panel.check)
+    }
+    pub(super) fn contains(&self, path: &std::path::Path) -> bool {
+        self.catalog
+            .as_ref()
+            .is_some_and(|c| c.index.contains(path))
+    }
 }
 #[derive(Default)]
 struct Panel {
@@ -205,7 +216,7 @@ impl Preview {
         }))
     }
 
-    fn resume_research(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn resume_research(&mut self, cx: &mut Context<Self>) {
         if let Some(panel) = &self.research.panel
             && panel.waiting
         {
@@ -213,7 +224,7 @@ impl Preview {
         }
     }
 
-    fn research_open(&mut self, check: bool, cx: &mut Context<Self>) {
+    pub(super) fn research_open(&mut self, check: bool, cx: &mut Context<Self>) {
         if !check && !ui::vez_i18n::option("panel") {
             return;
         }
@@ -322,7 +333,7 @@ impl Preview {
         win.focus(&ed.focus_handle(cx), cx);
     }
 
-    fn research_panel(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn research_panel(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         const COUNT: usize = 24;
         let panel = self.research.panel.as_ref()?;
         let check = panel.check;
@@ -625,7 +636,7 @@ impl Preview {
 
 // Intercept only a live preview click. Return the resolved range to Zed's
 // existing handler so it still opens, focuses and selects exactly once.
-fn redirect_generated(
+pub(super) fn redirect_generated(
     ws: &Workspace,
     request: &project::LanguageServerShowDocumentRequest,
     window: &mut Window,
@@ -787,7 +798,11 @@ impl Render for Peek {
         body
     }
 }
-fn reference_hover(ed: &Editor, at: usize, cx: &mut Context<Editor>) -> Option<gpui::AnyView> {
+pub(super) fn reference_hover(
+    ed: &Editor,
+    at: usize,
+    cx: &mut Context<Editor>,
+) -> Option<gpui::AnyView> {
     let buffer = ed.buffer().read(cx).as_singleton()?;
     let path = path_of(&buffer, cx)?;
     let ws = ed.workspace()?;

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use super::*;
+use editor::{SelectionEffects, scroll::Autoscroll};
 #[derive(Clone, PartialEq)]
-struct LiveIssue {
-    file: PathBuf,
-    range: std::ops::Range<language::Point>,
-    label: SharedString,
-    detail: SharedString,
+pub(super) struct LiveIssue {
+    pub(super) file: PathBuf,
+    pub(super) range: std::ops::Range<language::Point>,
+    pub(super) label: SharedString,
+    pub(super) detail: SharedString,
 }
 
 impl Preview {
-    fn update_issue(&mut self, changed: Option<&[project::ProjectPath]>, cx: &mut Context<Self>) {
+    pub(super) fn update_issue(
+        &mut self,
+        changed: Option<&[project::ProjectPath]>,
+        cx: &mut Context<Self>,
+    ) {
         use language::ToPoint as _;
         let (Some(session), Some(live)) = (&self.session, &self.live) else {
             return;
@@ -69,12 +75,18 @@ impl Preview {
         }
     }
 
-    fn go_source(&self, file: PathBuf, line: u32, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_source(
+        &self,
+        file: PathBuf,
+        line: u32,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let point = language::Point::new(line, 0);
         self.go_range(file, point..point, win, cx);
     }
 
-    fn go_range(
+    pub(super) fn go_range(
         &self,
         file: PathBuf,
         range: std::ops::Range<language::Point>,
@@ -133,7 +145,7 @@ impl Preview {
         .detach_and_log_err(cx);
     }
 
-    fn save_preview(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_preview(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         if self.exporting || self.pdf_job.is_some() || self.failed {
             return;
         }
@@ -150,7 +162,7 @@ impl Preview {
         }
         self.save_live(Window::window_handle(win), cx);
     }
-    fn save_live(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+    pub(super) fn save_live(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(path) = path_of(&self.root, cx) else {
             return;
         };
@@ -223,7 +235,7 @@ impl Preview {
     }
 }
 
-fn export_saved_file(
+pub(super) fn export_saved_file(
     file: PathBuf,
     ws: &mut Workspace,
     win: &mut Window,
@@ -234,7 +246,7 @@ fn export_saved_file(
     }
 }
 
-fn export_saved_pdf(
+pub(super) fn export_saved_pdf(
     file: PathBuf,
     ws: &mut Workspace,
     win: &mut Window,

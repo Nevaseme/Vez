@@ -25,23 +25,33 @@ const SNIPPETS: &str = r#"{
 // dictionary lookup, translation or network request runs on each keystroke.
 pub(super) fn snippets() -> &'static str {
     static JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    JSON.get_or_init(|| {
-        let mut data: serde_json::Value =
-            serde_json::from_str(SNIPPETS).expect("chemistry snippets");
-        for line in include_str!("chemical_names.tsv").lines() {
-            let mut fields = line.split('\t');
-            let (Some(smiles), Some(ja), Some(en)) = (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let prefixes: Vec<_> = [ja, en].into_iter().chain(fields).collect();
-            data[format!("{en} ({ja})")] = serde_json::json!({
-                "prefix": prefixes,
-                "body": format!("smiles(\"{smiles}\")$0")
-            });
+    JSON.get_or_init(|| build_snippets(include_str!("chemical_names.tsv")))
+}
+fn build_snippets(rows: &str) -> String {
+    let mut data: serde_json::Value = serde_json::from_str(SNIPPETS).expect("chemistry snippets");
+    for line in rows.lines() {
+        let mut fields = line.split('\t');
+        let (Some(smiles), Some(ja), Some(en)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let prefixes: Vec<_> = [ja, en].into_iter().chain(fields).collect();
+        let base = format!("{en} ({ja})");
+        let mut key = base.clone();
+        let mut index = 1;
+        while data.get(&key).is_some() {
+            index += 1;
+            key = format!("{base} [{index}]");
         }
-        data.to_string()
-    })
+        let literal = serde_json::Value::String(smiles.into())
+            .to_string()
+            .replace('\\', r"\\");
+        data[key] = serde_json::json!({
+            "prefix": prefixes, "description": smiles,
+            "body": format!("smiles({literal})$0")
+        });
+    }
+    data.to_string()
 }
 
 fn names(function: &str) -> &'static [&'static str] {
@@ -72,8 +82,14 @@ pub(super) fn candidate(prefix: &str) -> Option<(usize, &'static str)> {
         // A later opening parenthesis in normal prose must not trigger imports.
         let mut depth = 1;
         let mut quoted = false;
+        let mut escaped = false;
         for (i, c) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
             match c {
+                '\\' if quoted => escaped = true,
                 '"' => quoted = !quoted,
                 '(' if !quoted => depth += 1,
                 ')' if !quoted => {
@@ -111,7 +127,41 @@ pub(super) fn import(
     }
     let mut needed = required.to_vec();
     let mut version = None;
-    for node in root.children() {
+    // Look down just the insertion path. Bindings in adjacent blocks do
+    // not shadow the call, but parameters and earlier local imports do.
+    let conflicts = |id: ast::Ident<'_>| required.contains(&id.get().as_str());
+    let declarations = |node: &LinkedNode<'_>| {
+        matches!(
+            node.kind(),
+            SyntaxKind::LetBinding | SyntaxKind::ModuleImport
+        )
+    };
+    let mut visible: Vec<_> = root.children().filter(declarations).collect();
+    let mut scope = root;
+    while let Some(inner) = scope.children().find(|n| n.range().contains(&offset)) {
+        if inner.cast::<ast::Closure>().is_some_and(|f| {
+            f.params().children().any(|p| match p {
+                ast::Param::Pos(p) => p.bindings().into_iter().any(conflicts),
+                ast::Param::Named(p) => conflicts(p.name()),
+                ast::Param::Spread(p) => p.sink_ident().is_some_and(conflicts),
+            })
+        }) || inner
+            .cast::<ast::ForLoop>()
+            .is_some_and(|f| f.pattern().bindings().into_iter().any(conflicts))
+        {
+            bail!(
+                "A parameter or loop variable already uses a chemistry name. Rename it before inserting the structure."
+            )
+        }
+        visible.extend(
+            inner
+                .children()
+                .take_while(|n| n.range().end <= offset)
+                .filter(declarations),
+        );
+        scope = inner;
+    }
+    for node in visible {
         if let Some(binding) = node.cast::<ast::LetBinding>()
             && binding
                 .kind()
@@ -243,5 +293,47 @@ mod tests {
                 .unwrap()
                 .ends_with(": reaction, rxn-arrow\n")
         );
+    }
+
+    #[test]
+    fn escaped_delimiters_do_not_import_from_later_prose() {
+        assert_eq!(candidate(r#"#smiles("a\"b") text ("#), None);
+        assert_eq!(candidate(r#"#smiles("a\\") ("#), None);
+        assert_eq!(candidate(r#"#smiles("x\"(")"#), Some((0, "smiles")));
+    }
+
+    #[test]
+    fn only_enclosing_bindings_shadow_the_call() {
+        for text in [
+            r#"#[#let smiles(s) = s
+        #smiles("C")]"#,
+            r#"#let draw(smiles) = [#smiles("C")]"#,
+            r#"#for smiles in funcs [#smiles("C")]"#,
+        ] {
+            assert!(
+                import(text, text.rfind("#smiles").unwrap(), "smiles", false).is_err(),
+                "{text}"
+            );
+        }
+        let text = "#[#let smiles(s) = s]\n#[#smiles(\"C\")]";
+        assert!(
+            import(text, text.rfind("#smiles").unwrap(), "smiles", false)
+                .unwrap()
+                .contains(PACKAGE)
+        );
+    }
+
+    #[test]
+    fn duplicate_names_keep_both_completions() {
+        let json = build_snippets("C\t例\tsample\nCC\t例\tsample");
+        let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let entries: Vec<_> = data
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k.starts_with("sample"))
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_ne!(entries[0].1["body"], entries[1].1["body"]);
     }
 }

@@ -98,6 +98,22 @@ public sealed class PreviewDesktop : IDisposable {
         },IntPtr.Zero);
         return result.ToString();
     }
+    public IntPtr[] EditorWindows(){
+        var list=new System.Collections.Generic.List<IntPtr>();
+        EnumDesktopWindows(desktop,(h,a)=>{
+            int owner;
+            if(GetWindowThreadProcessId(h,out owner)!=0&&owner==pid&&IsWindowVisible(h)&&Title(h).Length>0)
+                list.Add(h);
+            return true;
+        },IntPtr.Zero);
+        return list.ToArray();
+    }
+    public void UseEditorWindow(IntPtr handle){
+        int owner;
+        if(handle==IntPtr.Zero||GetWindowThreadProcessId(handle,out owner)==0||owner!=pid||!IsWindowVisible(handle))
+            throw new Exception("The requested editor window is not available.");
+        window=handle;
+    }
     public IntPtr Dialog(string title){
         IntPtr dialog=IntPtr.Zero;
         EnumDesktopWindows(desktop,(h,a)=>{

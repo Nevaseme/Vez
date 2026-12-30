@@ -108,7 +108,9 @@ namespace TypstTools {
             var fields=s.Substring(i+Start.Length,k-i-Start.Length).Split(' ');
             Program.Check(fields.Length==2&&fields[0]==Program.Hash(s.Substring(k+1,j-k-1)),"Table source changed. Keep the hand edits or insert a new table.");
             var grid=Writing.Json.Deserialize<GridEdit>(Program.Utf8.GetString(Convert.FromBase64String(fields[1])));
-            Program.Check(grid.Source()==s.Substring(i,j+1+End.Length-i),"Table changed outside the grid. Edit the source directly.");
+            var canonical=grid.Source();
+            // Different serializers can escape the same JSON differently.
+            Program.Check(canonical.Substring(canonical.IndexOf('\n'))==s.Substring(k,j+1+End.Length-k),"Table changed outside the grid. Edit the source directly.");
             a=i;b=j+1+End.Length;return grid;
         }
         internal static string Run(Writing w){

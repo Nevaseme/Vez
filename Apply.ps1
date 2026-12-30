@@ -14,14 +14,7 @@ function Read-Original([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "Missing upstream file $Name" }
     return ($lines -join [char]10) + [char]10
 }
-function Add-At([string]$Body, [string]$Anchor, [string]$Addition, [switch]$Before) {
-    $where = $Body.IndexOf($Anchor, [StringComparison]::Ordinal)
-    if ($where -lt 0 -or $where -ne $Body.LastIndexOf($Anchor, [StringComparison]::Ordinal)) {
-        throw "Upstream changed: expected exactly one occurrence of $Anchor"
-    }
-    if (!$Before) { $where += $Anchor.Length }
-    return $Body.Insert($where, $Addition)
-}
+. "$PSScriptRoot/builder/Patch.ps1"
 function Write-IfDifferent([string]$Name, [string]$Body) {
     $path = Join-Path $Source $Name
     if ((Test-Path -LiteralPath $path) -and [IO.File]::ReadAllText($path).Replace([string][char]13,'') -ceq $Body) { return }
@@ -30,7 +23,8 @@ function Write-IfDifferent([string]$Name, [string]$Body) {
 $lf = [string][char]10
 # Build the isolated reader from the same lockfile and license inventory.
 $cliManifest = Read-Original 'crates/cli/Cargo.toml'
-$cliManifest = Add-At $cliManifest '[dependencies]' ($lf+'libloading = "=0.8.9"'+$lf+'serde_json.workspace = true')
+$cliManifest = Add-CrateDependency $cliManifest 'libloading' 'libloading = "0.8"'
+$cliManifest = Add-CrateDependency $cliManifest 'serde_json' 'serde_json.workspace = true'
 $cliManifest += $lf+'[[bin]]'+$lf+'name = "vez-pdf"'+$lf+'path = "src/pdf_worker.rs"'+$lf
 Write-IfDifferent 'crates/cli/Cargo.toml' $cliManifest
 # Use the single-instance CLI channel even on a cold start. Windows normally

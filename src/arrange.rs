@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Included in live_preview.rs. No per-page allocations outside layout mode.
-use super::figures::Transform as FigureTransform;
+// No per-page allocations outside layout mode.
+use super::super::figures::Transform as FigureTransform;
+use super::*;
 
 struct FigureFrame {
     range: std::ops::Range<usize>,
@@ -9,28 +10,28 @@ struct FigureFrame {
     paper: (f32, f32),
     original: FigureTransform,
 }
-struct FigureDrag {
+pub(super) struct FigureDrag {
     index: usize,
     start: (f32, f32),
     scale: f32,
     resize: bool,
     reset: bool,
     show_image: bool,
-    target: FigureTransform,
+    pub(super) target: FigureTransform,
 }
-struct Arrangement {
+pub(super) struct Arrangement {
     editor: WeakEntity<Editor>,
     buffer: Entity<Buffer>,
     options: Value,
     valid: Box<dyn Fn(&App) -> bool>,
     frames: Vec<FigureFrame>,
-    drag: Option<FigureDrag>,
-    status: String,
+    pub(super) drag: Option<FigureDrag>,
+    pub(super) status: String,
     _watch: Subscription,
     id: Arc<()>,
 }
 
-fn layout_text(en: &'static str, ja: &'static str) -> &'static str {
+pub(super) fn layout_text(en: &'static str, ja: &'static str) -> &'static str {
     if ui::vez_i18n::enabled() { ja } else { en }
 }
 
@@ -91,7 +92,7 @@ async fn measure_figures(
 }
 
 impl Live {
-    pub(super) fn arrange(
+    pub(in super::super) fn arrange(
         &mut self,
         editor: WeakEntity<Editor>,
         buffer: Entity<Buffer>,
@@ -149,7 +150,12 @@ impl Live {
         }).detach();
     }
 
-    fn grab_figure(&mut self, e: &gpui::MouseDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn grab_figure(
+        &mut self,
+        e: &gpui::MouseDownEvent,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
         win.focus(&self.reading.focus, cx);
         if self.paused() {
@@ -195,7 +201,7 @@ impl Live {
         }
     }
 
-    fn move_figure(&mut self, pos: Point<Pixels>, alt: bool, cx: &mut Context<Self>) {
+    pub(super) fn move_figure(&mut self, pos: Point<Pixels>, alt: bool, cx: &mut Context<Self>) {
         let (x, y) = (f32::from(pos.x), f32::from(pos.y));
         let Some(a) = self.arrangement.as_mut() else {
             return;
@@ -219,7 +225,7 @@ impl Live {
         cx.notify();
     }
 
-    fn release_figure(&mut self, e: &gpui::MouseUpEvent, cx: &mut Context<Self>) {
+    pub(super) fn release_figure(&mut self, e: &gpui::MouseUpEvent, cx: &mut Context<Self>) {
         self.move_figure(e.position, e.modifiers.alt, cx);
         let Some(a) = self.arrangement.as_mut() else {
             return;
@@ -277,7 +283,7 @@ impl FigureFrame {
 }
 
 impl Arrangement {
-    fn paint(
+    pub(super) fn paint(
         &self,
         win: &mut Window,
         origin: Point<Pixels>,

@@ -4,6 +4,139 @@ use anyhow::{Result, ensure};
 use std::{ops::Range, path::PathBuf};
 use typst_syntax::{LinkedNode, SyntaxKind, parse};
 
+// Both ends of the editor channel live in the same process. Use one
+// selection type for checking and applying, including repeated text on a page.
+#[derive(Clone, PartialEq)]
+pub(super) struct Selection {
+    pub page: u32,
+    pub old: String,
+    pub line: Option<String>,
+    pub equation: Option<u32>,
+    pub position: (f32, f32),
+}
+
+pub(super) struct EditRequest {
+    pub id: u32,
+    pub selection: Selection,
+    pub replacement: Option<String>,
+}
+
+impl EditRequest {
+    pub fn within_budget(&self) -> bool {
+        self.selection.position.0.is_finite()
+            && self.selection.position.1.is_finite()
+            && self.selection.old.len()
+                + self.selection.line.as_deref().map_or(0, str::len)
+                + self.replacement.as_deref().map_or(0, str::len)
+                <= 16 * 1024
+    }
+    pub fn can_apply(&self, checked: Option<&Selection>) -> bool {
+        self.replacement.is_some() && checked == Some(&self.selection)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum EditIssue {
+    Mismatch,
+    Ambiguous,
+    SelectLine,
+    UnknownLine,
+    UnknownText,
+    ChangedLine,
+    Generated,
+    MissingText,
+    OneLine,
+    Markup,
+    DuplicateEquation,
+    UnsafeEquation,
+    LongEquation,
+    MissingEquation(u32),
+    MathBody,
+    InvalidMath,
+}
+
+impl EditIssue {
+    pub fn try_shorter_selection(self) -> bool {
+        matches!(self, Self::Mismatch | Self::MissingText)
+    }
+
+    pub fn explain(self, japanese: bool) -> String {
+        let (en, ja) = match self {
+            Self::Mismatch => (
+                "The PDF and source positions differ. Refresh the PDF or edit the source.",
+                "PDFと原稿の位置が一致しません。PDFを更新するか、原稿で編集してください。",
+            ),
+            Self::Ambiguous => (
+                "More than one passage matches. Include the surrounding text or edit the source.",
+                "同じ文字列が複数あります。前後の文字も含めて選ぶか、原稿で編集してください。",
+            ),
+            Self::SelectLine => ("Select text on one line.", "本文を1行選んでください。"),
+            Self::UnknownLine => (
+                "Could not identify this line. Edit it in the source.",
+                "選択した行を確認できません。原稿で編集してください。",
+            ),
+            Self::UnknownText => (
+                "Could not identify the selected text.",
+                "選択した本文を確認できません。",
+            ),
+            Self::ChangedLine => (
+                "This line differs from the source. Edit it in the source.",
+                "選択した行が原稿と一致しません。原稿で編集してください。",
+            ),
+            Self::Generated => (
+                "Edit equations, code and generated text in the source.",
+                "数式・コード・生成された文字は原稿で編集してください。",
+            ),
+            Self::MissingText => (
+                "No matching text in the source. Select a shorter phrase or edit the source.",
+                "原稿の本文と一致しません。短い範囲を選ぶか、原稿で編集してください。",
+            ),
+            Self::OneLine => (
+                "Enter the replacement on one line.",
+                "置き換える本文を1行で入力してください。",
+            ),
+            Self::Markup => (
+                "This change includes Typst markup. Edit it in the source.",
+                "この変更にはTypstの記法が含まれます。原稿で編集してください。",
+            ),
+            Self::DuplicateEquation => (
+                "Several equations have this number. Edit the equation in the source.",
+                "同じ式番号が複数あります。原稿で編集してください。",
+            ),
+            Self::UnsafeEquation => (
+                "Edit this equation in the source.",
+                "この数式は原稿で編集してください。",
+            ),
+            Self::LongEquation => (
+                "Edit long or multiline equations in the source.",
+                "長い数式や複数行の数式は原稿で編集してください。",
+            ),
+            Self::MissingEquation(number) => {
+                return if japanese {
+                    format!("式（{number}）に対応する #eq が見つかりません。")
+                } else {
+                    format!("Could not find #eq for equation ({number}).")
+                };
+            }
+            Self::MathBody => (
+                "Enter only the contents of the equation on one line.",
+                "数式の中身だけを1行で入力してください。",
+            ),
+            Self::InvalidMath => (
+                "Check the brackets and quotes in the equation.",
+                "数式の括弧や引用符を確認してください。",
+            ),
+        };
+        if japanese { ja } else { en }.to_owned()
+    }
+}
+impl std::fmt::Display for EditIssue {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.write_str(&self.explain(false))
+    }
+}
+impl std::error::Error for EditIssue {}
+
 pub(super) struct Target {
     pub file: PathBuf,
     pub source: String,
@@ -25,26 +158,25 @@ pub(super) fn locate_mapped(
     point: &SourcePoint,
     replacement: Option<&str>,
 ) -> Result<Target> {
-    const MISMATCH: &str = "The PDF and source position disagree. Refresh or edit the source.";
     ensure!(
         !value.trim().is_empty()
             && value.len() <= 2048
             && value
                 .lines()
                 .all(|s| !s.trim().is_empty() && !s.chars().any(char::is_control)),
-        "{MISMATCH}"
+        EditIssue::Mismatch
     );
     let (file, source) = files
         .into_iter()
         .find(|(path, _)| path == &point.file)
-        .ok_or_else(|| anyhow::anyhow!("{MISMATCH}"))?;
+        .ok_or_else(|| anyhow::anyhow!(EditIssue::Mismatch))?;
     let base = if point.row == 0 {
         0
     } else {
         source
             .match_indices('\n')
             .nth(point.row as usize - 1)
-            .ok_or_else(|| anyhow::anyhow!("{MISMATCH}"))?
+            .ok_or_else(|| anyhow::anyhow!(EditIssue::Mismatch))?
             .0
             + 1
     };
@@ -57,16 +189,18 @@ pub(super) fn locate_mapped(
         }
         col = col
             .checked_sub(c.len_utf16() as u32)
-            .ok_or_else(|| anyhow::anyhow!("{MISMATCH}"))?;
+            .ok_or_else(|| anyhow::anyhow!(EditIssue::Mismatch))?;
         offset += c.len_utf8();
     }
-    ensure!(col == 0, "{MISMATCH}");
+    ensure!(col == 0, EditIssue::Mismatch);
     let mixed = value.chars().any(japanese) && value.chars().any(western);
     // A visual wrap in the PDF may replace one source space, or no
     // character at all. No source newline, code or punctuation may be
     // skipped. Recheck the exact source literal when applying the edit.
     let mut runs = value.lines().map(|s| compact(s.trim(), mixed).0);
-    let needle = runs.next().ok_or_else(|| anyhow::anyhow!("{MISMATCH}"))?;
+    let needle = runs
+        .next()
+        .ok_or_else(|| anyhow::anyhow!(EditIssue::Mismatch))?;
     let more: Vec<_> = runs.collect();
     let (line, removed) = compact(row, mixed);
     let mut found = None;
@@ -93,15 +227,12 @@ pub(super) fn locate_mapped(
             break;
         }
         if right >= offset {
-            ensure!(found.is_none(), "{AMBIGUOUS}");
+            ensure!(found.is_none(), EditIssue::Ambiguous);
             found = Some(base + left..base + right);
         }
     }
-    let span = found.ok_or_else(|| anyhow::anyhow!("{MISMATCH}"))?;
-    ensure!(
-        plain(&source, &span),
-        "Edit generated text or code in the source."
-    );
+    let span = found.ok_or_else(|| anyhow::anyhow!(EditIssue::Mismatch))?;
+    ensure!(plain(&source, &span), EditIssue::Generated);
     validate_replacement(Target { file, source, span }, replacement)
 }
 
@@ -261,15 +392,15 @@ fn find_unique(source: &str, value: &str) -> Result<Option<Range<usize>>> {
     };
     let end = start + needle.len();
     let next = start + needle.chars().next().unwrap().len_utf8();
-    ensure!(!text[next..].contains(needle.as_ref()), "{AMBIGUOUS}");
+    ensure!(
+        !text[next..].contains(needle.as_ref()),
+        EditIssue::Ambiguous
+    );
     Ok(Some(
         start + removed.partition_point(|&p| p <= start)
             ..end + removed.partition_point(|&p| p < end),
     ))
 }
-
-const AMBIGUOUS: &str =
-    "同じ文字列が複数あります。前後の文字も含めて選ぶか、原稿で編集してください。";
 
 pub(super) fn locate_with_line(
     files: impl IntoIterator<Item = (PathBuf, String)>,
@@ -279,7 +410,7 @@ pub(super) fn locate_with_line(
 ) -> Result<Target> {
     ensure!(
         !value.trim().is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control),
-        "本文を1行選んでください。"
+        EditIssue::SelectLine
     );
     let files: Vec<_> = files.into_iter().collect();
     // A generated PDF fragment can match unrelated literal text elsewhere.
@@ -288,20 +419,17 @@ pub(super) fn locate_with_line(
     if let Some(line) = line {
         ensure!(
             line.len() <= 4096 && !line.trim().is_empty() && !line.chars().any(char::is_control),
-            "選択した行を確認できません。原稿で編集してください。"
+            EditIssue::UnknownLine
         );
         for (i, (_, source)) in files.iter().enumerate() {
             if let Some(row) = find_unique(source, line)? {
-                ensure!(context.is_none(), "{AMBIGUOUS}");
+                ensure!(context.is_none(), EditIssue::Ambiguous);
                 let span = find_unique(&source[row.clone()], value)?
-                    .ok_or_else(|| anyhow::anyhow!("選択した本文を確認できません。"))?;
+                    .ok_or_else(|| anyhow::anyhow!(EditIssue::UnknownText))?;
                 context = Some((i, row.start + span.start..row.start + span.end));
             }
         }
-        ensure!(
-            context.is_some(),
-            "選択した行が原稿と一致しません。原稿で編集してください。"
-        );
+        ensure!(context.is_some(), EditIssue::ChangedLine);
     }
     let mut target = None;
     for (i, (file, source)) in files.into_iter().enumerate() {
@@ -310,17 +438,12 @@ pub(super) fn locate_with_line(
             None => find_unique(&source, value)?,
         };
         if let Some(span) = span {
-            ensure!(target.is_none(), "{AMBIGUOUS}");
-            ensure!(
-                plain(&source, &span),
-                "数式・コード・生成された文字は原稿で編集してください。"
-            );
+            ensure!(target.is_none(), EditIssue::Ambiguous);
+            ensure!(plain(&source, &span), EditIssue::Generated);
             target = Some(Target { file, source, span });
         }
     }
-    let target = target.ok_or_else(|| {
-        anyhow::anyhow!("原稿の本文と一致しません。短い範囲を選ぶか、原稿で編集してください。")
-    })?;
+    let target = target.ok_or_else(|| anyhow::anyhow!(EditIssue::MissingText))?;
     validate_replacement(target, replacement)
 }
 
@@ -331,14 +454,14 @@ fn validate_replacement(target: Target, replacement: Option<&str>) -> Result<Tar
                 && !new.trim().is_empty()
                 && new.len() <= 2048
                 && !new.chars().any(char::is_control),
-            "置き換える本文を1行で入力してください。"
+            EditIssue::OneLine
         );
         let mut candidate = target.source.clone();
         candidate.replace_range(target.span.clone(), new);
         let start = target.span.start;
         ensure!(
             plain(&candidate, &(start..start + new.len())),
-            "この変更にはTypstの記法が含まれます。原稿で編集してください。"
+            EditIssue::Markup
         );
     }
     Ok(target)
@@ -474,7 +597,7 @@ pub(super) fn locate_equation(
             }
             ensure!(
                 found.is_none() && result.is_none(),
-                "同じ式番号が複数あります。原稿で編集してください。"
+                EditIssue::DuplicateEquation
             );
             ensure!(
                 (items.len() == 5 || (items.len() == 6 && items[4].kind() == Comma))
@@ -483,14 +606,14 @@ pub(super) fn locate_equation(
                     && items[3].kind() == Equation
                     && items[items.len() - 1].kind() == RightParen
                     && simple_equation(&items[3]),
-                "この数式は原稿で編集してください。"
+                EditIssue::UnsafeEquation
             );
             let range = items[3].range();
             let inner = &source[range.start + 1..range.end - 1];
             let text = inner.trim();
             ensure!(
                 !text.is_empty() && text.len() <= 2048 && !text.chars().any(char::is_control),
-                "長い数式や複数行の数式は原稿で編集してください。"
+                EditIssue::LongEquation
             );
             let start = range.start + 1 + inner.len() - inner.trim_start().len();
             found = Some(start..start + text.len());
@@ -499,8 +622,7 @@ pub(super) fn locate_equation(
             result = Some(Target { file, source, span });
         }
     }
-    let target =
-        result.ok_or_else(|| anyhow::anyhow!("式（{number}）に対応する #eq が見つかりません。"))?;
+    let target = result.ok_or_else(|| anyhow::anyhow!(EditIssue::MissingEquation(number)))?;
     if let Some(new) = replacement {
         ensure!(
             !new.trim().is_empty()
@@ -508,7 +630,7 @@ pub(super) fn locate_equation(
                 && !new.chars().any(char::is_control)
                 && !new.contains(['#', '$'])
                 && new != &target.source[target.span.clone()],
-            "数式の中身だけを1行で入力してください。"
+            EditIssue::MathBody
         );
         let expr = format!("$ {new} $");
         let formula = parse(&expr);
@@ -519,7 +641,7 @@ pub(super) fn locate_equation(
                 && node
                     .children()
                     .any(|n| n.kind() == Equation && n.range() == (0..expr.len())),
-            "数式の括弧や引用符を確認してください。"
+            EditIssue::InvalidMath
         );
     }
     Ok(target)
@@ -832,5 +954,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn repeated_text_must_match_the_checked_position() {
+        let selected = Selection {
+            page: 2,
+            old: "text".into(),
+            line: None,
+            equation: None,
+            position: (72., 90.),
+        };
+        let mut request = EditRequest {
+            id: 4,
+            selection: selected.clone(),
+            replacement: Some("correction".into()),
+        };
+        assert!(request.within_budget());
+        assert!(request.can_apply(Some(&selected)));
+        assert!(!request.can_apply(None));
+        request.selection.position.1 += 1.;
+        assert!(!request.can_apply(Some(&selected)));
+        request.replacement = Some("x".repeat(16 * 1024));
+        assert!(!request.within_budget());
+        request.selection.position.1 = f32::NAN;
+        request.replacement = None;
+        assert!(!request.within_budget());
+    }
+    #[test]
+    fn retry_only_an_unmatched_selection_in_either_language() {
+        let err = locate([("paper.typ".into(), "only text".into())], "unknown", None)
+            .err()
+            .unwrap();
+        let issue = err.downcast_ref::<EditIssue>().unwrap();
+        assert!(issue.try_shorter_selection());
+        assert_ne!(issue.explain(true), issue.explain(false));
+        assert!(!EditIssue::Ambiguous.try_shorter_selection());
+        assert!(!EditIssue::Generated.try_shorter_selection());
+        assert!(EditIssue::MissingEquation(34).explain(true).contains("34"));
     }
 }

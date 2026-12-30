@@ -49,6 +49,10 @@ Vez のバージョンは `Manager.AppVersion` で指定します。更新プロ
 
 [Build editor](../.github/workflows/build.yml) はプッシュ時、定期実行時、手動実行時に Zed の安定版を確認します。[変更されたファイル](../builder/core.py)に応じて、本体のビルド、再パッケージ、公開のスキップを選びます。手動実行で `force` を指定するとコンパイラのキャッシュを使いません。
 
+[移植性の検証](../.github/workflows/portable.yml)では Windows、Linux、macOS で共通処理をテストします。Linux と macOS では Zed 本体、CLI、PDF 描画プロセスもビルドします。ここではインストーラーの作成と画面操作の検証は行いません。
+
+Tinymist のバージョンと各配布ファイルの SHA-256 は [tinymist.json](../builder/tinymist.json) にまとめています。更新時は [依存関係の表記](../licenses/DEPENDENCIES-NOTICE.txt) も合わせてください。
+
 [Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。
 
 エディタの変更、Setup、更新プログラム、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Setup と更新プログラム](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。

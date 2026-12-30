@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use server_activity::CompileInfo;
+use super::*;
 struct CompileStatus;
 impl lsp::notification::Notification for CompileStatus {
     type Params = Value;
@@ -7,12 +7,16 @@ impl lsp::notification::Notification for CompileStatus {
 }
 type StatusTargets = Arc<std::sync::Mutex<Vec<(WeakEntity<Preview>, PathBuf)>>>;
 #[derive(Default)]
-struct CompileObservers(Vec<(std::sync::Weak<LanguageServer>, StatusTargets)>);
+pub(super) struct CompileObservers(Vec<(std::sync::Weak<LanguageServer>, StatusTargets)>);
 impl gpui::Global for CompileObservers {}
 
 // LSP allows a single handler per method and server. Several workspaces
 // can share one Tinymist. Keep weak targets, and never route by name alone.
-fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut Context<Preview>) {
+pub(super) fn watch_compiler(
+    server: &Arc<LanguageServer>,
+    path: &std::path::Path,
+    cx: &mut Context<Preview>,
+) {
     let owner = cx.weak_entity();
     let target = path.to_owned();
     let observers = &mut cx.global_mut::<CompileObservers>().0;
@@ -77,7 +81,7 @@ fn watch_compiler(server: &Arc<LanguageServer>, path: &std::path::Path, cx: &mut
 impl Preview {
     // The preview toolbar does not display compiler metrics. Notify just
     // the owning status item after any active workspace borrow has ended.
-    fn notify_status(&self, cx: &mut App) {
+    pub(super) fn notify_status(&self, cx: &mut App) {
         if !ui::vez_i18n::option("status") {
             return;
         }
@@ -96,7 +100,7 @@ impl Preview {
     }
 }
 
-struct DocumentStatus(WeakEntity<Workspace>);
+pub(super) struct DocumentStatus(pub(super) WeakEntity<Workspace>);
 impl workspace::StatusItemView for DocumentStatus {
     fn set_active_pane_item(
         &mut self,
@@ -239,7 +243,7 @@ async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext
     report_window(mode, text, None, cx).await
 }
 
-async fn report_window(
+pub(super) async fn report_window(
     mode: &str,
     text: String,
     restore: Option<smol::channel::Sender<()>>,
@@ -340,7 +344,7 @@ async fn report_window(
     Ok(())
 }
 
-async fn tinymist_tool(
+pub(super) async fn tinymist_tool(
     mode: &'static str,
     mut data: Value,
     server: Option<Arc<LanguageServer>>,

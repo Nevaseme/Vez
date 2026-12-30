@@ -4,6 +4,7 @@ import argparse, hashlib, json, os, re, shutil, tarfile, zipfile
 import core as editor
 
 root=Path(__file__).resolve().parents[1]
+tinymist=json.loads((root/"builder/tinymist.json").read_text(encoding="utf-8"))
 parser=argparse.ArgumentParser()
 parser.add_argument("--tag",required=True)
 parser.add_argument("--builder",required=True)
@@ -32,8 +33,8 @@ require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",ver),"Version format")
 require(re.fullmatch("v"+re.escape(ver)+r"-r[1-9][0-9]{0,16}",args.tag),"Tag and version mismatch")
 require(re.fullmatch("[0-9a-f]{40}",build["commit"]) and re.fullmatch("[0-9a-f]{40}",args.builder),"Commit format")
 require(sha(tools/"typst.tar.gz")=="39c313ea23b3bf32e9c2222837dbd65845a14423e6dfcc79d37bb460787a3031","Extension checksum")
-require(sha(tools/"tinymist.zip")=="be57e4a5776ebebc231e9562f67454bf65f77633f5c29951e9c4dba9a83a99d1","Tinymist archive checksum")
-require(sha(tools/"tinymist.exe")=="8fd27b8f5eecf4de796d7c79bf49f53178c2e3a50d9d8d7d30641fe0a3b08b4d","Tinymist checksum")
+require(sha(tools/"tinymist.zip")==tinymist["windows_zip"],"Tinymist archive checksum")
+require(sha(tools/"tinymist.exe")==tinymist["windows_exe"],"Tinymist checksum")
 files={}
 def add(name,p):
     require(name not in files and p.is_file() and not p.is_symlink(),"Missing or duplicate "+name)
@@ -96,7 +97,7 @@ add("app/TypstTools.exe",root/"out/TypstTools.exe")
 build.update(tag=args.tag,builderCommit=build.get("builderCommit",args.builder),managerVersion=args.manager_version,
              productVersion=args.manager_version.removeprefix("3."),
              packageKey=editor.package_key(build["coreKey"]),
-             runtime={"tinymist":"0.15.14","typst":"0.2.2","pdfium":"8230"})
+             runtime={"tinymist":tinymist["version"],"typst":"0.2.2","pdfium":"8230"})
 (dest/"BUILD.json").write_text(json.dumps(build,indent=2)+"\n",encoding="utf-8")
 manifest={"version":ver,"tag":args.tag,"commit":build["commit"],"protocol":1,
           "files":{name:sha(p) for name,p in sorted(files.items())}}

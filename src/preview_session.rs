@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The workspace owns the split and the tab. We store only its entry point and
 // reading position, never document content, rendered pages or edit fields.
+use super::*;
 use workspace::{ItemId, SerializableItem, WorkspaceId};
 
-mod preview_db {
+pub(super) mod preview_db {
     use db::{
         query,
         sqlez::{domain::Domain, thread_safe_connection::ThreadSafeConnection},
@@ -169,7 +170,7 @@ impl SerializableItem for Preview {
 
 // Both preview and export use the project's unsaved buffers. A rope clone
 // shares the text, and only files visited by the worker become strings.
-fn discover_documents(
+pub(super) fn discover_documents(
     project: &Entity<Project>,
     base: &std::path::Path,
     file: &std::path::Path,
@@ -195,7 +196,7 @@ fn discover_documents(
 }
 
 type AfterOpen = fn(&mut Preview, &mut Window, &mut Context<Preview>);
-fn discover_root(
+pub(super) fn discover_root(
     ws: &mut Workspace,
     editor: Entity<Editor>,
     file: Entity<Buffer>,

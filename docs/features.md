@@ -129,7 +129,7 @@ Press **Enter** after a `//` comment or a list item to continue it. Switch eithe
 
 Drag up to 32 files from the same project onto a writable Typst editor. PNG, JPEG, GIF, WebP and SVG insert image calls. A BibTeX file inserts `#bibliography`. CSV, JSON, YAML and TOML insert matching data calls. Unsupported or mixed drops go to the regular file opener.
 
-For a small table choose **… → Insert table**. Import CSV or paste tab-separated cells. For a table you intend to reopen, use **… → Edit table**. Set the header, alignment, rules, fill, merged cells, caption and label. Keep the generated block intact. **… → Insert image** inserts an optimized copy and leaves the original in place.
+Choose **… → Insert table**. Click **Paste cells** to use a range copied from a spreadsheet or **CSV / TSV** to open a file. Select a cell, edit its contents and click **Apply table**. To change it later, place the cursor inside the table and choose **… → Edit table**. You can change the header, alignment, rules, fill, merged cells, caption and label. To use the previous grid view, choose **Windows table editor**. **… → Insert image** inserts an optimized copy and leaves the original in place.
 
 <a id="arrange"></a>
 ### Paste cells and arrange figures
@@ -246,7 +246,7 @@ time,signal
 <a id="citations"></a>
 ### Cite a source
 
-In **Citations and bibliography**, choose the bibliography if prompted. Use **Import .bib**, look up an identifier or search Zotero. Select the entries and click **Cite**. For example, a key named `survey` inserts `@survey`. Use **Insert bibliography** once in the main Typst file if it has no bibliography. Choose **Open PDF** on an entry with an associated PDF.
+Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Use **Windows citation manager** to manage attachments.
 
 <a id="doi"></a>
 #### Paste a DOI

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-struct PdfFile {
+use super::*;
+pub(super) struct PdfFile {
     absolute: PathBuf,
     project_path: project::ProjectPath,
     id: Option<project::ProjectEntryId>,
@@ -38,7 +39,7 @@ impl project::ProjectItem for PdfFile {
         false
     }
 }
-struct ReadingTab {
+pub(super) struct ReadingTab {
     path: PathBuf,
     model: Option<Entity<PdfFile>>,
     surface: Entity<PdfSurface>,
@@ -97,7 +98,7 @@ impl ReadingTab {
             floating: None,
         }
     }
-    fn open(
+    pub(super) fn open(
         ws: &mut Workspace,
         path: PathBuf,
         separate: bool,

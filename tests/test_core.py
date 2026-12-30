@@ -23,7 +23,7 @@ class PreviewDispatch(unittest.TestCase):
         # Context<Preview>::defer_in leases Preview again, so a workspace
         # command that reads or updates the current preview will panic.
         source = (core.ROOT / "src/typst_tools.rs").read_text(encoding="utf-8")
-        dispatch = source.split("    fn tool(", 1)[1].split("    fn tools(", 1)[0]
+        dispatch = source.split("fn tool(", 1)[1].split("fn tools(", 1)[0]
         self.assertNotIn(".defer_in(", dispatch, "workspace tools must run outside Preview::update")
         self.assertIn("win.defer(cx,", dispatch)
         deferred = dispatch.split("win.defer(cx,", 1)[1]
@@ -32,6 +32,18 @@ class PreviewDispatch(unittest.TestCase):
 
 
 class SourceBundle(unittest.TestCase):
+    def test_tinymist_pins_match_distribution_and_notice(self):
+        manifest = "builder/tinymist.json"
+        self.assertIn(manifest, core.PACKAGE_INPUTS)
+        pins = json.loads((core.ROOT / manifest).read_text(encoding="utf-8"))
+        version = pins["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertIn(f"Tinymist {version}:", (core.ROOT / "licenses/DEPENDENCIES-NOTICE.txt").read_text(encoding="utf-8"))
+        self.assertEqual(set(pins["archives"]), {"x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"})
+        for digest in [pins["windows_zip"], pins["windows_exe"], *pins["archives"].values()]:
+            self.assertRegex(digest, "^[0-9a-f]{64}$")
+
+
     def test_added_rust_sources_are_packaged(self):
         copied = subprocess.check_output(
             [sys.executable, str(core.ROOT / "builder/core.py"), "modules"], text=True
@@ -95,7 +107,7 @@ class Routing(unittest.TestCase):
             ("reuse", ("manager/Manager.cs", "manager/Maintenance.cs", "tools/Program.cs", "builder/Package.py",
                        "tools/NativePdf.cs", "manager/Manager.manifest", "manager/SetupForm.cs", "manager/Explorer.cs")),
             ("build", ("src/typst_preview.rs", "src/markdown.patch", "src/new.inc",
-                       "Apply.ps1", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),
+                       "Apply.ps1", "builder/Patch.ps1", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),
         ):
             for name in names:
                 with self.subTest(name=name):

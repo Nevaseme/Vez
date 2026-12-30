@@ -55,7 +55,7 @@ internal static partial class Manager {
             }
         }catch(Exception e){WriteLog("Installed apps: "+e.Message);}
     }
-    static string ServerPath(string dir){return Path.Combine(dir,@"runtime\0.15.14\tinymist.exe");}
+    static string ServerPath(string dir){return Path.Combine(dir,"runtime",TinymistVersion,"tinymist.exe");}
     // A separate installation seeds one absolute Tinymist path. Retain the
     // user's JSONC, including comments, custom binaries and key bindings.
     const string LastInstall="previous-location.json";

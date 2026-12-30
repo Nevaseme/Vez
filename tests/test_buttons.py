@@ -18,13 +18,14 @@ BUTTON = re.compile(
 # Constructor IDs, including the keys of controls built in a loop. Count
 # duplicates as separate sites, e.g. the two independent "id" loops.
 SITES = {
-    "live_preview.rs": "typst-problem finish-arrange",
+    "live_render.rs": "typst-problem finish-arrange",
     "native_pdf.rs": "edit-source prev-match commit close-field",
     "pdf_reader.rs": "pdf-dock key",
     "reference_view.rs": (
         "check-library inspect-again dismiss-inspector typst-location empty-page "
         "key find-entry reference-kind reference-uses reference-insert label"
     ),
+    "writing_ui.rs": "key",
     "writing_picker.rs": "input-cancel input-ok",
     "tinymist_tools.rs": "vez-document-status restore-draft",
     "toolbar.rs.inc": "typst-preview",
@@ -136,11 +137,11 @@ class Buttons(unittest.TestCase):
     def test_incomplete_coverage_fails(self):
         sample = ('Button::new("typst-problem", name).on_click(handler)'
                   'Button::new("finish-arrange", name).on_click(handler)')
-        check_sites(self, "live_preview.rs", sample)
+        check_sites(self, "live_render.rs", sample)
         for broken in (sample + 'Button::new("untested", name).on_click(handler)',
                        sample.replace(".on_click(handler)", ""), ""):
             with self.assertRaises(AssertionError):
-                check_sites(self, "live_preview.rs", broken)
+                check_sites(self, "live_render.rs", broken)
 
     def test_flush_before_dropping_tool_pipe(self):
         code = src("typst_tools.rs").split("input.write_all(&encoded).await?", 1)[1]

@@ -2,6 +2,19 @@
 # Exercise the same routing as the desktop tests without starting Windows.
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/EditorButtons.ps1"
+. "$PSScriptRoot/../builder/Patch.ps1"
+if ((Add-At "  fn test() {`n    run();`n}" "    fn test() {`n        run();" ' done') -cne "  fn test() {`n    run(); done`n}") {
+    throw 'Indentation change broke a whole-line patch'
+}
+foreach ($body in @("  run();`n  run();", '  skip();', '  run(); // changed')) {
+    $blocked=$false
+    try { $null=Add-At $body '    run();' ' extra' } catch { $blocked=$true }
+    if (!$blocked) {throw 'Accepted missing or ambiguous patch anchor'}
+}
+$manifest="[dependencies]`nserde.workspace = true`n[dev-dependencies]`nlibloading = '0.8'`n"
+$patched=Add-CrateDependency $manifest 'libloading' 'libloading = "0.8"'
+if ($patched -ceq $manifest -or (Add-CrateDependency $patched 'libloading' 'libloading = "0.8"') -cne $patched -or
+    (Add-CrateDependency $patched 'serde' 'serde = "1"') -cne $patched) {throw 'Invalid Cargo dependency insertion'}
 function Invoke-EditorButton($Label,$Type='Button'){"$Type $Label"}
 function Invoke-ToolsEntry($Name){"Tools $Name"}
 
@@ -63,3 +76,14 @@ if(($app.actions -join ',') -ne 'workspace::ActivatePaneRight,workspace::ZoomIn'
     throw "Wrong preview focus sequence: $($app.actions)"
 }
 Write-Host 'PASS compact and wide toolbars, incomplete frames, settings viewport and cached preview pane'
+
+# The folder input now runs in the same process as Settings. Its title can
+# change with the language. Ignore old handles and ambiguous transitions.
+$known=@([IntPtr]11,[IntPtr]22)
+if((Get-NewEditorWindow $known @([IntPtr]22,[IntPtr]33,[IntPtr]11)) -ne [IntPtr]33){
+    throw 'Did not select the new editor-owned input'
+}
+if((Get-NewEditorWindow $known $known) -or (Get-NewEditorWindow $known @([IntPtr]33,[IntPtr]44))){
+    throw 'An unrelated editor window could be closed'
+}
+Write-Host 'PASS in-process input selection'

@@ -2,16 +2,17 @@
 // A page uses PDF points in the same top-left coordinate system as Live.
 // The helper returns a length-prefixed text map and, only for saved pages,
 // a BGRA bitmap. No DLL is loaded into Zed or the Manager.
-use super::pdf_source::Glyph;
+use super::super::pdf_source::Glyph;
+use super::*;
 type Destination = (f32, f32, f32, f32, String);
 struct PdfReply {
     metadata: Vec<u8>,
     pixels: Vec<Vec<u8>>,
 }
 
-struct Paper {
-    file_stamp: Option<(u64, std::time::SystemTime)>,
-    raster_height: usize,
+pub(super) struct Paper {
+    pub(super) file_stamp: Option<(u64, std::time::SystemTime)>,
+    pub(super) raster_height: usize,
     text: Vec<Glyph>,
     links: Vec<Destination>,
 }
@@ -21,7 +22,7 @@ type Hit = (usize, usize, usize, f32, f32, [f32; 4]);
 // idle slot before sending anything. Cancelling a partial exchange must
 // close its pipes, otherwise the next request could read an old reply.
 #[derive(Clone)]
-struct PdfWorker {
+pub(super) struct PdfWorker {
     idle: Arc<smol::lock::Mutex<Option<IdlePdf>>>,
     executor: gpui::BackgroundExecutor,
     // Created only by search/selection. In-flight readers retain the old
@@ -42,7 +43,7 @@ struct IdlePdf {
 }
 
 impl PdfWorker {
-    fn new(executor: &gpui::BackgroundExecutor) -> Self {
+    pub(super) fn new(executor: &gpui::BackgroundExecutor) -> Self {
         Self {
             idle: Default::default(),
             executor: executor.clone(),
@@ -54,7 +55,7 @@ impl PdfWorker {
         self.document.get_or_insert_with(Default::default);
         self.clone()
     }
-    fn invalidate(&mut self) {
+    pub(super) fn invalidate(&mut self) {
         self.document = None;
     }
 
@@ -134,7 +135,10 @@ impl PdfWorker {
         header[1..5].copy_from_slice(&u32::try_from(index)?.to_le_bytes());
         header[5..9].copy_from_slice(&width.to_le_bytes());
         let len = if let Some(range) = &rows {
-            ensure!(query.is_none() && range.start < range.end, "Invalid PDF strip");
+            ensure!(
+                query.is_none() && range.start < range.end,
+                "Invalid PDF strip"
+            );
             header[9..13].copy_from_slice(&u32::try_from(range.start)?.to_le_bytes());
             header[13..].copy_from_slice(&u32::try_from(range.end)?.to_le_bytes());
             17
@@ -165,7 +169,7 @@ impl PdfWorker {
             let mut length = [0; 4];
             reader.read_exact(&mut length).await?;
             let n = u32::from_le_bytes(length) as usize;
-            (n, super::pdf_source::bitmap_len(size, n, width)?)
+            (n, super::super::pdf_source::bitmap_len(size, n, width)?)
         };
         let mut metadata = vec![0; json_len];
         reader.read_exact(&mut metadata).await?;
@@ -174,7 +178,7 @@ impl PdfWorker {
         let mut pixels = Vec::new();
         if image_len > 0 {
             let chunk = if rows.is_some() {
-                width as usize * 4 * super::pdf_source::STRIP_ROWS
+                width as usize * 4 * super::super::pdf_source::STRIP_ROWS
             } else {
                 image_len
             };
@@ -287,7 +291,7 @@ fn decode_page(bytes: &[u8]) -> Result<(usize, pages::PageSize, Paper, Vec<[f32;
     ))
 }
 
-async fn saved_page(
+pub(super) async fn saved_page(
     worker: PdfWorker,
     path: PathBuf,
     index: usize,
@@ -321,7 +325,7 @@ async fn saved_page(
         ensure!(
             (1..=16384).contains(&h)
                 && top < h
-                && top % super::pdf_source::STRIP_ROWS == 0
+                && top % super::super::pdf_source::STRIP_ROWS == 0
                 && end == rows.end.min(h)
                 && (top == rows.start || rows.start >= h),
             "Invalid PDF strip"
@@ -348,7 +352,10 @@ async fn saved_page(
     Ok((count, 0, Some((size, strips)), None, Some(paper)))
 }
 
-pub(super) async fn live_pdf(server: Arc<LanguageServer>, source: PathBuf) -> Result<Vec<u8>> {
+pub(in super::super) async fn live_pdf(
+    server: Arc<LanguageServer>,
+    source: PathBuf,
+) -> Result<Vec<u8>> {
     use base64::Engine as _;
     let mut value = command(
         &server,
@@ -389,7 +396,7 @@ async fn live_text(
 }
 
 impl Live {
-    pub(super) fn check_pages(
+    pub(in super::super) fn check_pages(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<Vec<(usize, String)>>>> {
@@ -414,10 +421,10 @@ impl Live {
             Ok(serde_json::from_slice(&data.metadata)?)
         }))
     }
-    pub(super) fn revision(&self) -> u64 {
+    pub(in super::super) fn revision(&self) -> u64 {
         self.revision
     }
-    pub(super) fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+    pub(in super::super) fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
         if page > 0 && page <= self.layout.total {
             self.history.record(self.layout.bookmark());
             self.layout.jump(page - 1, 0., 0.);
@@ -490,7 +497,7 @@ impl Paper {
     }
 }
 
-struct Correction {
+pub(super) struct Correction {
     page: usize,
     position: (f32, f32),
     old: String,
@@ -499,36 +506,39 @@ struct Correction {
     fallback: Option<String>,
 }
 #[derive(Default)]
-struct Find {
+pub(super) struct Find {
     query: String,
     hits: Vec<Hit>,
     index: usize,
     task: Option<Task<()>>,
 }
-struct Reading {
-    focus: FocusHandle,
-    anchor: Option<(usize, f32, f32)>,
-    dragged: bool,
-    link_press: bool,
-    selection: Option<(usize, usize, usize)>,
+pub(super) struct Reading {
+    pub(super) focus: FocusHandle,
+    pub(super) anchor: Option<(usize, f32, f32)>,
+    pub(super) dragged: bool,
+    pub(super) link_press: bool,
+    pub(super) selection: Option<(usize, usize, usize)>,
     marks: Vec<(usize, usize, usize, String)>,
-    target: Option<(usize, f32, f32, f32, f32, bool, bool)>,
+    pub(super) target: Option<(usize, f32, f32, f32, f32, bool, bool)>,
     loading: Option<Task<()>>,
-    want_copy: bool,
-    edit: Option<smol::channel::Sender<String>>,
-    pending: Option<Correction>,
+    pub(super) want_copy: bool,
+    edit: Option<smol::channel::Sender<pdf_source::EditRequest>>,
+    pub(super) pending: Option<Correction>,
     serial: u32,
     field: Option<Entity<Editor>>,
     field_events: Option<Subscription>,
     initial: Option<String>,
     message: Option<SharedString>,
-    find: Option<Find>,
+    pub(super) find: Option<Find>,
     page_entry: bool,
     fallback: Option<(PathBuf, u32)>,
     saving: bool,
 }
 impl Reading {
-    fn new(edit: Option<smol::channel::Sender<String>>, cx: &mut Context<Live>) -> Self {
+    pub(super) fn new(
+        edit: Option<smol::channel::Sender<pdf_source::EditRequest>>,
+        cx: &mut Context<Live>,
+    ) -> Self {
         Self {
             focus: cx.focus_handle(),
             anchor: None,
@@ -552,7 +562,7 @@ impl Reading {
             saving: false,
         }
     }
-    fn invalidate(&mut self) {
+    pub(super) fn invalidate(&mut self) {
         if let Some(find) = self.find.as_mut() {
             *find = Find::default();
             self.message = None;
@@ -577,28 +587,28 @@ impl Reading {
     }
 }
 impl Live {
-    pub(super) fn position(&self) -> pages::Bookmark {
+    pub(in super::super) fn position(&self) -> pages::Bookmark {
         self.restore_position
             .unwrap_or_else(|| self.layout.bookmark())
     }
-    pub(super) fn restore(&mut self, pos: pages::Bookmark) {
+    pub(in super::super) fn restore(&mut self, pos: pages::Bookmark) {
         self.layout.zoom = pos.zoom;
         self.restore_position = Some(pos);
     }
-    pub(super) fn notes(&self) -> &[(usize, usize, usize, String)] {
+    pub(in super::super) fn notes(&self) -> &[(usize, usize, usize, String)] {
         &self.reading.marks
     }
-    pub(super) fn notes_mut(&mut self) -> &mut Vec<(usize, usize, usize, String)> {
+    pub(in super::super) fn notes_mut(&mut self) -> &mut Vec<(usize, usize, usize, String)> {
         &mut self.reading.marks
     }
-    pub(super) fn selected_span(&self) -> Option<(usize, usize, usize)> {
+    pub(in super::super) fn selected_span(&self) -> Option<(usize, usize, usize)> {
         self.reading.selection.filter(|&(_, a, b)| b > a)
     }
-    pub(super) fn message(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(in super::super) fn message(&mut self, text: String, cx: &mut Context<Self>) {
         self.reading.message = Some(text.into());
         cx.notify();
     }
-    fn highlight(
+    pub(super) fn highlight(
         &self,
         win: &mut Window,
         i: usize,
@@ -650,7 +660,7 @@ impl Live {
         }
         paint(win, a, b, 0x1683ed55);
     }
-    fn copy(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some((i, a, b)) = self.reading.selection
             && let Some(map) = self.pages.get(&i).and_then(|p| p.paper.as_ref())
             && b <= map.text.len()
@@ -662,7 +672,7 @@ impl Live {
             self.reading.want_copy = true;
         }
     }
-    fn interact(
+    pub(super) fn interact(
         &mut self,
         pos: Point<Pixels>,
         released: bool,
@@ -865,7 +875,7 @@ impl Live {
         }
         cx.notify();
     }
-    pub(super) fn disable_pdf_edit(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn disable_pdf_edit(&mut self, cx: &mut Context<Self>) {
         let r = &mut self.reading;
         r.edit = None;
         if let Some(pending) = &r.pending {
@@ -894,37 +904,48 @@ impl Live {
             return;
         };
         self.reading.serial = self.reading.serial.wrapping_add(1);
-        let message = json!([
-            self.reading.serial,
-            p.page,
-            p.old,
-            value,
-            p.line,
-            p.equation,
-            p.position
-        ])
-        .to_string();
-        if message.len() > 16384 || edit.try_send(message).is_err() {
-            self.reading.message = Some("Select a shorter range or refresh the PDF.".into());
+        let applying = value.is_some();
+        let request = pdf_source::EditRequest {
+            id: self.reading.serial,
+            selection: pdf_source::Selection {
+                page: p.page,
+                old: p.old.clone(),
+                line: p.line.clone(),
+                equation: p.equation,
+                position: p.position,
+            },
+            replacement: value,
+        };
+        if !request.within_budget() || edit.try_send(request).is_err() {
+            self.reading.message = Some(
+                if ui::vez_i18n::enabled() {
+                    "選択範囲を短くするか、PDFを更新してください。"
+                } else {
+                    "Select a shorter range or refresh the PDF."
+                }
+                .into(),
+            );
             self.reading.pending = None;
             self.reading.field = None;
         } else {
-            self.reading.saving = value.is_some();
+            self.reading.saving = applying;
             self.reading.message = Some(
-                if value.is_some() {
-                    "Saving…"
-                } else {
-                    "Checking source…"
+                match (applying, ui::vez_i18n::enabled()) {
+                    (true, true) => "保存中…",
+                    (false, true) => "原稿を確認中…",
+                    (true, false) => "Saving…",
+                    (false, false) => "Checking source…",
                 }
                 .into(),
             );
         }
         cx.notify();
     }
-    pub(super) fn reply(
+    pub(in super::super) fn reply(
         &mut self,
         id: u32,
         ok: bool,
+        retry: bool,
         note: String,
         literal: Option<String>,
         fallback: Option<(PathBuf, u32)>,
@@ -939,6 +960,15 @@ impl Live {
         if ok && applying {
             log::debug!("Preview correction saved");
             self.reading.dismiss();
+            self.reading.edit = None;
+            self.reading.message = Some(
+                if ui::vez_i18n::enabled() {
+                    "原稿に保存しました。続けて編集するにはPDFを更新してください。"
+                } else {
+                    "Saved to the source. Refresh the PDF before editing again."
+                }
+                .into(),
+            );
             cx.notify();
             return;
         }
@@ -947,10 +977,7 @@ impl Live {
                 edit.old = literal.unwrap_or_default();
                 self.reading.initial = Some(edit.old.clone());
             } else if !applying {
-                if (note.starts_with("原稿の本文と一致しません")
-                    || note.starts_with("The PDF and source position disagree"))
-                    && let Some(prefix) = edit.fallback.take()
-                {
+                if retry && let Some(prefix) = edit.fallback.take() {
                     edit.old = prefix;
                     self.send_edit(None, cx);
                     return;
@@ -963,7 +990,7 @@ impl Live {
         cx.notify();
     }
 
-    pub(super) fn find(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn find(&mut self, cx: &mut Context<Self>) {
         if self.reading.saving || self.reading.pending.is_some() {
             return;
         }
@@ -972,7 +999,7 @@ impl Live {
         self.reading.initial = Some(String::new());
         cx.notify();
     }
-    pub(super) fn enter_page(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn enter_page(&mut self, cx: &mut Context<Self>) {
         if self.reading.saving || self.reading.pending.is_some() {
             return;
         }
@@ -1093,7 +1120,12 @@ impl Live {
             self.send_edit(Some(value), cx);
         }
     }
-    fn key(&mut self, event: &gpui::KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = &event.keystroke;
         if key.key == "escape" && self.arrangement.take().is_some() {
             cx.stop_propagation();
@@ -1124,7 +1156,7 @@ impl Live {
         }
         cx.stop_propagation();
     }
-    fn with_controls(
+    pub(super) fn with_controls(
         &mut self,
         body: impl IntoElement,
         win: &mut Window,

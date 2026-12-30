@@ -10,7 +10,7 @@ use ui::prelude::*;
 
 use super::MarkdownElementBuilder;
 
-// BGRA decoded bytes, excluding the GPU's own textures. Never build an
+// Four million decoded pixels (16 MiB BGRA), excluding the GPU's own textures. Never build an
 // unbounded cache of the intermediate formulas typed by the user.
 const MAX_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_UNIQUE: usize = 256;
@@ -62,13 +62,31 @@ impl Equation {
 
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
+    notice_at: Option<usize>,
     by_offset: HashMap<usize, Arc<Equation>>,
     cache: HashMap<(bool, String), Option<Arc<Equation>>>,
     ink: [f32; 3],
 }
 
 impl Sheet {
-    pub(super) fn get(&self, offset: usize) -> Option<&Equation> {
+    pub(super) fn get(
+        &self,
+        offset: usize,
+        builder: &mut MarkdownElementBuilder,
+    ) -> Option<&Equation> {
+        if self.notice_at == Some(offset) {
+            builder.flush_text();
+            let note = if ui::vez_i18n::enabled() {
+                "数式の描画上限に達したため、一部の数式を文字で表示します。"
+            } else {
+                "Some equations are shown as text because the preview reached its rendering limit."
+            };
+            builder.append_child(
+                div()
+                    .child(ui::Label::new(note).color(ui::Color::Warning))
+                    .into_any_element(),
+            );
+        }
         self.by_offset.get(&offset).map(AsRef::as_ref)
     }
 
@@ -112,7 +130,11 @@ impl Batch {
 
     pub(super) fn record(&mut self, offset: usize, tex: &str, display: bool) {
         let tex = tex.trim();
-        if tex.is_empty() || tex.len() > raster::MAX_BYTES {
+        if tex.is_empty() {
+            return;
+        }
+        if tex.len() > raster::MAX_BYTES {
+            self.next.notice_at.get_or_insert(offset);
             return;
         }
         let key = (display, tex.to_owned());
@@ -120,17 +142,27 @@ impl Batch {
             cached.clone()
         } else {
             if self.next.cache.len() >= MAX_UNIQUE || self.remaining == 0 {
+                self.next.notice_at.get_or_insert(offset);
                 return;
             }
             let equation = match self.previous.as_ref().and_then(|s| s.cache.get(&key)) {
-                Some(cached) => cached.clone(),
-                None => {
+                Some(Some(cached)) => Some(cached.clone()),
+                Some(None)
+                    if self
+                        .previous
+                        .as_ref()
+                        .is_some_and(|s| s.notice_at.is_none()) =>
+                {
+                    None
+                }
+                _ => {
                     self.rendered += 1;
-                    self.render(tex, display)
+                    self.render(offset, tex, display)
                 }
             };
             if let Some(eq) = &equation {
                 if eq.pixels > self.remaining {
+                    self.next.notice_at.get_or_insert(offset);
                     return;
                 }
                 self.remaining -= eq.pixels;
@@ -143,8 +175,10 @@ impl Batch {
         }
     }
 
-    fn render(&self, tex: &str, display: bool) -> Option<Arc<Equation>> {
-        let raster = raster::render(tex, display, self.next.ink, MAX_PIXELS)?;
+    fn render(&mut self, offset: usize, tex: &str, display: bool) -> Option<Arc<Equation>> {
+        let raster = raster::render_bounded(tex, display, self.next.ink, self.remaining, || {
+            self.next.notice_at.get_or_insert(offset);
+        })?;
         let image = Image::from_bytes(ImageFormat::Png, raster.png)
             .to_image_data(self.renderer.clone())
             .ok()?;
@@ -158,7 +192,7 @@ impl Batch {
     }
 
     pub(super) fn finish(self) -> Option<Arc<Sheet>> {
-        if self.next.cache.is_empty() {
+        if self.next.cache.is_empty() && self.next.notice_at.is_none() {
             return None;
         }
         log::debug!(

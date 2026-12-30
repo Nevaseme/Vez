@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#[path = "pdf_source.rs"]
-mod pdf_source;
+use super::*;
+use editor::{SelectionEffects, scroll::Autoscroll};
+
+fn message(en: &'static str, ja: &'static str) -> &'static str {
+    if ui::vez_i18n::enabled() { ja } else { en }
+}
 
 struct PdfSession {
     owner: WeakEntity<Preview>,
@@ -25,7 +29,10 @@ impl PdfSession {
             self.current(p, cx)?;
             ensure!(
                 !p.root.read(cx).is_dirty(),
-                "Save the manuscript before editing its PDF."
+                message(
+                    "Save the manuscript before editing its PDF.",
+                    "PDFを編集する前に原稿を保存してください。"
+                )
             );
             Ok::<_, anyhow::Error>((
                 p.lookup(cx).map(|(s, _)| s),
@@ -67,7 +74,10 @@ impl PdfSession {
                     vec![json!(session.id)],
                 )
                 .await;
-                anyhow::bail!("The preview changed. Select the text again.")
+                anyhow::bail!(message(
+                    "The preview changed. Select the text again.",
+                    "プレビューが変わりました。本文を選び直してください。"
+                ))
             }
             port
         };
@@ -80,18 +90,24 @@ impl PdfSession {
                 socket.send(Message::Text("current".into())).await?;
                 while let Some(packet) = futures::StreamExt::next(&mut socket).await {
                     let packet = packet?;
-                    ensure!(!packet.is_close(), "Preview closed");
+                    ensure!(
+                        !packet.is_close(),
+                        message("Preview closed", "プレビューが閉じられました。")
+                    );
                     let raw = packet.into_data();
                     if raw.starts_with(b"diff-v1,") || raw.starts_with(b"new,") {
                         return anyhow::Ok(());
                     }
                 }
-                anyhow::bail!("Preview disconnected")
+                anyhow::bail!(message(
+                    "Preview disconnected",
+                    "プレビューとの接続が切れました。"
+                ))
             };
             futures::select_biased! {
                 result = ready.fuse() => result?,
                 _ = smol::Timer::after(Duration::from_secs(5)).fuse() =>
-                    anyhow::bail!("Tinymist is still preparing the document. Select the text again.")
+                    anyhow::bail!(message("Tinymist is still preparing the document. Select the text again.", "Tinymistが原稿を読み込んでいます。少し待ってから本文を選び直してください。"))
             }
         }
         let (tx, rx) = smol::channel::bounded(1);
@@ -99,16 +115,27 @@ impl PdfSession {
         // source pane before sending the point, not the PDF tab.
         let (workspace, editor) = self.owner.update(cx, |p, cx| {
             self.current(p, cx)?;
-            let ws = p.workspace.upgrade().context("Workspace closed")?;
+            let ws = p.workspace.upgrade().context(message(
+                "Workspace closed",
+                "ワークスペースが閉じられました。",
+            ))?;
             let ed = p
                 .root_editor(cx)
                 .or_else(|| p.editor.upgrade())
-                .context("Open the source first.")?;
+                .context(message(
+                    "Open the source first.",
+                    "先に原稿を開いてください。",
+                ))?;
             p.mapping_reply = Some(tx);
             anyhow::Ok((ws, ed))
         })??;
         workspace.update_in(cx, |ws, win, cx| {
-            ws.activate_item(&editor, true, true, win, cx)
+            if ws
+                .active_item(cx)
+                .is_none_or(|item| item.item_id() != editor.entity_id())
+            {
+                ws.activate_item(&editor, true, false, win, cx);
+            }
         })?;
         let position = json!({"page_no":page,"x":x,"y":y});
         let response = async {
@@ -130,9 +157,10 @@ impl PdfSession {
                 p.mapping_reply = None;
             }
         })?;
-        let point = response?.context(
+        let point = response?.context(message(
             "Tinymist could not identify this text. Select a shorter phrase or edit the source.",
-        )?;
+            "原稿での位置を特定できません。短い範囲を選ぶか、原稿で編集してください。",
+        ))?;
         log::debug!("PDF source mapping page={page} resolved=true");
         Ok(Some(point))
     }
@@ -148,7 +176,10 @@ impl PdfSession {
                     .as_ref()
                     .is_some_and(|s| self.surface.entity_id() == s.entity_id())
                 && workspace_root(&p.project, &self.path, cx)? == self.root,
-            "PDF が変わりました。再読み込みしてください。"
+            message(
+                "The PDF has changed. Reload it to continue.",
+                "PDF が変わりました。再読み込みしてください。"
+            )
         );
         Ok(())
     }
@@ -166,7 +197,10 @@ impl PdfSession {
     ) -> Result<(String, String)> {
         let ws = self.owner.update(cx, |p, cx| {
             self.current(p, cx)?;
-            p.workspace.upgrade().context("Workspace closed")
+            p.workspace.upgrade().context(message(
+                "Workspace closed",
+                "ワークスペースが閉じられました。",
+            ))
         })??;
         let root = self.root.clone();
         let path = self.path.clone();
@@ -190,7 +224,10 @@ impl PdfSession {
         });
         ensure!(
             !dirty,
-            "Save all chapters and refresh the PDF before editing."
+            message(
+                "Save all chapters and refresh the PDF before editing.",
+                "すべての章を保存し、PDFを更新してから編集してください。"
+            )
         );
         let replacement = new.clone();
         let (result, location) = cx
@@ -236,22 +273,34 @@ impl PdfSession {
             let editor = p
                 .root_editor(cx)
                 .or_else(|| p.editor.upgrade())
-                .context("原稿を開いてからもう一度お試しください。")?;
+                .context(message(
+                    "Open the source and try again.",
+                    "原稿を開いてからもう一度お試しください。",
+                ))?;
             let pane = ws
                 .read(cx)
                 .pane_for_item_id(editor.entity_id())
-                .context("原稿のペインが見つかりません。")?;
+                .context(message(
+                    "The source pane is no longer open.",
+                    "原稿のペインが見つかりません。",
+                ))?;
             ensure!(
                 ws.read(cx)
                     .pane_for_item_id(self.owner.entity_id())
                     .is_none_or(|v| v != pane),
-                "原稿とプレビューを別のペインに開いてください。"
+                message(
+                    "Open the source and preview in separate panes.",
+                    "原稿とプレビューを別のペインに開いてください。"
+                )
             );
             let path = p
                 .project
                 .read(cx)
                 .project_path_for_absolute_path(&file, cx)
-                .context("原稿を開けません。")?;
+                .context(message(
+                    "Could not open the source file.",
+                    "原稿を開けません。",
+                ))?;
             anyhow::Ok((pane, path))
         })??;
         let item = ws
@@ -259,7 +308,10 @@ impl PdfSession {
                 ws.open_path(path, Some(pane.downgrade()), false, win, cx)
             })?
             .await?;
-        let ed = item.downcast::<Editor>().context("原稿を開けません。")?;
+        let ed = item.downcast::<Editor>().context(message(
+            "Could not open the source file.",
+            "原稿を開けません。",
+        ))?;
         let line = target.source[..target.span.start].matches('\n').count() + 1;
         let mut label = format!(
             "{}  L{line}",
@@ -270,11 +322,18 @@ impl PdfSession {
                 .to_string_lossy()
         );
         if let Some(number) = equation {
-            label = format!("式（{number}） · {label}");
+            label = if ui::vez_i18n::enabled() {
+                format!("式（{number}） · {label}")
+            } else {
+                format!("Equation ({number}) · {label}")
+            };
         }
         let save = self.owner.update_in(cx, |p, win, cx| {
             self.current(p, cx)?;
-            let buffer = source(&ed, cx).context("Typst 原稿を確認できません。")?;
+            let buffer = source(&ed, cx).context(message(
+                "Could not find a Typst source file.",
+                "Typst 原稿を確認できません。",
+            ))?;
             let b = buffer.read(cx);
             ensure!(
                 path_of(&buffer, cx).as_ref() == Some(&target.file)
@@ -283,7 +342,10 @@ impl PdfSession {
                     && !b.read_only()
                     && !ed.read(cx).read_only(cx)
                     && b.text() == target.source,
-                "原稿に未保存の変更があるか、読み取り専用です。原稿を確認してください。"
+                message(
+                    "The source has unsaved changes or is read-only.",
+                    "原稿に未保存の変更があるか、読み取り専用です。原稿を確認してください。"
+                )
             );
             p.page = page.clamp(1, 100000);
             p.watch(&ed, win, cx);
@@ -325,9 +387,9 @@ impl PdfSession {
 }
 
 impl Preview {
-    fn listen_pdf(
+    pub(super) fn listen_pdf(
         &self,
-        rx: smol::channel::Receiver<String>,
+        rx: smol::channel::Receiver<pdf_source::EditRequest>,
         path: PathBuf,
         root: PathBuf,
         stamp: String,
@@ -347,27 +409,28 @@ impl Preview {
             };
             let mut checked = None;
             let mut anchor = None;
-            while let Ok(message) = rx.recv().await {
-                let Ok((id, page, old, new, line, equation, position)) =
-                    serde_json::from_str::<(
-                        u32,
-                        u32,
-                        String,
-                        Option<String>,
-                        Option<String>,
-                        Option<u32>,
-                        (f32, f32),
-                    )>(&message)
-                else {
-                    continue;
-                };
-                let applying = new.is_some();
+            while let Ok(request) = rx.recv().await {
+                let applying = request.replacement.is_some();
+                let verified = request.can_apply(checked.as_ref());
+                let pdf_source::EditRequest {
+                    id,
+                    selection,
+                    replacement: new,
+                } = request;
+                let pdf_source::Selection {
+                    page,
+                    old,
+                    line,
+                    equation,
+                    position,
+                } = selection;
                 let mut navigate = None;
                 let result = async {
-                    if applying
-                        && checked.as_ref() != Some(&(page, old.clone(), line.clone(), equation))
-                    {
-                        anyhow::bail!("本文をもう一度選択してください。");
+                    if applying && !verified {
+                        anyhow::bail!(message(
+                            "Select the text again.",
+                            "本文をもう一度選択してください。"
+                        ));
                     }
                     if !applying {
                         anchor = None;
@@ -399,10 +462,17 @@ impl Preview {
                 }) else {
                     break;
                 };
-                let (ok, note, literal) = match result {
+                let mut retry = false;
+                let (ok, mut note, literal) = match result {
                     Ok((label, literal)) => {
                         if !applying {
-                            checked = Some((page, literal.clone(), line, equation));
+                            checked = Some(pdf_source::Selection {
+                                page,
+                                old: literal.clone(),
+                                line,
+                                equation,
+                                position,
+                            });
                         }
                         (true, label, Some(literal))
                     }
@@ -410,18 +480,35 @@ impl Preview {
                         if !applying {
                             checked = None;
                         }
-                        (false, e.to_string(), None)
+                        let text = if let Some(issue) = e.downcast_ref::<pdf_source::EditIssue>() {
+                            retry = issue.try_shorter_selection();
+                            issue.explain(ui::vez_i18n::enabled())
+                        } else {
+                            e.to_string()
+                        };
+                        (false, text, None)
                     }
                 };
                 if !ok && !applying && equation.is_some() && anchor.is_none() {
-                    anchor = session.point(page, position, cx).await.ok().flatten();
+                    match session.point(page, position, cx).await {
+                        Ok(result) => anchor = result,
+                        Err(error) => {
+                            note.push_str(message(
+                                " Could not locate the equation in the source. ",
+                                " 数式の参照先を確認できませんでした。",
+                            ));
+                            note.push_str(&error.to_string());
+                        }
+                    }
                 }
                 let fallback = navigate
                     .or_else(|| anchor.as_ref().map(|a| (a.file.clone(), a.row)))
                     .unwrap_or_else(|| (session.path.clone(), u32::MAX));
                 view.update(cx, |v, cx| {
-                    v.reply(id, ok, note, literal, Some(fallback), cx)
+                    v.reply(id, ok, retry, note, literal, Some(fallback), cx)
                 });
+                // A successful save invalidates this PDF's source offsets.
+                // The refreshed PDF installs a new listener with a new stamp.
                 if applying && ok {
                     break;
                 }

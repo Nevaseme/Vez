@@ -1,6 +1,7 @@
 """Extract just the pinned compiler into the Actions runner's temporary directory."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import platform
 import shutil
@@ -8,18 +9,20 @@ import tarfile
 import tempfile
 import urllib.request
 
-# Keep in sync with builder/Runtime.ps1.
 COMPILERS = {
-    ("Linux", "x86_64"): ("x86_64-unknown-linux-gnu", "579f2c647097190906b0bc2a4b6b118331bf461addcb644676fc1d6e0571f7c6"),
-    ("Darwin", "arm64"): ("aarch64-apple-darwin", "2fb28a4d3e31e0e5502cb9243561a94f594bfbd6a3caeed0ead71d2fbbc41669"),
-    ("Darwin", "x86_64"): ("x86_64-apple-darwin", "d95aa2621b6b4f5493a22cbfa901a4d3cc1ca225d80e511fe263fa184f57e68d"),
+    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+    ("Darwin", "arm64"): "aarch64-apple-darwin",
+    ("Darwin", "x86_64"): "x86_64-apple-darwin",
 }
 
 
 def main():
-    triple, expected = COMPILERS[platform.system(), platform.machine()]
+    pins = json.loads((Path(__file__).resolve().parents[2] / "builder/tinymist.json").read_text())
+    triple = COMPILERS[platform.system(), platform.machine()]
+    expected = pins["archives"][triple]
+    version = pins["version"]
     target = Path(os.environ["RUNNER_TEMP"]) / "tinymist"
-    url = f"https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-{triple}.tar.gz"
+    url = f"https://github.com/Myriad-Dreamin/tinymist/releases/download/v{version}/tinymist-{triple}.tar.gz"
     with tempfile.TemporaryFile() as archive:
         with urllib.request.urlopen(url, timeout=120) as response:
             shutil.copyfileobj(response, archive)

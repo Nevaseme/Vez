@@ -49,6 +49,10 @@ The package is in `out/release`. To build Setup and the update helper, run `./bu
 
 [Build editor](../.github/workflows/build.yml) checks the stable Zed release on push, on a schedule and on manual runs. [Build inputs](../builder/core.py) determine whether to rebuild the editor, reuse it for packaging or skip publication. A manual run with `force` bypasses the compiler cache.
 
+[Portability checks](../.github/workflows/portable.yml) run shared tests on Windows, Linux and macOS. Linux and macOS runners also compile the editor, CLI and PDF worker. Those builds skip packaging and GUI tests.
+
+[tinymist.json](../builder/tinymist.json) records the Tinymist version and SHA-256 digests for each platform. When updating it, also update the [dependency notice](../licenses/DEPENDENCIES-NOTICE.txt).
+
 [Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.
 
 The editor changes, Setup, update helper and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Setup and the update helper](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.

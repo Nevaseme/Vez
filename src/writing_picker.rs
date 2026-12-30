@@ -106,12 +106,6 @@ pub(super) fn tools(typst: bool, ja: bool) -> (Vec<&'static str>, Vec<String>) {
     [
         ("cite", "Citations and bibliography", "引用と参考文献"),
         ("reference", "Open cited PDF", "引用した文献のPDFを開く"),
-        (
-            "chemistry",
-            "Chemistry (SMILES)",
-            "化学構造式・反応図（SMILES）",
-        ),
-        ("research", "Research tools", "研究ツール"),
         ("spell", "Check spelling", "スペルチェック"),
         ("fix", "Fix at cursor", "カーソル位置の修正候補"),
         (
@@ -145,9 +139,19 @@ pub(super) fn tools(typst: bool, ja: bool) -> (Vec<&'static str>, Vec<String>) {
             "Preview saved LaTeX or Quarto",
             "保存したLaTeX・Quarto原稿をプレビュー",
         ),
+        (
+            "chemistry",
+            "Chemistry (SMILES)",
+            "化学構造式・反応図（SMILES）",
+        ),
+        ("research", "Research tools", "研究ツール"),
     ]
     .into_iter()
-    .filter(|(mode, _, _)| typst || !matches!(*mode, "chemistry" | "research"))
+    .filter(|(mode, _, _)| {
+        // Keep the common commands first. Do not offer an unavailable helper.
+        (typst || !matches!(*mode, "chemistry" | "research"))
+            && (cfg!(windows) || matches!(*mode, "cite" | "reference" | "grid" | "recovery"))
+    })
     .map(|(mode, en, jp)| (mode, if ja { jp } else { en }.to_owned()))
     .unzip()
 }
@@ -159,11 +163,30 @@ pub(super) enum Input {
     Note,
     Selector,
     Resolution,
+    Caption,
+    Label,
+    Color,
+    Merge,
+    Doi,
+    Zotero,
 }
 
 impl Input {
     fn label(self, ja: bool) -> &'static str {
         match (self, ja) {
+            (Self::Caption, true) => "表題（空欄で削除）",
+            (Self::Caption, false) => "Table caption. Leave blank to remove.",
+            (Self::Label, true) => "表のラベル（例　tab-1）",
+            (Self::Label, false) => "Table label, e.g. tab-1",
+            (Self::Color, true) => "先頭行の色（例　#EEEEEE、空欄で解除）",
+            (Self::Color, false) => "First row color, e.g. #EEEEEE. Leave blank to clear.",
+            (Self::Merge, true) => "選択セルから結合する行数,列数（例　1,2）",
+            (Self::Merge, false) => "Rows, columns to merge from this cell, e.g. 1,2",
+            (Self::Doi, true) => "DOIまたはarXiv ID（doi.org で検索）",
+            (Self::Doi, false) => "DOI or arXiv ID to look up on doi.org",
+            (Self::Zotero, true) => "この端末のZoteroで著者名・タイトルを検索",
+            (Self::Zotero, false) => "Find a title or author in Zotero on this computer",
+
             (Self::Find, true) => "見出し・ラベルを検索（空欄で絞り込みを解除）",
             (Self::Find, false) => "Find a heading or label. Leave blank to clear the filter.",
             (Self::Folder, true) => "プロジェクト内のフォルダー（例　figures/images、空欄で直下）",
