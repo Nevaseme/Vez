@@ -63,7 +63,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.3.4";
+    internal const string AppVersion="0.3.5";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }

@@ -1,4 +1,3 @@
-        #[cfg(target_os = "windows")]
         if let Some(editor) = &editor
             && crate::typst_preview::is_typst(editor, cx)
         {

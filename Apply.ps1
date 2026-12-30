@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 $Source = (Resolve-Path -LiteralPath $Source).Path
 $basePath = $PSScriptRoot
 $build = (Resolve-Path -LiteralPath (Join-Path $basePath '.build')).Path
-if (-not $Source.StartsWith($build + '\', [StringComparison]::OrdinalIgnoreCase)) {
+$comparison = if ($env:OS -eq 'Windows_NT') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+if (-not $Source.StartsWith($build + [IO.Path]::DirectorySeparatorChar, $comparison)) {
     throw "Expected a checkout under $build"
 }
 function Read-Original([string]$Name) {
@@ -97,7 +98,10 @@ $listener = Add-At $listener '    let mut item_release_futures = Vec::new();' ($
 '@)
 Write-IfDifferent 'crates/zed/src/zed/open_listener.rs' $listener
 $manifest = Read-Original 'crates/zed/Cargo.toml'
+# Zed already has optional image and tempfile dependencies. Enable them
+# for the desktop editor without changing the upstream feature definitions.
 $deps = @'
+[target.'cfg(any(windows, unix))'.dependencies]
 lsp.workspace = true
 dap.workspace = true
 task.workspace = true
@@ -108,12 +112,12 @@ base64.workspace = true
 image.workspace = true
 tempfile.workspace = true
 resvg = { version = "=0.49.0", default-features = false, features = ["raster-images"] }
-raw-window-handle = "0.6"
 unicode-segmentation.workspace = true
 regex = { workspace = true, features = ["unicode"] }
 typst-syntax = "=0.15.1"
 '@
-$manifest = Add-At $manifest "[target.'cfg(target_os = ""windows"")'.dependencies]" ($lf + $deps)
+$manifest = Add-At $manifest "[target.'cfg(target_os = ""windows"")'.dependencies]" ($lf+'raw-window-handle = "0.6"')
+$manifest += $lf + $deps + $lf
 $main = Read-Original 'crates/zed/src/main.rs'
 # Only the update handoff overrides the normal startup preference. Keep Zed's
 # own shutdown, serialization, workspace ordering and dirty-buffer policy.
@@ -181,16 +185,13 @@ $updatedCall = @'
 '@
 $main = Replace-RestoreStep $main $call $updatedCall
 $main = Add-At $main '    let args = Args::parse();' ($lf+'    #[cfg(target_os = "windows")]'+$lf+'    let args = { let mut args = args; if args.user_data_dir.is_none() { args.user_data_dir = typst_preview::managed_profile(); } args };')
-$main = Add-At $main 'mod zed;' ($lf + '#[cfg(target_os = "windows")]' + $lf + 'mod typst_preview;')
-$main = Add-At $main '        settings::init(cx);' ('        #[cfg(target_os = "windows")]' + $lf + '        typst_preview::init_settings(cx);' + $lf + '        #[cfg(not(target_os = "windows"))]' + $lf) -Before
-$main = Add-At $main '        svg_preview::init(cx);' ($lf + '        #[cfg(target_os = "windows")]' + $lf + '        typst_preview::init(cx);')
+$main = Add-At $main 'mod zed;' ($lf + 'mod typst_preview;')
+$main = Replace-RestoreStep $main '        settings::init(cx);' '        typst_preview::init_settings(cx);'
+$main = Add-At $main '        svg_preview::init(cx);' ($lf + '        typst_preview::init(cx);')
 $toolbarName = 'crates/zed/src/zed/quick_action_bar/preview.rs'
 $toolbar = Add-At (Read-Original $toolbarName) '        let preview_target = if let Some(editor) = &editor' ((Get-Content -LiteralPath "$PSScriptRoot/src/toolbar.rs.inc" -Raw) + $lf) -Before
 # Load preview shortcuts before the user's keymap. A copied keymap must
 # remain byte-for-byte portable back to official Zed.
-$keys = 'assets/keymaps/default-windows.json'
-$stock = (Read-Original $keys).TrimEnd()
-if (!$stock.EndsWith(']') -or !$stock.Substring(0,$stock.Length-1).TrimEnd().EndsWith(',')) { throw 'Unexpected Windows keymap' }
 $previewKeys = @'
   {"context":"Workspace","bindings":{"ctrl-alt-o":"vez::OpenPdfAlternate"}},
   {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
@@ -198,7 +199,15 @@ $previewKeys = @'
   {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"ctrl-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
 ]
 '@
-Write-IfDifferent $keys ($stock.Substring(0,$stock.Length-1) + $previewKeys + $lf)
+foreach ($platform in 'windows','linux','macos') {
+    $keys = "assets/keymaps/default-$platform.json"
+    $stock = (Read-Original $keys).TrimEnd()
+    if (!$stock.EndsWith(']') -or !$stock.Substring(0,$stock.Length-1).TrimEnd().EndsWith(',')) {
+        throw "Unexpected $platform keymap"
+    }
+    $bindings = if ($platform -eq 'macos') { $previewKeys.Replace('ctrl-', 'cmd-') } else { $previewKeys }
+    Write-IfDifferent $keys ($stock.Substring(0,$stock.Length-1) + $bindings + $lf)
+}
 if (([regex]::Matches((Read-Original 'assets/settings/default.json'), '"lsp": \{')).Count -ne 1) { throw 'Unexpected language server defaults' }
 foreach ($entry in @(
     @('crates/release_channel/src/lib.rs','ReleaseChannel::Dev => "Zed Dev"','ReleaseChannel::Dev => "Vez"'),
@@ -225,7 +234,8 @@ foreach($welcome in 'crates/onboarding/src/onboarding.rs','crates/workspace/src/
     Write-IfDifferent $welcome ($body.Replace('Welcome to Zed','Welcome to Vez').Replace('Welcome back to Zed','Welcome back to Vez').Replace('Show the Zed welcome','Show the Vez welcome'))
 }
 # Use the same module list for patching, source archives and release checks.
-$modules = @(python "$PSScriptRoot/builder/core.py" modules)
+$python = if (Get-Command python -ErrorAction Ignore) { 'python' } else { 'python3' }
+$modules = @(& $python "$PSScriptRoot/builder/core.py" modules)
 if ($LASTEXITCODE -or !$modules.Count) { throw 'Could not load editor modules' }
 foreach ($rel in $modules) {
     if ($rel -cnotmatch '^crates/[a-z_]+/src/([a-z0-9_]+\.rs|chemical_names\.tsv)$') { throw "Invalid module $rel" }
@@ -237,7 +247,7 @@ Write-IfDifferent 'crates/zed/Cargo.toml' $manifest
 Write-IfDifferent 'crates/zed/RELEASE_CHANNEL' ("dev" + $lf)
 Write-IfDifferent 'crates/zed/src/main.rs' $main
 Write-IfDifferent $toolbarName $toolbar
-$mathPatch = Join-Path $PSScriptRoot 'src\markdown.patch'
+$mathPatch = Join-Path $PSScriptRoot 'src/markdown.patch'
 git -C $Source apply --check $mathPatch
 if ($LASTEXITCODE) { throw 'Upstream Markdown changed. Review src/markdown.patch before publishing.' }
 git -C $Source apply $mathPatch
@@ -447,16 +457,16 @@ Write-IfDifferent $auto $body
 $title='crates/title_bar/src/update_version.rs'
 Write-IfDifferent $title (Add-At (Read-Original $title) '        if self.is_dismissed() {' ('        if let Some(render) = cx.try_global::<auto_update::ManagedUpdates>().map(|u| u.title) { return render(cx); }'+$lf) -Before)
 $about='crates/zed/src/zed.rs'
-$body=Add-At (Read-Original $about) '            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();' ($lf+'            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);')
+$body=Add-At (Read-Original $about) '            let message: SharedString = format!("{release_channel_name} {version} {debug}").into();' ($lf+'            #[cfg(windows)]'+$lf+'            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);')
 $body=$body.Replace('Label::new(self.full_version.clone())','Label::new(format!("Zed {}", self.full_version))')
 Write-IfDifferent $about ($body.Replace('title: Some("About Zed".into()),','title: Some("About Vez".into()),'))
 $menus='crates/zed/src/zed/app_menus.rs'
 $body=(Read-Original $menus).Replace('MenuItem::action("About Zed",','MenuItem::action("About Vez",')
 $body=$body.Replace('name: "Zed".into(),','name: "Vez".into(),').Replace('"Quit Zed"','"Quit Vez"').Replace('"Hide Zed"','"Hide Vez"')
 $body=$body.Replace('"Email Us..."','"Email Zed..."')
-$pdfMenu = '                #[cfg(target_os = "windows")]' + $lf + '                MenuItem::action(ui::vez_i18n::label(if cx.try_global::<settings_ui::typst_features::Features>().is_some_and(|v| v.pdf_window) { "Open PDF in Tab…" } else { "Open PDF in Separate Window…" }), crate::typst_preview::OpenPdfAlternate),'
+$pdfMenu = '                MenuItem::action(ui::vez_i18n::label(if cx.try_global::<settings_ui::typst_features::Features>().is_some_and(|v| v.pdf_window) { "Open PDF in Tab…" } else { "Open PDF in Separate Window…" }), crate::typst_preview::OpenPdfAlternate),'
 $body=Add-At $body '                MenuItem::action("Open File...", workspace::OpenFiles),' ($lf+$pdfMenu)
-$body=Add-At $body '                MenuItem::action("Save All", workspace::SaveAll { save_intent: None }),' ($lf+'                #[cfg(target_os = "windows")]'+$lf+'                crate::typst_preview::typst_menu(),')
+$body=Add-At $body '                MenuItem::action("Save All", workspace::SaveAll { save_intent: None }),' ($lf+'                crate::typst_preview::typst_menu(),')
 # The compact menu shows only the first menu. Keep its entry and
 # expose the same action under Help when the Windows menu bar is expanded.
 $help=@'
@@ -466,8 +476,10 @@ $help=@'
 '@
 $check='                MenuItem::action("Check for Updates", auto_update::Check),'
 if (($body.Split([string[]]@($check),[StringSplitOptions]::None)).Length -ne 2) { throw 'Review upstream update menu items' }
-$manual = '                #[cfg(target_os = "windows")]' + $lf + '                crate::typst_preview::manual_menu(),'
+$manual = '                crate::typst_preview::manual_menu(),'
 $body=Add-At $body $check ($lf+$manual)
 Write-IfDifferent $menus (Add-At $body ($help.Replace([string][char]13,'')) ($lf+$manual+$lf+$check))
 Write-Host "Applied Typst and Markdown previews to $Source"
-& "$PSScriptRoot\builder\DrawIcon.ps1" -IconPath "$Source\crates\zed\resources\windows\app-icon-dev.ico" -PngPath "$Source\crates\zed\resources\app-icon-dev.png"
+if ($env:OS -eq 'Windows_NT') {
+    & "$PSScriptRoot\builder\DrawIcon.ps1" -IconPath "$Source\crates\zed\resources\windows\app-icon-dev.ico" -PngPath "$Source\crates\zed\resources\app-icon-dev.png"
+}

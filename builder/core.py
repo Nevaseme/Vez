@@ -26,7 +26,7 @@ PREVIEW_MODULES = (
     "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
+    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.

@@ -34,7 +34,7 @@ struct Target {
 struct SavedSource {
     base: PathBuf,
     options: Value,
-    file: Arc<Mutex<Option<PathBuf>>>,
+    file: Arc<smol::lock::Mutex<Option<Arc<saved_preview::Output>>>>,
 }
 
 struct RenderJob {
@@ -73,25 +73,21 @@ impl RenderJob {
             path,
         } = self;
         if let Some(saved) = saved_source {
-            let cached = saved.file.lock().ok().and_then(|v| v.clone());
-            let file = if let Some(file) = cached {
-                file
-            } else {
-                let result =
-                    run_configured("pdf", &path, &saved.base, false, &saved.options).await?;
-                let file = PathBuf::from(result.trim());
-                ensure!(
-                    file.is_absolute() && file.extension().is_some_and(|e| e == "pdf"),
-                    "Invalid saved preview"
-                );
-                if let Ok(mut target) = saved.file.lock() {
-                    *target = Some(file.clone());
+            // Requests for the same saved revision share a single compile.
+            // Release the lock before reading. The Arc keeps the file alive.
+            let file = {
+                let mut slot = saved.file.lock().await;
+                if let Some(file) = slot.as_ref() {
+                    file.clone()
+                } else {
+                    let file = saved_preview::pdf(&preview_platform::tinymist()?, &saved.base, &path, &saved.options).await?;
+                    *slot = Some(file.clone());
+                    file
                 }
-                file
             };
             return saved_page(
                 saved_pdf.context("Missing PDF worker")?,
-                file,
+                file.path.clone(),
                 index,
                 width,
                 dark,
@@ -257,6 +253,7 @@ struct CursorTarget {
 
 pub(super) struct Live {
     origin: Option<(WeakEntity<Preview>, gpui::AnyWindowHandle)>,
+    #[cfg(windows)]
     window: Option<gpui::AnyWindowHandle>,
     viewport: Bounds<Pixels>,
     dark: bool,
@@ -283,6 +280,7 @@ pub(super) struct Live {
     marker: pages::CursorMarker,
     session: Option<Session>,
     saved_source: Option<SavedSource>,
+    output: Option<Arc<saved_preview::Output>>,
     source: PathBuf,
     visible: bool,
     ready: Cell<Option<smol::channel::Sender<()>>>,
@@ -558,6 +556,7 @@ impl Live {
         Self {
             origin,
             dark: cx.global::<Features>().dark_preview,
+            #[cfg(windows)]
             window: None,
             viewport: Bounds::default(),
             scale: 1.,
@@ -582,6 +581,7 @@ impl Live {
             marker: Default::default(),
             sender,
             saved_source: None,
+            output: None,
             session,
             source,
             visible: true,
@@ -622,7 +622,10 @@ impl Live {
         self.hint = None;
         self.sheet = None;
         self.confirm = None;
-        self.window = None;
+        #[cfg(windows)]
+        {
+            self.window = None;
+        }
         self.pending = None;
         self.marker = Default::default();
         self.drag = None;
@@ -1002,6 +1005,10 @@ impl Live {
                 width,
                 revision: self.revision,
             })
+    }
+    pub(super) fn with_output(mut self, output: Option<Arc<saved_preview::Output>>) -> Self {
+        self.output = output;
+        self
     }
     pub(super) fn use_saved_source(&mut self, base: Option<(PathBuf, Value)>) {
         self.saved_source = base.map(|(base, options)| SavedSource {
@@ -2037,7 +2044,10 @@ impl Render for Live {
                     .ok();
             });
         }
-        self.window = Some(Window::window_handle(window));
+        #[cfg(windows)]
+        {
+            self.window = Some(Window::window_handle(window));
+        }
         if !self.visible {
             self.visible = true;
             self.refresh(cx);

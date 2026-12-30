@@ -307,23 +307,10 @@ namespace TypstTools {
             Assert(Manuscript.Compile(file,root,false,false)==pdf,"Cache miss");
             ButtonTests.Run(root,pdf,image);
             WritingCases(root,file,pdf);
-            var exported=Path.Combine(root,"export.pdf");
-            Program.ExportPdf(pdf,exported);
-            Program.ExportPdf(pdf,exported);
-            Assert(File.ReadAllBytes(pdf).SequenceEqual(File.ReadAllBytes(exported)),"PDF export");
-            try{Program.ExportPdf(pdf,file);throw new Exception("Allowed overwrite of source");}catch(InvalidDataException){}
             var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
             var edit=serializer.Deserialize<string[]>(Manuscript.EditablePdf(file,root,false));
             var saved=new Manuscript(file,root).SourceIndex();
             Assert(edit[0]==pdf && saved.Contains(edit[1]) && saved.Contains(Path.GetFileName(chapter)),"Editable PDF source index");
-            var page=Manuscript.Compile(file,root,false,false,2);
-            var png=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<object[]>(page);
-            Assert((int)png[1]==2&&(int)png[2]==2&&File.Exists((string)png[0]),"Paged preview");
-            using(var raster=Image.FromFile((string)png[0]))Assert(raster.Height>raster.Width,"Raster size");
-            Assert(Manuscript.Compile(file,root,false,false,2)==page,"Page cache");
-            Assert(Manuscript.Compile(file,root,false,false,1)!=page,"Different pages");
-            var fallback=Manuscript.Compile(file,root,false,false,9);
-            Assert(fallback.EndsWith(",1,2]"),"Deleted page fallback");
             var draft=Manuscript.Compile(file,root,true,false);
             Assert(File.Exists(draft)&&draft!=pdf,"Draft output");
             Assert(!Directory.GetDirectories(Program.Cache,"draft-*").Any(),"Draft cleanup");

@@ -281,11 +281,7 @@ async fn tinymist_tool(
         let report = cx
             .background_executor()
             .spawn(async move {
-                let runtime = application_dir()?
-                    .parent()
-                    .context("Missing Vez runtime")?
-                    .join("runtime");
-                compile_report::run(&executable(&runtime, "tinymist"), mode, &data).await
+                compile_report::run(&preview_platform::tinymist()?, mode, &data).await
             })
             .await?;
         show_report(mode, report, cx).await?;

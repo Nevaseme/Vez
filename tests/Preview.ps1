@@ -18,6 +18,7 @@ path = "preview.rs"
 [dependencies]
 image = {version = "0.25", default-features = false, features = ["bmp","png"]}
 anyhow = "1"
+tempfile = "3"
 base64 = "0.22"
 rayon = "1.8"
 serde_json = "1"

@@ -27,7 +27,7 @@ namespace TypstTools {
     }
     internal class OpenFileDialog:IDisposable {
         public string InitialDirectory,FileName,Filter,Title,DefaultExt;
-        public bool RestoreDirectory,OverwritePrompt,AddExtension;
+        public bool RestoreDirectory,OverwritePrompt;
         public static string Next;
         public DialogResult ShowDialog(IWin32Window owner=null){
             if(Next==null)throw new Exception("Unexpected file picker: "+Filter);

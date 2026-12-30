@@ -54,14 +54,29 @@ fn compiler_options(project: &Entity<Project>, file: &std::path::Path, cx: &App)
     json!({"fonts":options["fontPaths"],"system":options["systemFonts"],"inputs":options["inputs"]})
 }
 
-async fn run_tool(
-    kind: &str,
-    file: &std::path::Path,
+fn has_unsaved_files(
+    project: &Entity<Project>,
     root: &std::path::Path,
-    force: bool,
-) -> Result<String> {
-    run_configured(kind, file, root, force, &Value::Null).await
+    except: Option<&Entity<Buffer>>,
+    cx: &App,
+) -> bool {
+    project.read(cx).opened_buffers(cx).into_iter().any(|buffer| {
+        Some(&buffer) != except && buffer.read(cx).is_dirty()
+            && path_of(&buffer, cx).is_some_and(|path| path.starts_with(root))
+    })
 }
+
+fn writing_helper() -> Result<util::command::Command> {
+    use util::command::Stdio;
+    let exe = preview_platform::helper("TypstTools")?;
+    ensure!(exe.is_file(), "Writing tools are unavailable in this installation.");
+    let mut child = util::command::new_command(&exe);
+    child.current_dir(exe.parent().context("Missing app directory")?)
+        .kill_on_drop(true)
+        .stdout(Stdio::piped());
+    Ok(child)
+}
+
 async fn run_configured(
     kind: &str,
     file: &std::path::Path,
@@ -69,26 +84,28 @@ async fn run_configured(
     force: bool,
     compiler: &Value,
 ) -> Result<String> {
-    let exe = executable(&application_dir()?, "TypstTools");
-    ensure!(exe.is_file(), "TypstTools is missing. Reinstall Vez.");
-    let output = util::command::new_command(&exe)
-        .current_dir(exe.parent().context("Missing app directory")?)
+    use util::command::Stdio;
+    let mut child = writing_helper()?
         .env("VEZ_COMPILE_OPTIONS", compiler.to_string())
         .arg(kind)
         .arg(file)
         .arg(root)
         .arg(if force { "refresh" } else { "cached" })
-        .kill_on_drop(true)
-        .output()
-        .await?;
-    ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8(output.stdout)?
-        .trim_start_matches('\u{feff}')
-        .to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let out = child.stdout.take().context("Missing output pipe")?;
+    let err = child.stderr.take().context("Missing error pipe")?;
+    let (data, log) = smol::future::try_zip(
+        compiler::read_limited(out, 64 << 20),
+        compiler::read_limited(err, 8 << 20),
+    ).await?;
+    ensure!(child.status().await?.success(), "{}", String::from_utf8_lossy(&log).trim());
+    let mut text = String::from_utf8(data)?;
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
 }
 
 fn run_editor_tool(
@@ -112,6 +129,10 @@ fn run_editor_tool(
     let Some(path) = path_of(&buffer, cx) else {
         return;
     };
+    if kind == "export-pdf" {
+        export_saved_pdf(path, ws, window, cx);
+        return;
+    }
     let root = match workspace_root(ws.project(), &path, cx) {
         Ok(r) => r,
         Err(err) => {
@@ -281,20 +302,16 @@ writing_actions! {
 // Snapshot only on explicit requests. Helpers receive text through a pipe,
 // never on the command line. Accept a single bounded edit against its version.
 async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
-    use smol::io::{AsyncReadExt, AsyncWriteExt};
+    use smol::io::AsyncWriteExt;
     use util::command::Stdio;
-    let exe = executable(&application_dir()?, "TypstTools");
     let [pdf, png, svg] = settings_ui::typst_features::export_actions();
-    let mut child = util::command::new_command(&exe)
-        .current_dir(exe.parent().context("Missing app directory")?)
+    let mut child = writing_helper()?
         .env("VEZ_AFTER_PDF", pdf)
         .env("VEZ_AFTER_PNG", png)
         .env("VEZ_AFTER_SVG", svg)
         .arg("writing")
         .arg(mode)
-        .kill_on_drop(true)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
     let mut input = child.stdin.take().context("Missing input pipe")?;
@@ -309,18 +326,8 @@ async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
         input.flush().await?;
     }
     drop(input);
-    let mut bytes = Vec::new();
-    child
-        .stdout
-        .take()
-        .context("Missing output pipe")?
-        .take(64 * 1024 * 1024)
-        .read_to_end(&mut bytes)
-        .await?;
-    ensure!(
-        bytes.len() < 64 * 1024 * 1024,
-        "Writing tool response too large"
-    );
+    let out = child.stdout.take().context("Missing output pipe")?;
+    let bytes = compiler::read_limited(out, (64 << 20) - 1).await?;
     ensure!(child.status().await?.success(), "Writing tool failed");
     if bytes.is_empty() {
         return Ok(Value::Null);
@@ -426,13 +433,15 @@ fn sheet_paste(
     has_image: bool,
     cx: &mut Context<Editor>,
 ) -> Option<String> {
-    let cells = raw.contains(['\t', '\n', '\r']);
-    if (!cells && !has_image)
-        || raw.is_empty()
+    if raw.is_empty()
         || raw.len() > 1024 * 1024
         || editor.selections.count() != 1
         || editor.read_only(cx)
     {
+        return None;
+    }
+    let table = raw.contains(['\t', '\n', '\r']) && ui::vez_i18n::option("paste-tables");
+    if !table && !has_image {
         return None;
     }
     let buffer = editor.buffer().read(cx).as_singleton()?;
@@ -440,7 +449,7 @@ fn sheet_paste(
     if buffer.read(cx).len() > 8 * 1024 * 1024 || !figures::from_sheet() {
         return None;
     }
-    if !cells || !ui::vez_i18n::option("paste-tables") {
+    if !table {
         return has_image.then(|| raw.to_string());
     }
     let snap = editor.display_snapshot(cx);
@@ -552,13 +561,7 @@ fn writing_command(
             );
             let root = workspace_root(ws.project(), &file, cx)?;
             ensure!(
-                !ws.project()
-                    .read(cx)
-                    .opened_buffers(cx)
-                    .into_iter()
-                    .any(|b| b != buffer
-                        && b.read(cx).is_dirty()
-                        && path_of(&b, cx).is_some_and(|f| f.starts_with(&root))),
+                !has_unsaved_files(ws.project(), &root, Some(&buffer), cx),
                 "Save changes in other Typst files first."
             );
             let options =
@@ -1127,10 +1130,50 @@ fn tools_init(cx: &mut App) {
 }
 
 enum PrintedOutput {
-    Pdf(PathBuf, String),
-    Page(PathBuf, u32, u32),
+    Pdf(PathBuf, String, Option<Arc<saved_preview::Output>>),
+    Page(Arc<saved_preview::Output>, u32, u32),
 }
-struct PrintedPage(PathBuf);
+
+impl PrintedOutput {
+    async fn render(
+        mode: Mode,
+        path: &std::path::Path,
+        root: &std::path::Path,
+        options: &Value,
+        force: bool,
+        page: u32,
+        cache: &mut Option<Box<saved_preview::PageCache>>,
+    ) -> Result<Self> {
+        match mode {
+            Mode::Page => {
+                let output = cache.get_or_insert_with(Default::default)
+                    .page(&preview_platform::tinymist()?, root, path, options, page, force).await?;
+                let (number, total) = output.page.context("Missing page number")?;
+                Ok(Self::Page(output, number, total))
+            }
+            Mode::Pdf => {
+                let output = saved_preview::pdf(&preview_platform::tinymist()?, root, path, options).await?;
+                Ok(Self::Pdf(output.path.clone(), String::new(), Some(output)))
+            }
+            Mode::Draft | Mode::Edit => {
+                // Draft rewrites images. Edit also checks the dependency
+                // fingerprint when mapping a PDF selection back to source.
+                let kind = if mode == Mode::Edit { "edit-pdf" } else { "draft" };
+                let result = run_configured(kind, path, root, force, options).await?;
+                let (file, stamp): (PathBuf, String) = if mode == Mode::Edit {
+                    serde_json::from_str(&result)?
+                } else {
+                    (PathBuf::from(result.trim()), String::new())
+                };
+                ensure!(file.is_absolute() && file.extension().is_some_and(|t| t == "pdf"), "Invalid PDF output");
+                Ok(Self::Pdf(file, stamp, None))
+            }
+            Mode::Live => anyhow::bail!("Live preview uses the language server"),
+        }
+    }
+}
+
+struct PrintedPage(Arc<saved_preview::Output>);
 impl Render for PrintedPage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -1140,7 +1183,7 @@ impl Render for PrintedPage {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .child(gpui::img(self.0.clone()).w_full().h_auto())
+            .child(gpui::img(self.0.path.clone()).w_full().h_auto())
     }
 }
 
@@ -1182,6 +1225,7 @@ impl Render for Floating {
 
 impl Preview {
     fn clear_page(&mut self, cx: &mut App) {
+        self.page_cache = None;
         self.raster = None;
         if let Some(handle) = self.floating {
             handle
@@ -1192,7 +1236,7 @@ impl Preview {
                 .ok();
         }
     }
-    fn mount_page(&mut self, file: PathBuf, index: u32, total: u32, cx: &mut Context<Self>) {
+    fn mount_page(&mut self, file: Arc<saved_preview::Output>, index: u32, total: u32, cx: &mut Context<Self>) {
         self.page = index;
         self.pages = total;
         let page = cx.new(|_| PrintedPage(file));
@@ -1857,61 +1901,18 @@ impl Preview {
         };
         let mode = self.mode;
         let page = self.page;
-        let kind = match mode {
-            Mode::Edit => "edit-pdf".to_owned(),
-            Mode::Draft => "draft".to_owned(),
-            Mode::Page => format!("page-{page}"),
-            _ => "pdf".to_owned(),
-        };
+        let mut cache = self.page_cache.take();
         self.pdf_note = Some("Compiling saved files…".into());
         let owner = Window::window_handle(win);
-        let compiler = compiler_options(&self.project, &path, cx);
+        let options = compiler_options(&self.project, &path, cx);
+        let job = cx.background_executor().spawn(async move {
+            let result = PrintedOutput::render(
+                mode, &path, &root, &options, force, page, &mut cache,
+            ).await;
+            (path, root, result, cache)
+        });
         self.pdf_job = Some(cx.spawn_in(win, async move |this, cx| {
-            let result = run_configured(&kind, &path, &root, force, &compiler).await;
-            let skip = this
-                .update_in(cx, |p, win, cx| {
-                    if p.mode == Mode::Live {
-                        return true;
-                    }
-                    if p.pdf_pending
-                        || p.mode != mode
-                        || p.page != page
-                        || path_of(&p.root, cx).as_ref() != Some(&path)
-                    {
-                        p.pdf_pending = false;
-                        p.pdf_job = None;
-                        p.compile_pdf(win, true, cx);
-                        return true;
-                    }
-                    false
-                })
-                .unwrap_or(true);
-            if skip {
-                return;
-            }
-            let result = result.and_then(|out| {
-                if mode == Mode::Page {
-                    let (file, index, total): (PathBuf, u32, u32) = serde_json::from_str(&out)?;
-                    ensure!(
-                        file.is_absolute()
-                            && file.extension().is_some_and(|t| t == "png")
-                            && index > 0
-                            && index <= total,
-                        "Invalid preview page"
-                    );
-                    return Ok(PrintedOutput::Page(file, index, total));
-                }
-                let (file, stamp): (PathBuf, String) = if mode == Mode::Edit {
-                    serde_json::from_str(&out)?
-                } else {
-                    (PathBuf::from(out.trim()), String::new())
-                };
-                ensure!(
-                    file.is_absolute() && file.extension().is_some_and(|t| t == "pdf"),
-                    "Invalid PDF output"
-                );
-                Ok(PrintedOutput::Pdf(file, stamp))
-            });
+            let (path, root, result, cache) = job.await;
             this.update_in(cx, |p, win, cx| {
                 p.pdf_job = None;
                 if p.mode == Mode::Live {
@@ -1926,6 +1927,7 @@ impl Preview {
                     p.compile_pdf(win, true, cx);
                     return;
                 }
+                p.page_cache = cache;
                 match result {
                     Ok(PrintedOutput::Page(file, index, total)) => {
                         p.failed = false;
@@ -1933,7 +1935,7 @@ impl Preview {
                         p.pdf_note =
                             Some("Low RAM · save to update · Live restores Tinymist".into());
                     }
-                    Ok(PrintedOutput::Pdf(file, stamp)) => {
+                    Ok(PrintedOutput::Pdf(file, stamp, artifact)) => {
                         p.failed = false;
                         let (tx, rx) = smol::channel::bounded(2);
                         let origin = (cx.weak_entity(), owner);
@@ -1947,7 +1949,7 @@ impl Preview {
                                 Some(origin),
                                 (mode == Mode::Edit).then_some(tx),
                                 cx,
-                            )
+                            ).with_output(artifact)
                         });
                         if let Some(pos) = p.position(cx) {
                             view.update(cx, |v, _| v.restore(pos));
@@ -2058,46 +2060,4 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
         }
     });
     cx.global_mut::<DraftTimers>().0.insert(path, task);
-}
-
-fn export_saved_file(
-    file: PathBuf,
-    ws: &mut Workspace,
-    win: &mut Window,
-    cx: &mut Context<Workspace>,
-) {
-    if !ui::vez_i18n::option("context-export") {
-        return;
-    }
-    let root = match workspace_root(ws.project(), &file, cx) {
-        Ok(root) => root,
-        Err(err) => {
-            ws.show_error(err, cx);
-            return;
-        }
-    };
-    let dirty = ws
-        .project()
-        .read(cx)
-        .opened_buffers(cx)
-        .into_iter()
-        .any(|b| b.read(cx).is_dirty() && path_of(&b, cx).is_some_and(|p| p.starts_with(&root)));
-    let data = json!({"file":file,"root":root,"dirty":dirty,"text":"","japanese":ui::vez_i18n::enabled(),"compiler":compiler_options(ws.project(),&file,cx)});
-    cx.spawn_in(win, async move |ws, cx| {
-        match writing_request("saved-export", data).await {
-            Ok(reply) => {
-                if let Some(pdf) = reply["pdf"].as_str() {
-                    ws.update_in(cx, |ws, win, cx| {
-                        let separate = cx.global::<Features>().pdf_window;
-                        ReadingTab::open(ws, PathBuf::from(pdf), separate, win, cx)
-                    })
-                    .ok();
-                }
-            }
-            Err(e) => {
-                ws.update(cx, |ws, cx| ws.show_error(e, cx)).ok();
-            }
-        }
-    })
-    .detach();
 }

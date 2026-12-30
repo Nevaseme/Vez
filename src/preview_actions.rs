@@ -199,21 +199,11 @@ impl Preview {
                     "Document changed. Try saving again."
                 );
                 let target = dest.clone();
-                cx.background_spawn(async move { preview_root::write_pdf(&target, &bytes) })
-                    .await?;
-                let answer = writing_request("after-pdf", json!({"file":dest})).await?;
-                if answer["pdf"].is_string() {
-                    window
-                        .update(cx, |_, win, cx| {
-                            workspace
-                                .update(cx, |ws, cx| {
-                                    let separate = cx.global::<Features>().pdf_window;
-                                    ReadingTab::open(ws, dest, separate, win, cx);
-                                })
-                                .ok();
-                        })
-                        .ok();
-                }
+                cx.background_spawn(
+                    async move { preview_root::write_pdf(&target, bytes.as_slice()) },
+                )
+                .await?;
+                after_pdf_export(dest, window, workspace, cx).await?;
                 anyhow::Ok(())
             }
             .await;
@@ -231,4 +221,137 @@ impl Preview {
         })
         .detach();
     }
+}
+
+fn export_saved_file(
+    file: PathBuf,
+    ws: &mut Workspace,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    if ui::vez_i18n::option("context-export") {
+        export_saved_pdf(file, ws, win, cx);
+    }
+}
+
+fn export_saved_pdf(
+    file: PathBuf,
+    ws: &mut Workspace,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let root = match workspace_root(ws.project(), &file, cx) {
+        Ok(root) => root,
+        Err(err) => {
+            ws.show_error(err, cx);
+            return;
+        }
+    };
+    let dirty = has_unsaved_files(ws.project(), &root, None, cx);
+    let japanese = ui::vez_i18n::enabled();
+    let confirm = dirty.then(|| {
+        win.prompt(
+            gpui::PromptLevel::Info,
+            if japanese {
+                "保存済みの原稿からPDFを書き出しますか？"
+            } else {
+                "Export the last saved version?"
+            },
+            Some(if japanese {
+                "未保存の変更は含まれません。"
+            } else {
+                "The PDF won't include unsaved changes."
+            }),
+            &if japanese {
+                ["書き出す", "キャンセル"]
+            } else {
+                ["Export", "Cancel"]
+            },
+            cx,
+        )
+    });
+    let window = Window::window_handle(win);
+    let options = compiler_options(ws.project(), &file, cx);
+    cx.spawn(async move |ws, cx| {
+        let result: Result<()> = async {
+            if let Some(answer) = confirm
+                && answer.await.ok() != Some(0)
+            {
+                return Ok(());
+            }
+            let folder = file.parent().context("Missing source directory")?;
+            let dialog = cx.update(|cx| {
+                cx.prompt_for_new_path(
+                    folder,
+                    file.with_extension("pdf")
+                        .file_name()
+                        .and_then(|s| s.to_str()),
+                )
+            });
+            let Some(dest) = dialog.await?? else {
+                return Ok(());
+            };
+            ensure!(
+                dest.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf")),
+                "Use a .pdf filename."
+            );
+            let target = dest.clone();
+            cx.background_spawn(async move {
+                let binary = preview_platform::tinymist()?;
+                let pdf = saved_preview::pdf(&binary, &root, &file, &options).await?;
+                preview_root::write_pdf(&target, std::fs::File::open(&pdf.path)?)
+            })
+            .await?;
+            after_pdf_export(dest, window, ws.clone(), cx).await
+        }
+        .await;
+        if let Err(err) = result {
+            ws.update(cx, |ws, cx| ws.show_error(err, cx)).ok();
+        }
+    })
+    .detach();
+}
+
+async fn after_pdf_export(
+    dest: PathBuf,
+    window: gpui::AnyWindowHandle,
+    workspace: WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<()> {
+    match settings_ui::typst_features::export_actions()[0] {
+        "system" => return Ok(cx.update(|cx| cx.open_with_system(&dest))),
+        "ask" => {
+            let answer = window.update(cx, |_, win, cx| {
+                let japanese = ui::vez_i18n::enabled();
+                win.prompt(
+                    gpui::PromptLevel::Info,
+                    if japanese {
+                        "書き出したPDFをVezで開きますか？"
+                    } else {
+                        "Open the exported PDF in Vez?"
+                    },
+                    None,
+                    &if japanese {
+                        ["開く", "閉じる"]
+                    } else {
+                        ["Open", "Close"]
+                    },
+                    cx,
+                )
+            })?;
+            if answer.await.ok() != Some(0) {
+                return Ok(());
+            }
+        }
+        "vez" => {}
+        _ => return Ok(()),
+    }
+    window.update(cx, |_, win, cx| {
+        workspace.update(cx, |ws, cx| {
+            let separate = cx.global::<Features>().pdf_window;
+            ReadingTab::open(ws, dest, separate, win, cx);
+        })
+    })??;
+    Ok(())
 }

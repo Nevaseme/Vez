@@ -435,10 +435,13 @@ impl PdfSurface {
         let data = json!({"stamp":self.stamp,"position":v.position().encode(),"notes":v.notes(),"owner":self.owner_id,"embedded":self.embedded_pages});
         let result: Result<()> = (|| {
             std::fs::create_dir_all(file.parent().context("Missing reader directory")?)?;
-            let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::write(&tmp, serde_json::to_vec(&data)?)?;
-            std::fs::rename(tmp, file)?;
-            Ok(())
+            preview_root::replace_file(&file, |out| {
+                use std::io::Write;
+                let mut writer = std::io::BufWriter::new(out);
+                serde_json::to_writer(&mut writer, &data)?;
+                writer.flush()?;
+                Ok(())
+            })
         })();
         result.log_err();
     }

@@ -23,19 +23,81 @@ actions!(
 
 static HANDOFF: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn handoff() -> bool {
+// One timer per editor process, never one per window or preview. Only a
+// managed installation can opt in. The updater rechecks consent and the lock.
+pub(super) fn schedule_updates(cx: &mut App) {
+    let integrated = preview_platform::integrated_slot();
+    if integrated.is_none()
+        && std::env::var_os("ZED_TYPST_MANAGED").as_deref() != Some(std::ffi::OsStr::new("1"))
+    {
+        return;
+    }
+    let (Ok(exe), Some(local)) = (std::env::current_exe(), std::env::var_os("LOCALAPPDATA")) else {
+        return;
+    };
+    let root = PathBuf::from(local).join("ZedTypst");
+    let programs = preview_platform::program_dir(&root);
+    let Some(slot) = integrated
+        .as_deref()
+        .or_else(|| exe.parent().and_then(|p| p.parent()))
+    else {
+        return;
+    };
+    if !slot.parent().is_some_and(|p| {
+        p.as_os_str()
+            .eq_ignore_ascii_case(programs.join("versions").as_os_str())
+    }) || !slot
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return;
+    }
+    let manager = programs.join("Zed-Typst-Manager.exe");
+    init(&root, &manager, slot, integrated.is_some(), cx);
+    if integrated.is_some() {
+        let path = manager.clone();
+        let base = root.clone();
+        cx.on_app_quit(move |_| {
+            let base = base.clone();
+            let path = path.clone();
+            async move {
+                if base.join("pending").is_file() && !handoff() {
+                    util::command::new_command(path)
+                        .current_dir(base)
+                        .arg("--finish")
+                        .spawn()
+                        .log_err();
+                }
+            }
+        })
+        .detach();
+    }
+    cx.spawn(async move |cx| {
+        let mut first = true;
+        loop {
+            let base = root.clone();
+            let delay = cx
+                .background_executor()
+                .spawn(async move { update_schedule::delay(&base, first) })
+                .await;
+            first = false;
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            if !manager.is_file() {
+                break;
+            }
+            if let Some(task) = cx.update(automatic) {
+                task.await;
+            }
+        }
+    })
+    .detach();
+}
+
+fn handoff() -> bool {
     HANDOFF.load(Ordering::Acquire)
-}
-
-const HOME: &str = "https://github.com/Nevaseme/Vez";
-
-pub(super) fn open_manual(page: &str, cx: &mut App) {
-    cx.open_url(&manual_url(page, ui::vez_i18n::enabled()));
-}
-
-fn manual_url(page: &str, japanese: bool) -> String {
-    let suffix = if japanese { ".ja" } else { "" };
-    format!("{HOME}/blob/main/docs/{page}{suffix}.md")
 }
 
 const SETUP: &str = "https://github.com/Nevaseme/Vez/releases/latest/download/Vez-Setup.exe";
@@ -202,7 +264,7 @@ pub(crate) fn about(cx: &App) -> Option<SharedString> {
     Some(i.version.clone().into())
 }
 
-pub(super) fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx: &mut App) {
+fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx: &mut App) {
     let running = slot.file_name().unwrap().to_string_lossy().into_owned();
     let mut app = Installation {
         root: root.into(),
@@ -271,7 +333,7 @@ fn check(_window: &mut Window, cx: &mut App) {
     run("probe", cx);
 }
 
-pub(super) fn automatic(cx: &mut App) -> Option<Task<()>> {
+fn automatic(cx: &mut App) -> Option<Task<()>> {
     let i = cx.global::<Installation>();
     if i.state["tabs"] != true {
         return None;

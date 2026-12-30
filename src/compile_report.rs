@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Run the bundled compiler only on request. Output belongs to a fresh
 //! temporary directory, never to the project's own target directory.
+use super::compiler::{self, read_limited};
 use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,7 +10,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
     path::Path,
-    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -123,13 +123,6 @@ fn timings(trace: &[u8], ja: bool) -> Option<String> {
     Some(report)
 }
 
-async fn read_limited(pipe: impl smol::io::AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>> {
-    let mut data = Vec::new();
-    pipe.take(limit + 1).read_to_end(&mut data).await?;
-    ensure!(data.len() as u64 <= limit, "Tinymist report is too large");
-    Ok(data)
-}
-
 pub(super) async fn run(binary: &Path, mode: &str, data: &Value) -> Result<String> {
     let ja = data["japanese"] == true;
     let root = data["root"].as_str().context("Missing project root")?;
@@ -153,44 +146,11 @@ pub(super) async fn run(binary: &Path, mode: &str, data: &Value) -> Result<Strin
         }
     );
     let dir = tempfile::tempdir()?;
-    let mut cmd = smol::process::Command::new(binary);
-    #[cfg(windows)]
-    {
-        use smol::process::windows::CommandExt as _;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    let mut cmd = compiler::command(binary);
     match mode {
         "tm-profile" => {
             cmd.args(["trace-lsp", "--rpc-kind", "http"]);
-            let options = &data["compiler"];
-            if options["system"] == false {
-                cmd.arg("--ignore-system-fonts");
-            }
-            if let Some(fonts) = options["fonts"].as_array() {
-                for path in fonts
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    let path = Path::new(root).join(path.replace("$root", root));
-                    #[cfg(windows)]
-                    {
-                        use std::path::{Component, Prefix};
-                        ensure!(
-                            matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)|Prefix::VerbatimDisk(_))),
-                            "Select a local font directory"
-                        );
-                    }
-                    cmd.arg("--font-path").arg(path);
-                }
-            }
-            if let Some(inputs) = options["inputs"].as_object() {
-                for (key, value) in inputs {
-                    ensure!(!key.contains('='), "Invalid input name");
-                    let value = value.as_str().context("Tinymist inputs must be strings")?;
-                    cmd.arg("--input").arg(format!("{key}={value}"));
-                }
-            }
+            compiler::options(&mut cmd, Path::new(root), &data["compiler"])?;
         }
         "tm-test" => {
             cmd.args(["test", "--coverage", "--print-coverage", "full"]);
@@ -206,10 +166,6 @@ pub(super) async fn run(binary: &Path, mode: &str, data: &Value) -> Result<Strin
         .arg(root)
         .arg(file)
         .current_dir(dir.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
         .spawn()?;
     let out = child.stdout.take().context("Missing compiler output")?;
     let err = child

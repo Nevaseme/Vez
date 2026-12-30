@@ -69,7 +69,7 @@ namespace TypstTools {
             // fingerprint. Re-read after compilation, including cache hits.
             var doc=new Manuscript(file,root);
             var before=doc.Fingerprint();
-            var pdf=doc.Compile(force,0);
+            var pdf=doc.Compile(force);
             Program.Check(before==new Manuscript(file,root).Fingerprint(),
                 "コンパイル中に原稿が変わりました。再読み込みしてください。");
             return new JavaScriptSerializer().Serialize(new object[]{pdf,before});
@@ -303,33 +303,27 @@ namespace TypstTools {
                 File.Copy(path,Mirror(path,directory));
             }
         }
-        static string Rendered(string output,int page){
-            if(page==0)return output;
-            int total=Int32.Parse(Path.GetFileNameWithoutExtension(output).Split('-').Last(),CultureInfo.InvariantCulture);
-            Program.Check(total>=page,"ページ番号が不正です。");
-            return new JavaScriptSerializer().Serialize(new object[]{output,page,total});
-        }
         internal static string Runtime {get{return Path.GetFullPath(Path.Combine(Program.ToolDir,@"..\runtime\tinymist.exe"));}}
-        internal static string Compile(string file,string root,bool draft,bool force,int page=0){
-            return new Manuscript(file,root,draft?Purpose.Draft:Purpose.Document).Compile(force,page);
+        internal static string Compile(string file,string root,bool draft,bool force){
+            return new Manuscript(file,root,draft?Purpose.Draft:Purpose.Document).Compile(force);
         }
-        string Compile(bool force,int page){
+        string Compile(bool force){
             string file=source,root=this.root;
             bool draft=purpose==Purpose.Draft;
             string runtime=Runtime;
             Program.Check(File.Exists(runtime),"同梱の Tinymist が見つかりません。");
             string version=new FileInfo(runtime).LastWriteTimeUtc.Ticks.ToString();
             string options=Compilation.Arguments(root);
-            string prefix=Program.Hash(options+"\n"+root+"\n"+file+"\n"+version+"\n"+draft+"\n"+page+"\n"+stamp)+"-";
+            string prefix=Program.Hash(options+"\n"+root+"\n"+file+"\n"+version+"\n"+draft+"\n0\n"+stamp)+"-";
             string store=Directory.CreateDirectory(Program.Cache).FullName;
             try{Cleanup(store);}catch(IOException){}catch(UnauthorizedAccessException){}
             if(!force&&safeCache){
-                var cached=new DirectoryInfo(store).GetFiles(prefix+(page>0?"*.png":"*.pdf")).Where(f=>f.Length>0)
+                var cached=new DirectoryInfo(store).GetFiles(prefix+"*.pdf").Where(f=>f.Length>0)
                     .OrderByDescending(f=>f.LastWriteTimeUtc).FirstOrDefault();
-                if(cached!=null)return Rendered(cached.FullName,page);
+                if(cached!=null)return cached.FullName;
             }
             string nonce=Guid.NewGuid().ToString("N");
-            string work=Path.Combine(store,"draft-"+nonce),part=Path.Combine(store,"pending-"+nonce+(page>0?"-{p}-{t}.png":".pdf"));
+            string work=Path.Combine(store,"draft-"+nonce),part=Path.Combine(store,"pending-"+nonce+".pdf");
             string output=Path.Combine(store,prefix+nonce+".pdf");
             try{
                 if(draft){
@@ -337,8 +331,7 @@ namespace TypstTools {
                     WriteDraft(work);
                     root=work;file=Mirror(file,work);
                 }
-                string pages=page>0?"--ppi 132 --pages "+page+" ":"";
-                var cmd=new ProcessStartInfo(runtime,"compile"+options+" "+pages+"--root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+Program.QuoteArg(part)){
+                var cmd=new ProcessStartInfo(runtime,"compile"+options+" --root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+Program.QuoteArg(part)){
                     WorkingDirectory=Path.GetDirectoryName(runtime),UseShellExecute=false,CreateNoWindow=true,
                     RedirectStandardError=true,RedirectStandardOutput=true,StandardErrorEncoding=Encoding.UTF8};
                 using(var child=Process.Start(cmd)){
@@ -349,18 +342,11 @@ namespace TypstTools {
                     }
                     stdout.GetAwaiter().GetResult();
                     string message=error.GetAwaiter().GetResult().Replace(work,this.root).Trim();
-                    if(page>0&&child.ExitCode==0){
-                        string path=Directory.GetFiles(store,"pending-"+nonce+"-*.png").SingleOrDefault();
-                        if(path==null&&page>1)return Compile(file,root,false,force,1);
-                        Program.Check(path!=null,"ページを描画できませんでした。");
-                        part=path;
-                        output=Path.Combine(store,prefix+nonce+"-"+Path.GetFileName(path).Split('-').Last());
-                    }
                     Program.Check(child.ExitCode==0&&File.Exists(part)&&new FileInfo(part).Length>0,
                         message.Length==0?"PDF の生成に失敗しました。":message.Substring(0,Math.Min(2048,message.Length)));
                 }
                 File.Move(part,output);
-                return Rendered(output,page);
+                return output;
             }finally{
                 if(File.Exists(part))File.Delete(part);
                 if(draft&&Directory.Exists(work)){

@@ -27,16 +27,63 @@ pub(super) fn target(base: &Path, parent: &Path, raw: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-fn includes(node: &SyntaxNode, base: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) {
-    if let Some(include) = node.cast::<ast::ModuleInclude>()
-        && let ast::Expr::Str(s) = include.source()
-        && let Some(p) = target(base, dir, &s.get())
+// Include aliases and calls through the standard library. A word in prose
+// is harmless, so only reject identifiers when checking the syntax tree.
+const EXTERNAL: &[&str] = &[
+    "image",
+    "read",
+    "csv",
+    "json",
+    "toml",
+    "yaml",
+    "xml",
+    "cbor",
+    "bibliography",
+    "datetime",
+    "eval",
+    "plugin",
+    "sys",
+    "std",
+];
+
+pub(super) fn static_sources(
+    text: &str,
+    base: &Path,
+    dir: &Path,
+    out: &mut BTreeSet<PathBuf>,
+) -> bool {
+    // Ordinary prose and math need no syntax tree, even for a long document.
+    if !text.contains(['#', '$'])
+        || !(text.contains("include")
+            || text.contains("import")
+            || EXTERNAL.iter().any(|&name| text.contains(name)))
     {
-        out.insert(p);
+        return true;
+    }
+    includes(&typst_syntax::parse(text), base, dir, out)
+}
+
+// Keep collecting literal edges for root discovery even if reuse is unsafe.
+fn includes(node: &SyntaxNode, base: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> bool {
+    use typst_syntax::SyntaxKind as K;
+    let mut known = match node.kind() {
+        K::ModuleImport | K::Error => false,
+        K::Ident | K::MathIdent => !EXTERNAL.contains(&node.leaf_text().as_str()),
+        _ => true,
+    };
+    if let Some(include) = node.cast::<ast::ModuleInclude>() {
+        if let ast::Expr::Str(s) = include.source()
+            && let Some(p) = target(base, dir, &s.get())
+        {
+            out.insert(p);
+        } else {
+            known = false;
+        }
     }
     for child in node.children() {
-        includes(child, base, dir, out)
+        known &= includes(child, base, dir, out);
     }
+    known
 }
 
 type Parents = BTreeMap<PathBuf, Vec<PathBuf>>;
@@ -137,7 +184,7 @@ pub fn discover<T: ToString>(
 }
 
 pub fn plain(base: &Path, path: &Path) -> bool {
-    if !path.starts_with(base) {
+    if !path.starts_with(base) || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
     for part in path.ancestors() {
@@ -158,31 +205,33 @@ pub fn plain(base: &Path, path: &Path) -> bool {
     false
 }
 
-// Windows' Save dialog confirms replacement. Commit the complete export in
-// the selected directory so a failed export leaves the previous PDF intact.
-pub fn write_pdf(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+// Commit in the destination directory. A short read, full disk or locked
+// destination must leave the user's previous file intact.
+pub fn replace_file(
+    dest: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))?;
+    write(tmp.as_file_mut())?;
+    tmp.persist(dest)?;
+    Ok(())
+}
+
+pub fn write_pdf(dest: &Path, mut source: impl Read) -> anyhow::Result<()> {
     use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut signature = [0; 5];
+    source.read_exact(&mut signature)?;
     anyhow::ensure!(
         dest.extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("pdf"))
-            && bytes.starts_with(b"%PDF-"),
+            && &signature == b"%PDF-",
         "Invalid PDF export"
     );
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    let tmp = dest.with_file_name(format!(
-        ".typst-{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut f = std::fs::File::create_new(&tmp)?;
-    let result = f.write_all(bytes);
-    drop(f);
-    let result = result.and_then(|_| std::fs::rename(&tmp, dest));
-    if result.is_err() {
-        let _ = std::fs::remove_file(tmp);
-    }
-    Ok(result?)
+    replace_file(dest, |out| {
+        out.write_all(&signature)?;
+        std::io::copy(&mut source, out)?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -251,10 +300,14 @@ mod tests {
         std::fs::remove_file(large).unwrap();
         let out = dir.join("出力.pdf");
         std::fs::write(&out, b"old").unwrap();
-        assert!(write_pdf(&out, b"incomplete").is_err());
+        let count = || std::fs::read_dir(out.parent().unwrap()).unwrap().count();
+        let before = count();
+        assert!(replace_file(&out, |_| anyhow::bail!("interrupted")).is_err());
+        assert_eq!(count(), before);
+        assert!(write_pdf(&out, &b"incomplete"[..]).is_err());
         assert_eq!(std::fs::read(&out).unwrap(), b"old");
-        assert!(write_pdf(&chapter, b"%PDF-1.7").is_err());
-        write_pdf(&out, b"%PDF-1.7 test").unwrap();
+        assert!(write_pdf(&chapter, &b"%PDF-1.7"[..]).is_err());
+        write_pdf(&out, &b"%PDF-1.7 test"[..]).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
         for file in [chapter, root, out] {
             std::fs::remove_file(file).unwrap()

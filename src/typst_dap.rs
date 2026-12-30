@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{application_dir, path_of, source, workspace_root};
+use super::{path_of, source, workspace_root};
 use anyhow::{Context as _, Result, ensure};
 use dap::{
     DapRegistry, StartDebuggingRequestArguments,
@@ -58,11 +58,7 @@ impl DebugAdapter for Tinymist {
         if !configuration["root"].is_string() {
             configuration["root"] = json!(delegate.worktree_root_path());
         }
-        let runtime = application_dir()?
-            .parent()
-            .context("Missing Vez runtime")?
-            .join("runtime");
-        let binary = super::executable(&runtime, "tinymist");
+        let binary = super::preview_platform::tinymist()?;
         ensure!(binary.is_file(), "Tinymist is missing");
         Ok(DebugAdapterBinary {
             command: Some(binary.to_string_lossy().into_owned()),

@@ -168,7 +168,7 @@ impl PdfSession {
             self.current(p, cx)?;
             p.workspace.upgrade().context("Workspace closed")
         })??;
-        let index = run_tool("pdf-sources", &self.path, &self.root, false).await?;
+        let index = run_configured("pdf-sources", &self.path, &self.root, false, &Value::Null).await?;
         let (stamp, files): (String, Vec<PathBuf>) = serde_json::from_str(&index)?;
         ensure!(
             stamp == self.stamp,

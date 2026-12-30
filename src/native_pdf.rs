@@ -92,7 +92,7 @@ impl PdfWorker {
     }
     fn start(path: &std::path::Path) -> Result<util::command::Child> {
         use util::command::Stdio;
-        let exe = executable(&application_dir()?, "vez-pdf");
+        let exe = preview_platform::helper("vez-pdf")?;
         Ok(util::command::new_command(&exe)
             .current_dir(exe.parent().context("No app folder")?)
             .arg("pdf-worker")
@@ -115,7 +115,7 @@ impl PdfWorker {
     ) -> Result<PdfReply> {
         use smol::io::{AsyncReadExt, AsyncWriteExt};
         let writer = child.stdin.as_mut().context("Missing PDF input")?;
-        let mut header = [0u8; 9];
+        let mut header = [0u8; 17];
         // Empty searches are never sent by Find. An empty payload selects
         // the bounded, one-pass blank-page check instead of a text search.
         header[0] = match query {
@@ -132,16 +132,16 @@ impl PdfWorker {
             Some(_) => 1,
         };
         header[1..5].copy_from_slice(&u32::try_from(index)?.to_le_bytes());
-        header[5..].copy_from_slice(&width.to_le_bytes());
-        writer.write_all(&header).await?;
-        if let Some(range) = &rows {
-            writer
-                .write_all(&u32::try_from(range.start)?.to_le_bytes())
-                .await?;
-            writer
-                .write_all(&u32::try_from(range.end)?.to_le_bytes())
-                .await?;
-        }
+        header[5..9].copy_from_slice(&width.to_le_bytes());
+        let len = if let Some(range) = &rows {
+            ensure!(query.is_none() && range.start < range.end, "Invalid PDF strip");
+            header[9..13].copy_from_slice(&u32::try_from(range.start)?.to_le_bytes());
+            header[13..].copy_from_slice(&u32::try_from(range.end)?.to_le_bytes());
+            17
+        } else {
+            9
+        };
+        writer.write_all(&header[..len]).await?;
         for bytes in input.into_iter().chain(query.filter(|q| !q.is_empty())) {
             writer
                 .write_all(&u32::try_from(bytes.len())?.to_le_bytes())

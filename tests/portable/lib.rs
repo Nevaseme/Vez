@@ -2,6 +2,14 @@
 #![cfg(test)]
 #![allow(dead_code)]
 
+#[path = "../../src/chemistry.rs"]
+mod chemistry;
+#[path = "../../src/compiler.rs"]
+mod compiler;
+#[path = "../../src/preview_root.rs"]
+mod preview_root;
+#[path = "../../src/saved_preview.rs"]
+mod saved_preview;
 #[path = "../../src/compile_report.rs"]
 mod compile_report;
 #[path = "../../src/document_report.rs"]

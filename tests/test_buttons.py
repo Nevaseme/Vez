@@ -144,7 +144,9 @@ class Buttons(unittest.TestCase):
     def test_flush_before_dropping_tool_pipe(self):
         code = src("typst_tools.rs").split("input.write_all(&encoded).await?", 1)[1]
         self.assertIn("input.flush().await?", code.split("drop(input);", 1)[0])
-        self.assertLess(code.index("drop(input);"), code.index(".read_to_end("))
+        read_reply = code.index("compiler::read_limited(out,")
+        self.assertLess(code.index("drop(input);"), read_reply)
+        self.assertLess(read_reply, code.index("child.status().await?"))
 
 
 if __name__ == "__main__":

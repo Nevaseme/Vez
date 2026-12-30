@@ -75,16 +75,6 @@ namespace TypstTools {
             }
         }
 
-        internal static void ExportPdf(string pdf,string destination){
-            Check(String.Equals(Path.GetExtension(destination),".pdf",StringComparison.OrdinalIgnoreCase),
-                "拡張子は .pdf にしてください。");
-            string pending=Path.Combine(Path.GetDirectoryName(destination),".zed-typst-"+Guid.NewGuid().ToString("N")+".tmp");
-            try{
-                File.Copy(pdf,pending,false);
-                if(File.Exists(destination))File.Replace(pending,destination,null);
-                else File.Move(pending,destination);
-            }finally{if(File.Exists(pending))File.Delete(pending);}
-        }
         [STAThread]
         static int Main(string[] args){
             bool interactive=false;
@@ -100,11 +90,8 @@ namespace TypstTools {
                 CheckPath(root,file);
                 Check(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase),"Typst source required");
                 string result;
-                int page;
-                if(mode.StartsWith("page-",StringComparison.Ordinal)&&Int32.TryParse(mode.Substring(5),out page)&&page>0){
-                    result=Manuscript.Compile(file,root,false,args[3]=="refresh",page);
-                }else if(mode=="pdf"||mode=="draft"){
-                    result=Manuscript.Compile(file,root,mode=="draft",args[3]=="refresh");
+                if(mode=="draft"){
+                    result=Manuscript.Compile(file,root,true,args[3]=="refresh");
                 }else if(mode=="edit-pdf"){
                     result=Manuscript.EditablePdf(file,root,args[3]=="refresh");
                 }else if(mode=="pdf-sources"){
@@ -113,18 +100,6 @@ namespace TypstTools {
                     interactive=true;
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
-                    if(mode=="export-pdf"){
-                        using(var dialog=new SaveFileDialog{
-                            Title="保存済みの原稿から PDF を書き出す",Filter="PDF (*.pdf)|*.pdf",
-                            InitialDirectory=Path.GetDirectoryName(file),FileName=Path.GetFileNameWithoutExtension(file)+".pdf",
-                            AddExtension=true,DefaultExt="pdf",OverwritePrompt=true,RestoreDirectory=true}){
-                            if(dialog.ShowDialog()!=DialogResult.OK)return 0;
-                            var outputFile=LocalPath(dialog.FileName);
-                            var pdf=Manuscript.Compile(file,root,false,false);
-                            ExportPdf(pdf,outputFile);
-                        }
-                        return 0;
-                    }
                     ToolForm form;
                     if(mode=="table")form=new TableForm(Path.GetDirectoryName(file));
                     else if(mode=="image")form=new ImageForm(file,root);

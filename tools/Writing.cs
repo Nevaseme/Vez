@@ -194,11 +194,6 @@ namespace TypstTools {
         };
         internal string Execute(string mode){
             if(compiler!=null)Compilation.Current=compiler;
-            if(mode=="after-pdf"){
-                var path=Program.LocalPath(file);
-                Program.Check(Path.GetExtension(path).Equals(".pdf",StringComparison.OrdinalIgnoreCase)&&File.Exists(path),"Missing PDF");
-                return Tinymist.AfterExport("pdf",path,false);
-            }
             if(mode=="writing"){
                 string label=japanese?"化学構造式・反応図 (SMILES)":"Chemistry (SMILES)";
                 var items=Menu.Keys.ToList();
@@ -248,15 +243,6 @@ namespace TypstTools {
             if(mode=="research")return ResearchForm.Run(this);
             if(mode=="chemistry")return Molecule.Run(this);
             if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
-            if(mode=="saved-export"){
-                if(dirty&&!Confirm(japanese?"未保存の変更は含まれません。保存済みの原稿を書き出しますか？":"Export the saved document without unsaved changes?"))return null;
-                using(var d=new SaveFileDialog{FileName=Path.GetFileNameWithoutExtension(file)+".pdf",Filter="PDF|*.pdf",InitialDirectory=Dir,RestoreDirectory=true,OverwritePrompt=true}){
-                    if(d.ShowDialog()!=DialogResult.OK)return null;
-                    string target=Program.LocalPath(d.FileName);
-                    Program.ExportPdf(Manuscript.Compile(file,root,false,true),target);
-                    return Tinymist.AfterExport("pdf",target,false);
-                }
-            }
             if(mode=="present"){Documents.Present(this);return null;}
             if(mode.StartsWith("tm-",StringComparison.Ordinal))return Tinymist.Run(this,mode);
             if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);

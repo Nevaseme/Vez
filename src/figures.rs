@@ -337,17 +337,25 @@ pub fn from_sheet() -> bool {
     // SAFETY: only read a bounded prefix while the clipboard is open and the
     // HGLOBAL locked. No bytes or pointers escape, and ownership stays with Windows.
     unsafe {
-        let format = |name: &str| {
-            RegisterClipboardFormatW(name.encode_utf16().chain([0]).collect::<Vec<_>>().as_ptr())
-        };
-        if ["Biff8", "Biff12", "XML Spreadsheet"]
+        static FORMATS: std::sync::OnceLock<[u32; 4]> = std::sync::OnceLock::new();
+        let formats = FORMATS.get_or_init(|| {
+            ["Biff8", "Biff12", "XML Spreadsheet", "HTML Format"].map(|name| {
+                RegisterClipboardFormatW(
+                    name.encode_utf16().chain([0]).collect::<Vec<_>>().as_ptr(),
+                )
+            })
+        });
+        if formats[..3]
             .iter()
-            .any(|n| IsClipboardFormatAvailable(format(n)) != 0)
+            .any(|&id| id != 0 && IsClipboardFormatAvailable(id) != 0)
         {
             return true;
         }
-        let html = format("HTML Format");
-        if IsClipboardFormatAvailable(html) == 0 || OpenClipboard(std::ptr::null_mut()) == 0 {
+        let html = formats[3];
+        if html == 0
+            || IsClipboardFormatAvailable(html) == 0
+            || OpenClipboard(std::ptr::null_mut()) == 0
+        {
             return false;
         }
         let handle = GetClipboardData(html);

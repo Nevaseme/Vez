@@ -41,13 +41,18 @@ mod compile_report;
 mod document_report;
 #[path = "preview_platform.rs"]
 mod preview_platform;
-use preview_platform::executable;
+#[path = "compiler.rs"]
+mod compiler;
+#[path = "saved_preview.rs"]
+mod saved_preview;
 #[path = "server_activity.rs"]
 mod server_activity;
 #[path = "typst_dap.rs"]
 mod typst_dap;
+#[cfg(windows)]
 #[path = "update_schedule.rs"]
 mod update_schedule;
+#[cfg(windows)]
 #[path = "updates.rs"]
 pub(crate) mod updates;
 use live_pages::CursorSync;
@@ -104,6 +109,17 @@ actions!(
     ]
 );
 
+const HOME: &str = "https://github.com/Nevaseme/Vez";
+
+fn open_manual(page: &str, cx: &mut App) {
+    cx.open_url(&manual_url(page, ui::vez_i18n::enabled()));
+}
+
+fn manual_url(page: &str, japanese: bool) -> String {
+    let suffix = if japanese { ".ja" } else { "" };
+    format!("{HOME}/blob/main/docs/{page}{suffix}.md")
+}
+
 pub(crate) fn manual_menu() -> gpui::MenuItem {
     use gpui::{Menu, MenuItem};
     let label = |en, ja| if ui::vez_i18n::enabled() { ja } else { en };
@@ -123,11 +139,11 @@ pub(crate) fn manual_menu() -> gpui::MenuItem {
 }
 
 pub fn init(cx: &mut App) {
-    cx.on_action(|_: &OpenUserGuide, cx| updates::open_manual("guide", cx))
-        .on_action(|_: &OpenFeatureGuide, cx| updates::open_manual("features", cx))
-        .on_action(|_: &OpenActionReference, cx| updates::open_manual("actions", cx))
-        .on_action(|_: &OpenCommandReference, cx| updates::open_manual("commands", cx))
-        .on_action(|_: &OpenSettingsReference, cx| updates::open_manual("settings", cx));
+    cx.on_action(|_: &OpenUserGuide, cx| open_manual("guide", cx))
+        .on_action(|_: &OpenFeatureGuide, cx| open_manual("features", cx))
+        .on_action(|_: &OpenActionReference, cx| open_manual("actions", cx))
+        .on_action(|_: &OpenCommandReference, cx| open_manual("commands", cx))
+        .on_action(|_: &OpenSettingsReference, cx| open_manual("settings", cx));
     Features::init(cx);
     let features = *cx.global::<Features>();
     cx.set_global(editor::hover_popover::SheetPaste(sheet_paste, figures::chart_png));
@@ -172,7 +188,7 @@ pub fn init(cx: &mut App) {
     .detach();
     typst_dap::init(cx);
     #[cfg(windows)]
-    schedule_updates(cx);
+    updates::schedule_updates(cx);
     cx.set_global(editor::hover_popover::ReferencePreview(
         reference_hover,
         redirect_generated,
@@ -239,90 +255,17 @@ pub fn init(cx: &mut App) {
     tools_init(cx);
 }
 
-#[cfg(not(windows))]
-fn integrated_paths() -> Option<&'static (PathBuf, PathBuf)> {
-    None
-}
-
-// Only program files move. Profiles and the restore record stay per user.
-#[cfg(windows)]
-fn program_dir(root: &std::path::Path) -> PathBuf {
-    let custom = std::fs::read(root.join("state.json"))
-        .or_else(|_| {
-            std::fs::read(
-                root.with_file_name("ZedTypstRecovery")
-                    .join("integration.json"),
-            )
-        })
-        .ok()
-        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-        .and_then(|state| state.get("installDir")?.as_str().map(PathBuf::from));
-    custom
-        .filter(|dir| {
-            matches!(dir.components().next(), Some(std::path::Component::Prefix(p))
-            if matches!(p.kind(), std::path::Prefix::Disk(_)))
-                && dir.is_absolute()
-                && dir.file_name().is_some()
-                && !dir
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-        })
-        .unwrap_or_else(|| root.to_owned())
-}
-
-// The executable, tools and profile must refer to a single integration record.
-#[cfg(windows)]
-fn integrated_paths() -> Option<&'static (PathBuf, PathBuf)> {
-    static SLOT: std::sync::OnceLock<Option<(PathBuf, PathBuf)>> = std::sync::OnceLock::new();
-    SLOT.get_or_init(|| {
-        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-        let root = local.join("ZedTypst");
-        // Keep the official profile isolated even if Manager was removed.
-        let bytes = std::fs::read(root.join("integration.json"))
-            .or_else(|_| std::fs::read(local.join("ZedTypstRecovery").join("integration.json")))
-            .ok()?;
-        let config: Value = serde_json::from_slice(&bytes).ok()?;
-        let expected = config
-            .get("executable")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| local.join("Programs").join("Zed").join("Zed.exe"));
-        if !std::env::current_exe()
-            .ok()?
-            .as_os_str()
-            .eq_ignore_ascii_case(expected.as_os_str())
-        {
-            return None;
-        }
-        let slot = config.get("slot")?.as_str()?;
-        if slot.len() != 16 || !slot.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        let profile = match config.get("profile").and_then(Value::as_str) {
-            Some(id) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                root.join("profiles").join(id)
-            }
-            _ => root.join("data"), // Legacy and repaired installations.
-        };
-        Some((program_dir(&root).join("versions").join(slot), profile))
-    })
-    .as_ref()
-}
-
-fn integrated_slot() -> Option<PathBuf> {
-    integrated_paths().map(|p| p.0.clone())
-}
-
 pub fn managed_profile() -> Option<String> {
-    Some(integrated_paths()?.1.to_str()?.to_owned())
+    Some(preview_platform::integrated_paths()?.1.to_str()?.to_owned())
 }
 
 // Use an editor default, so an explicit user choice wins and the bundled
 // binary path never gets written into the official editor's settings.
 pub fn init_settings(cx: &mut App) {
     let mut options = json!({"settings":{"exportPdf":"never","compileStatus":"enable"}});
-    if let Some((slot, _)) = integrated_paths() {
-        let binary = executable(&slot.join("runtime"), "tinymist");
+    if let Ok(binary) = preview_platform::tinymist()
+        && (preview_platform::integrated_paths().is_some() || (cfg!(unix) && binary.is_file()))
+    {
         options["binary"] = json!({"path":binary,"arguments":["lsp"]});
     }
     let defaults = settings::default_settings().replacen(
@@ -333,89 +276,6 @@ pub fn init_settings(cx: &mut App) {
     let store = settings::SettingsStore::new(cx, &defaults);
     cx.set_global(store);
     settings::SettingsStore::observe_active_settings_profile_name(cx).detach();
-}
-
-fn application_dir() -> std::io::Result<PathBuf> {
-    if let Some(slot) = integrated_slot() {
-        return Ok(slot.join("app"));
-    }
-    let mut path = std::env::current_exe()?;
-    path.pop();
-    Ok(path)
-}
-
-// One timer per editor process, never one per window or preview. Only a
-// managed installation can opt in. The updater rechecks consent and the lock.
-#[cfg(windows)]
-fn schedule_updates(cx: &mut App) {
-    let integrated = integrated_slot();
-    if integrated.is_none()
-        && std::env::var_os("ZED_TYPST_MANAGED").as_deref() != Some(std::ffi::OsStr::new("1"))
-    {
-        return;
-    }
-    let (Ok(exe), Some(local)) = (std::env::current_exe(), std::env::var_os("LOCALAPPDATA")) else {
-        return;
-    };
-    let root = PathBuf::from(local).join("ZedTypst");
-    let programs = program_dir(&root);
-    let Some(slot) = integrated
-        .as_deref()
-        .or_else(|| exe.parent().and_then(|p| p.parent()))
-    else {
-        return;
-    };
-    if !slot.parent().is_some_and(|p| {
-        p.as_os_str()
-            .eq_ignore_ascii_case(programs.join("versions").as_os_str())
-    }) || !slot
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
-        return;
-    }
-    let manager = programs.join("Zed-Typst-Manager.exe");
-    updates::init(&root, &manager, slot, integrated.is_some(), cx);
-    if integrated.is_some() {
-        let path = manager.clone();
-        let base = root.clone();
-        cx.on_app_quit(move |_| {
-            let base = base.clone();
-            let path = path.clone();
-            async move {
-                if base.join("pending").is_file() && !updates::handoff() {
-                    util::command::new_command(path)
-                        .current_dir(base)
-                        .arg("--finish")
-                        .spawn()
-                        .log_err();
-                }
-            }
-        })
-        .detach();
-    }
-    cx.spawn(async move |cx| {
-        let mut first = true;
-        loop {
-            let base = root.clone();
-            let delay = cx
-                .background_executor()
-                .spawn(async move { update_schedule::delay(&base, first) })
-                .await;
-            first = false;
-            if !delay.is_zero() {
-                cx.background_executor().timer(delay).await;
-            }
-            if !manager.is_file() {
-                break;
-            }
-            if let Some(task) = cx.update(updates::automatic) {
-                task.await;
-            }
-        }
-    })
-    .detach();
 }
 
 fn path_of(buffer: &Entity<Buffer>, cx: &App) -> Option<PathBuf> {
@@ -673,6 +533,7 @@ struct Preview {
     page_origin: u32,
     pages: u32,
     raster: Option<Entity<PrintedPage>>,
+    page_cache: Option<Box<saved_preview::PageCache>>,
     pdf_job: Option<Task<()>>,
     pdf_pending: bool,
     pdf_note: Option<SharedString>,
@@ -737,6 +598,7 @@ impl Preview {
             page_origin: 1,
             pages: 1,
             raster: None,
+            page_cache: None,
             pdf_job: None,
             pdf_pending: false,
             pdf_note: None,
@@ -978,14 +840,7 @@ impl Preview {
         }
         let path = path_of(&self.root, cx)?;
         let base = workspace_root(&self.project, &path, cx).ok()?;
-        let dirty = self
-            .project
-            .read(cx)
-            .opened_buffers(cx)
-            .into_iter()
-            .any(|b| {
-                b.read(cx).is_dirty() && path_of(&b, cx).is_some_and(|p| p.starts_with(&base))
-            });
+        let dirty = has_unsaved_files(&self.project, &base, None, cx);
         dirty.then(|| (base, compiler_options(&self.project, &path, cx)))
     }
     fn position(&self, cx: &App) -> Option<live_pages::Bookmark> {

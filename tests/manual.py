@@ -275,8 +275,8 @@ def check(files, write=False):
     for path, text in files.items():
         links(path, text, files)
     menu = read("src/typst_preview.rs")
-    routes = dict(re.findall(r'&(\w+), cx\| updates::open_manual\("(\w+)", cx\)', menu))
-    require('"{HOME}/blob/main/docs/{page}{suffix}.md"' in read("src/updates.rs"), "manual URL")
+    routes = dict(re.findall(r'&(\w+), cx\| open_manual\("(\w+)", cx\)', menu))
+    require('"{HOME}/blob/main/docs/{page}{suffix}.md"' in menu, "manual URL")
     require(sorted(routes.values()) == sorted(PAGES) and all(
         f"vez::{key}" in catalogs["actions"] and re.search(rf"\),\s*{key},?\s*\)", menu) for key in routes
     ) and "crate::typst_preview::manual_menu()" in read("Apply.ps1"), "check Help menu")
