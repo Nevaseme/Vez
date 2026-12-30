@@ -1109,7 +1109,7 @@ fn run_writing(
                 );
                 ws.update_in(cx, |ws, win, cx| {
                     let separate = cx.global::<Features>().pdf_window;
-                    ReadingTab::open(ws, file, separate, win, cx)
+                    ReadingTab::open(ws, file, separate, win, cx);
                 })?;
             } else if let Some(target) = reply["open"].as_str() {
                 let path = PathBuf::from(target);

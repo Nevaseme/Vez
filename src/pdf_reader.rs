@@ -104,7 +104,7 @@ impl ReadingTab {
         separate: bool,
         win: &mut Window,
         cx: &mut Context<Workspace>,
-    ) {
+    ) -> Entity<Self> {
         let existing = ws
             .items_of_type::<Self>(cx)
             .find(|v| v.read(cx).path == path);
@@ -151,6 +151,7 @@ impl ReadingTab {
                 h.update(cx, |_, win, _| win.activate_window()).ok();
             }
         });
+        item
     }
     #[cfg(unix)]
     pub(super) fn temporary<T: 'static>(
@@ -160,13 +161,8 @@ impl ReadingTab {
         win: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        Self::open(ws, path.clone(), true, win, cx);
-        if let Some(item) = ws
-            .items_of_type::<Self>(cx)
-            .find(|v| v.read(cx).path == path)
-        {
-            item.update(cx, |_, cx| cx.on_release(move |_, _| drop(guard)).detach());
-        }
+        let item = Self::open(ws, path, true, win, cx);
+        item.update(cx, |_, cx| cx.on_release(move |_, _| drop(guard)).detach());
     }
     fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.moving {

@@ -45,6 +45,7 @@ if((Get-Content "$src\rust-toolchain.toml" -Raw) -notmatch '(?m)^channel\s*=\s*"
 $env:RUSTUP_TOOLCHAIN="$($Matches[1])-x86_64-pc-windows-msvc"
 rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
 if($LASTEXITCODE){throw 'Toolchain installation failed'}
+if(!$MeasureOnly){& "$root\tests\Preview.ps1" -Jobs $Jobs}
 Push-Location $src
 try{
     $elapsed=[Diagnostics.Stopwatch]::StartNew()
@@ -82,7 +83,6 @@ $pr.WaitForExit()
 if($pr.ExitCode){throw 'Cannot launch editor'}
 python "$root\tests\manual.py" --actions "$build\actions.json"
 if($LASTEXITCODE){throw 'Check command names against the built editor'}
-& "$root\tests\Preview.ps1"
 Write-Host "Verification took $([Math]::Round($elapsed.Elapsed.TotalSeconds,1)) seconds"
 $elapsed.Restart()
 python "$PSScriptRoot\sources.py" --version $Version

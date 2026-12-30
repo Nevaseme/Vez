@@ -6,6 +6,14 @@
 mod chemistry;
 #[path = "../../src/compiler.rs"]
 mod compiler;
+#[path = "../../src/live_pages.rs"]
+mod live_pages;
+#[path = "../../src/manuscript.rs"]
+mod manuscript;
+#[path = "../../src/math_raster.rs"]
+mod raster;
+#[path = "../../src/math_delimiters.rs"]
+mod delimiters;
 #[path = "../../src/preview_root.rs"]
 mod preview_root;
 #[path = "../../src/saved_preview.rs"]
