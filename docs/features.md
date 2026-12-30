@@ -188,6 +188,43 @@ Type `#ethanol` and choose the completion to insert `#smiles("CCO")`. Names are 
 
 Calculations run locally and the process exits after each request. Turn off **Use RDKit** to keep the files for later. **Remove files** deletes the private runtime and leaves your figures and tables intact. **Update RDKit** appears here when a newer runtime is needed.
 
+<a id="research"></a>
+### Insert a figure or calculation
+
+In a saved `.typ` file, choose **… → Writing tools → Research tools** in the preview or run **vez: research tools**. Selected text fills the input. **Inserting a result replaces the selection.** To keep the source, clear the selection before opening the tool and paste your data.
+
+1. Choose a tool in the upper left. Select **Install** and check the components and download size. The tools share a private copy of Python and common libraries.
+2. Paste data or choose **Open file**. Pick an operation in the next menu and select **Run**. Processing runs locally.
+3. Review the result. Insert a figure, table or equation. Figures are SVG files in your [image folder](settings.md#writing). Tables and equations are editable Typst. Run the tool again if the source changes. Include the SVG when sharing a document.
+
+Clear **Enabled** to keep the files for later. You can also change this in **Vez → Research tools** under `Ctrl+,` or in [settings.json](settings.md#writing). **Remove files** removes only components no other tool needs. Existing figures, tables and equations still compile.
+
+<a id="research-data"></a>
+#### Plot data and fit a curve
+
+Paste the following into **Scientific plots**, choose **Scatter** and select **Run**. Switch to **Curve fitting → Linear** and run again to fit the same points. The slope is 2 and the intercept is 1.
+
+```csv
+time,signal
+0,1
+1,3
+2,5
+3,7
+4,9
+```
+
+- Open CSV, TSV, Excel (`.xlsx`, `.xls`, `.xlsb`), ODS or MATLAB `.mat`. The first row can contain headers. Select columns by name or number starting at 1. The defaults are 1 and 2. Excel uses the first sheet unless you enter another name. For MAT, specify a real matrix name or select equal-length numeric vectors by variable name. The tool does not run macros or MATLAB scripts.
+- Lines, scatter plots and lines with markers accept up to four Y columns, for example `2,3`. Bars and fitting use one Y column. Long traces retain local extrema while reducing the number of drawn points. Calculations use all rows. The limit is 200,000 points, or 4,000 markers for scatter and marked lines.
+- Choose linear, quadratic, cubic, exponential or Gaussian fitting. Exponential fitting needs positive Y values. Exponential and Gaussian fitting need at least five distinct X values. **Insert table** includes the unweighted least-squares coefficients, R² and root mean square error (RMSE).
+
+<a id="research-other"></a>
+#### Equations, diagrams, crystals and spectra
+
+- **Symbolic math** differentiates `x^2` to `2 x`. For a definite integral enter `0,1` in Bounds. Solve `x^2 = 4` for a finite set of real roots. You can also simplify, expand and factor expressions. Use single-letter variables, `*` for multiplication and `^` for powers. Try `sin(x)`, `exp(x)`, `sqrt(x)` or `pi`. Arbitrary Python and Typst code are not evaluated.
+- **Diagrams** accepts Mermaid such as `flowchart LR` followed by `A --> B` on the next line, or Graphviz DOT such as `digraph G { A -> B; }`. Syntax support depends on the local renderer. External images, links and scripts are disabled.
+- **Crystals and XRD** accepts a single CIF structure with a space group and fractional coordinates. Choose `3D`, `ab`, `ac` or `bc` for the unit cell. Enter a wavelength in Å for powder XRD (default 1.5406 Å). Theoretical peaks between 5° and 90° in 2θ are scaled to 100 with a cutoff of 0.1. The table lists the strongest 20 peaks. Instrumental broadening, preferred orientation and absorption corrections are excluded.
+- **Spectra** accepts a single 1D JCAMP-DX (`.jdx`, `.dx`) spectrum or two numeric columns. IR and NMR use descending X axes. Raman uses an ascending axis. Labels do not convert units. Export proprietary or multidimensional data as two columns first.
+
 <a id="citations"></a>
 ### Cite a source
 

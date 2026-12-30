@@ -68,6 +68,12 @@ Use a relative path such as `figures/plots`. Use forward slashes and omit `..`.
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | Insert Typst code when dropping a supported file onto the source. |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | Continue // comments on the next line when you press Enter. |
 | `vez.writing.chemistry` | boolean | `true` | `true`, `false` | Offer SMILES snippets and add imports for top-level chemistry calls in trusted local Typst files. Turning this off keeps the chemistry dialog and existing documents available. |
+| `vez.writing.plots` | boolean | `false` | `true`, `false` | Plot numeric columns from CSV, Excel and MATLAB files. Install and remove files under [Research tools](features.md#research). |
+| `vez.writing.regression` | boolean | `false` | `true`, `false` | Fit polynomials, exponential or Gaussian curves to numeric data. Install and remove files under [Research tools](features.md#research). |
+| `vez.writing.algebra` | boolean | `false` | `true`, `false` | Differentiate, integrate, solve or transform an expression locally. Install and remove files under [Research tools](features.md#research). |
+| `vez.writing.diagrams` | boolean | `false` | `true`, `false` | Draw Mermaid and DOT diagrams locally. Install and remove files under [Research tools](features.md#research). |
+| `vez.writing.crystals` | boolean | `false` | `true`, `false` | Draw a unit cell and calculate powder diffraction peaks from a CIF. Install and remove files under [Research tools](features.md#research). |
+| `vez.writing.spectra` | boolean | `false` | `true`, `false` | Plot IR, Raman and NMR spectra from JCAMP-DX or XY data. Install and remove files under [Research tools](features.md#research). |
 | `vez.writing.rdkit` | boolean | `false` | `true`, `false` | Allow local RDKit drawings and calculations under Research tools. [Writing tools](features.md#chemistry) manages the download. Turning this off keeps installed files. |
 | `vez.writing.lists` | boolean | `true` | `true`, `false` | Continue a Typst list when you press Enter. |
 | `vez.writing.profile` | boolean | `true` | `true`, `false` | Offer timing analysis for slow compilations. |

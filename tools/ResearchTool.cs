@@ -54,7 +54,7 @@ namespace TypstTools {
 #endif
             home=Path.Combine(parent,"Vez","Research",id);
         }
-        internal bool Installed {get{return File.Exists(Path.Combine(Folder,Inventory))&&File.Exists(Path.Combine(Folder,"python.exe"));}}
+        internal bool Installed {get{return File.Exists(Path.Combine(Folder,Inventory))&&(worker==null||File.Exists(Path.Combine(Folder,"python.exe")));}}
         internal bool AnyVersion {get{return Directory.Exists(home)&&Versions().Any();}}
         IEnumerable<string> Versions(){
             return Directory.EnumerateDirectories(home).Where(d=>Path.GetFileName(d).StartsWith("v-",StringComparison.Ordinal)
@@ -119,16 +119,16 @@ namespace TypstTools {
                             File.Delete(zip);
                         }
                     }
-                    Run(dest,probe,cancel);
+                    if(worker!=null)Run(dest,probe,cancel);
                     cancel.ThrowIfCancellationRequested();
                     Directory.Move(dest,Folder);
                 }finally{Directory.Delete(stage,true);}
             }
         }
-        internal void Remove(bool obsoleteOnly=false){
+        internal void Remove(bool obsoleteOnly=false,HashSet<string> keep=null){
             using(var lease=Lease()){
                 foreach(var dir in Versions().ToList()){
-                    if(obsoleteOnly&&dir==Folder)continue;
+                    if((obsoleteOnly&&dir==Folder)||(keep!=null&&keep.Contains(id+"/"+Path.GetFileName(dir))))continue;
                     Program.CheckPath(home,dir);
                     string file=Child(dir,Inventory);
                     var rows=File.ReadAllLines(file,Program.Utf8);
@@ -163,30 +163,49 @@ namespace TypstTools {
             }
         }
         string Run(string folder,string request,CancellationToken cancel){
+            return RunPython(folder,Resource(worker),request,cancel);
+        }
+        internal string RunPython(string folder,string code,string request,CancellationToken cancel){
             var exe=Path.Combine(folder,"python.exe");
             Program.CheckPath(home,exe);
             cancel.ThrowIfCancellationRequested();
-            var psi=new ProcessStartInfo(exe,"-I -B -X utf8 -c "+Program.QuoteArg(Resource(worker))){
+            var psi=new ProcessStartInfo(exe,"-I -B -X utf8 -c "+Program.QuoteArg(code)){
                 CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=folder,
                 RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
             };
             psi.EnvironmentVariables["PATH"]=folder+";"+Environment.SystemDirectory;
+            psi.EnvironmentVariables["OPENBLAS_NUM_THREADS"]="1";
+            psi.EnvironmentVariables["OMP_NUM_THREADS"]="1";
+            psi.EnvironmentVariables.Remove("GV_FILE_PATH");
+            psi.EnvironmentVariables.Remove("GVBINDIR");
+            psi.EnvironmentVariables["HDF5_PLUGIN_PRELOAD"]="::";
             using(var child=Process.Start(psi))
             using(cancel.Register(()=>{try{if(!child.HasExited)child.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}})){
                 var result=child.StandardOutput.ReadToEndAsync();
                 var errors=child.StandardError.ReadToEndAsync();
-                try{
+                var write=Task.Run(()=>{
                     child.StandardInput.WriteLine(request);
                     child.StandardInput.Close();
-                }catch(IOException){
-                    if(!child.HasExited)child.Kill();
-                    child.WaitForExit();
-                    throw;
+                });
+                // Only poll while a calculation is running. Reject oversized
+                // requests instead of letting a large expansion exhaust the PC.
+                var elapsed=Stopwatch.StartNew();
+                while(!child.WaitForExit(200)){
+                    child.Refresh();
+                    if(child.HasExited)break;
+                    bool over=child.PrivateMemorySize64>512L*1024*1024;
+                    if(over||elapsed.ElapsedMilliseconds>25000){
+                        if(!child.HasExited)child.Kill();
+                        child.WaitForExit();
+                        if(over)throw new InvalidDataException("Calculation exceeded 512 MiB.");
+                        throw new TimeoutException();
+                    }
                 }
-                if(!child.WaitForExit(20000)){child.Kill();child.WaitForExit();throw new TimeoutException();}
+                if(child.ExitCode==0)write.GetAwaiter().GetResult();
+                else if(write.IsFaulted)write.Exception.Handle(e=>e is IOException);
                 cancel.ThrowIfCancellationRequested();
                 Program.Check(child.ExitCode==0&&result.Result.Length<4*1024*1024,
-                    "RDKit: "+errors.Result.Trim().Split('\n').Last());
+                    id+": "+errors.Result.Trim().Split('\n').Last());
                 return result.Result;
             }
         }

@@ -48,6 +48,7 @@
 | コマンド ID | パレット名 | 既定キー | 用途 | 操作・条件 |
 | --- | --- | --- | --- | --- |
 | `vez::Chemistry` | `vez: chemistry` | — | 構造式、分子式、モル質量、反応図、分子一覧を挿入・再編集する。 | ローカルの Typst 原稿で「執筆ツール → 化学構造式・反応図 (SMILES)」。物質名か SMILES を選択するか、挿入済みの関数にカーソルを置く。 |
+| `vez::ResearchTools` | `vez: research tools` | — | グラフ、回帰、数式、模式図、結晶構造、XRD、スペクトルを作成する。 | 保存先のあるローカルの Typst 原稿で「執筆ツール → [研究ツール](features.ja.md#research)」。選択範囲を入力として使えます。 |
 | `vez::WritingTools` | `vez: writing tools` | — | 執筆ツールの一覧を開く。 | ローカルファイルで「ファイル → Typst」または「… → 執筆ツール」。 |
 | `vez::NewDocument` | `vez: new document` | — | 組み込みのひな型や既存ファイルから新規作成する。 | 保存先を選ぶ。執筆ツールからも使える。 |
 | `vez::Cite` | `vez: cite` | — | 文献を検索して引用を挿入する。 | 執筆ツールの「Citations and bibliography」または「… → Citations」。 |

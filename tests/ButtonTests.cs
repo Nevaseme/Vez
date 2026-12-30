@@ -155,6 +155,65 @@ namespace TypstTools {
             }
             if(failure!=null)throw new Exception("Tool controls",failure);
         }
+        static void CheckResearch(Writing w){
+            Action<Func<bool>> wait=ok=>{
+                var timer=Stopwatch.StartNew();
+                while(!ok()&&timer.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                Check(ok(),"Research operation did not complete");
+            };
+            string csv=Path.Combine(w.root,"test-research.csv");
+            File.WriteAllText(csv,"x,y\n0,1\n1,3\n2,5\n");
+            foreach(bool ja in new[]{false,true}){
+                var sample=new Writing{file=w.file,root=w.root,text="x^2",end=3,japanese=ja};
+                bool installed=false;
+                string run=ja?"実行":"Run",picture=ja?"図を挿入":"Insert figure",table=ja?"表を挿入":"Insert table";
+                string formula=ja?"数式を挿入":"Insert math",close=ja?"閉じる":"Close",browse=ja?"ファイルを開く…":"Open file…";
+                Func<ResearchForm> make=()=>new ResearchForm(sample){
+                    Installed=k=>installed,Present=k=>installed,
+                    Install=(k,report,token)=>{report(k.Id);installed=true;},Uninstall=k=>installed=false,
+                    Execute=(k,r,t)=>new ResearchKit.Result{
+                        svg="<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",math=k.Id=="algebra"?"$ 2 x $":null,
+                        rows=new[]{new[]{"R²","1"}},text=r.mode}
+                };
+                using(var f=make()){
+                    Open(f);
+                    Check(f.Tool.SelectedIndex==2,"Selected equation");
+                    for(int i=0;i<ResearchKit.All.Length;i++){
+                        f.Tool.SelectedIndex=i;
+                        Check(f.ActionBox.Items.Count==ResearchKit.All[i].Modes.Length,"Operation count");
+                        for(int j=0;j<f.ActionBox.Items.Count;j++)f.ActionBox.SelectedIndex=j;
+                    }
+                    f.Tool.SelectedIndex=2;
+                    Press(f,ja?"追加…":"Install…");
+                    wait(()=>All<Button>(f).Single(b=>b.Text==run).Enabled);
+                    Press(f,run);
+                    wait(()=>All<Button>(f).Single(b=>b.Text==formula).Enabled);
+                    Press(f,formula);
+                    Check(f.Result.Contains("2 x"),"Insert calculation");
+                }
+                sample.research=ResearchKit.All.ToDictionary(k=>k.Id,k=>true);
+                foreach(string action in new[]{picture,table}){
+                    using(var f=make()){
+                        Open(f);f.Tool.SelectedIndex=0;
+                        Press(f,ja?"クリア":"Clear");
+                        OpenFileDialog.Next=csv;Press(f,browse);
+                        Check(All<TextBox>(f).Any(b=>b.Text.StartsWith("x,y\r\n")),"Imported row breaks");
+                        if(action==table)f.Tool.SelectedIndex=1;
+                        Press(f,run);wait(()=>All<Button>(f).Single(b=>b.Text==action).Enabled);
+                        Press(f,action);
+                        Check(f.Result.Contains(action==table?"#table":"#image"),"Research insert");
+                    }
+                }
+                using(var f=make()){
+                    Open(f);var on=All<CheckBox>(f).Single();on.Checked=false;
+                    Check(installed&&!All<Button>(f).Single(b=>b.Text==run).Enabled,"Off keeps libraries");
+                    on.Checked=true;Press(f,ja?"ファイルを削除…":"Remove files…");
+                    wait(()=>!on.Checked&&on.Enabled);
+                    Check(!installed,"Research files removed");
+                    Press(f,close);
+                }
+            }
+        }
         static void CheckChemistry(Writing w){
             var item=new Molecule{Input="CCO"};
             Func<Molecule,string,System.Threading.CancellationToken,byte[]> draw=(value,format,cancel)=>{
@@ -337,6 +396,7 @@ namespace TypstTools {
             File.WriteAllText(w.file,w.text);
             TablesAndImages(w,image);
             CheckChemistry(w);
+            CheckResearch(w);
             WritingButtons(w,pdf);
             Spelling(w);
             Reading(pdf);

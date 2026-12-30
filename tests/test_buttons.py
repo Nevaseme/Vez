@@ -127,7 +127,7 @@ class Buttons(unittest.TestCase):
                                 path.read_text(encoding="utf8"))
         self.assertCountEqual(forms, (
             "ToolForm FileList TableForm ImageForm OutlineForm PdfNavigation Library "
-            "Notes Reader Review Compare Fonts Picker ChemistryForm RdkitForm"
+            "Notes Reader Review Compare Fonts Picker ChemistryForm RdkitForm ResearchForm"
         ).split())
 
     def test_incomplete_coverage_fails(self):

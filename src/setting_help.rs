@@ -74,6 +74,30 @@ fn writing_help(key: &str, cx: &mut App) -> gpui::AnyView {
             settings::VezWritingSettings::help("comments"),
             "行コメントの途中で Enter を押すと、次の行にも // を付けます。",
         ),
+        "plots" => (
+            settings::VezWritingSettings::help("plots"),
+            "CSV・Excel・MATLAB の数値列からグラフを作ります。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
+        "regression" => (
+            settings::VezWritingSettings::help("regression"),
+            "多項式・指数・ガウス曲線を数値データに当てはめます。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
+        "algebra" => (
+            settings::VezWritingSettings::help("algebra"),
+            "式の微分・積分・方程式の求解・式変形を行います。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
+        "diagrams" => (
+            settings::VezWritingSettings::help("diagrams"),
+            "Mermaid と DOT の図をこの PC で作成します。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
+        "crystals" => (
+            settings::VezWritingSettings::help("crystals"),
+            "CIF から単位格子図と粉末回折ピークを作成します。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
+        "spectra" => (
+            settings::VezWritingSettings::help("spectra"),
+            "JCAMP-DX や 2 列のデータから IR・ラマン・NMR スペクトルを描きます。追加ファイルは執筆ツール → 研究ツールで管理します。",
+        ),
         "rdkit" => (
             settings::VezWritingSettings::help("rdkit"),
             "RDKit で構造式や分子の物性を計算します。追加ファイルの取得・削除は執筆ツール → 化学構造式・反応図 → RDKit から行えます。",

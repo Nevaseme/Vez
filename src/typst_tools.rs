@@ -235,6 +235,7 @@ macro_rules! writing_actions {
 writing_actions! {
     WritingTools => "writing",
     Chemistry => "chemistry",
+    ResearchTools => "research",
     DocumentSummary => "tm-summary",
     FontBrowser => "tm-font",
     AddFontDirectory => "font-dir",
@@ -506,6 +507,7 @@ fn run_writing(
     {
         return;
     }
+    const RESEARCH: [&str; 6] = ["plots", "regression", "algebra", "diagrams", "crystals", "spectra"];
     let mut discovery = None;
     let mut preferred = None;
     let detached = matches!(mode, "new" | "reader" | "reader-alternate" | "font-dir");
@@ -561,7 +563,12 @@ fn run_writing(
         ) {
             payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
         }
-        if matches!(mode, "writing" | "chemistry") {
+        if matches!(mode, "writing" | "research") {
+            for key in RESEARCH {
+                payload["research"][key] = json!(ui::vez_i18n::option(key));
+            }
+        }
+        if matches!(mode, "writing" | "chemistry" | "research") {
             payload["rdkit"] = json!(ui::vez_i18n::option("rdkit"));
             payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
             payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
@@ -803,6 +810,15 @@ fn run_writing(
             }
             if reply.is_null() {
                 return anyhow::Ok(());
+            }
+            if matches!(mode, "research" | "writing") && reply["research"].is_object() {
+                let changes = RESEARCH
+                    .into_iter()
+                    .filter_map(|key| reply["research"][key].as_bool().map(|v| (key, v)))
+                    .collect::<Vec<_>>();
+                if !changes.is_empty() {
+                    ws.update(cx, |_, cx| settings_ui::typst_features::set_research(changes, cx))?;
+                }
             }
             if matches!(mode, "chemistry" | "writing")
                 && let Some(enabled) = reply["rdkit"].as_bool()

@@ -94,6 +94,9 @@ namespace TypstTools {
             string svg=Program.Utf8.GetString(bytes);
             Program.Check(svg.Contains("<svg")&&svg.Contains("</svg>"),"No structure was rendered.");
             string content=svg+"\n"+Tag+Convert.ToBase64String(Program.Utf8.GetBytes(Code()))+" -->\n";
+            return SaveFigure(w,"structure",content);
+        }
+        internal static string SaveFigure(Writing w,string prefix,string content){
             var dir=w.chemistryAtRoot?w.root:w.Dir;
             foreach(string item in (w.chemistryFolder??"").Split('/')){
                 if(item.Length==0)continue;
@@ -104,7 +107,7 @@ namespace TypstTools {
                 Directory.CreateDirectory(dir);
                 Program.CheckPath(w.root,dir);
             }
-            string file=Path.Combine(dir,"structure-"+Program.Hash(content).Substring(0,20)+".svg");
+            string file=Path.Combine(dir,prefix+"-"+Program.Hash(content).Substring(0,20)+".svg");
             Program.CheckPath(w.root,file);
             if(File.Exists(file))Program.Check(!w.IsDirty(file)&&Writing.Read(file,16777216)==content,"Image already exists with different content.");
             else Writing.Create(file,content);

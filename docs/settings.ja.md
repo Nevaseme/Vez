@@ -68,6 +68,12 @@
 | `vez.writing.drop_files` | boolean | `true` | `true`, `false` | 対応するファイルを原稿にドロップすると、表示に必要なコードを挿入します。 |
 | `vez.writing.comments` | boolean | `true` | `true`, `false` | 行コメントの途中で Enter を押すと、次の行にも // を付けます。 |
 | `vez.writing.chemistry` | boolean | `true` | `true`, `false` | 信頼したローカルの Typst 原稿で SMILES の入力候補を表示し、本文直下の呼び出しにインポートを補います。オフでも執筆ツールと既存の原稿は使えます。 |
+| `vez.writing.plots` | boolean | `false` | `true`, `false` | CSV・Excel・MATLAB の数値列からグラフを作ります。[研究ツール](features.ja.md#research)で追加・削除できます。 |
+| `vez.writing.regression` | boolean | `false` | `true`, `false` | 多項式・指数・ガウス曲線を数値データに当てはめます。[研究ツール](features.ja.md#research)で追加・削除できます。 |
+| `vez.writing.algebra` | boolean | `false` | `true`, `false` | 式の微分・積分・方程式の求解・式変形を行います。[研究ツール](features.ja.md#research)で追加・削除できます。 |
+| `vez.writing.diagrams` | boolean | `false` | `true`, `false` | Mermaid と DOT の図をこの PC で作成します。[研究ツール](features.ja.md#research)で追加・削除できます。 |
+| `vez.writing.crystals` | boolean | `false` | `true`, `false` | CIF から単位格子図と粉末回折ピークを作成します。[研究ツール](features.ja.md#research)で追加・削除できます。 |
+| `vez.writing.spectra` | boolean | `false` | `true`, `false` | JCAMP-DX や 2 列のデータから IR・ラマン・NMR スペクトルを描きます。[研究ツール](features.ja.md#research)で追加・削除できます。 |
 | `vez.writing.rdkit` | boolean | `false` | `true`, `false` | 「研究ツール」で RDKit による描画と物性計算を有効にします。ファイルの取得・削除は[執筆ツール](features.ja.md#chemistry)から行います。オフにしてもファイルは残ります。 |
 | `vez.writing.lists` | boolean | `true` | `true`, `false` | 箇条書きで Enter を押すと、次の項目を続けられます。 |
 | `vez.writing.profile` | boolean | `true` | `true`, `false` | 組版に時間のかかる箇所を調べられます。 |

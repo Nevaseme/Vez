@@ -189,6 +189,17 @@ fn flag(data: &mut VezSettings, feature: Feature) -> &mut Option<bool> {
     }
 }
 
+pub fn set_research(changes: Vec<(&'static str, bool)>, cx: &mut App) {
+    update_vez(cx, move |data, parent| {
+        for (key, enabled) in changes {
+            let inherited = parent.writing_switch(key).and_then(|v| *v).unwrap_or(false);
+            if let Some(slot) = data.writing_switch(key) {
+                *slot = (enabled != inherited).then_some(enabled);
+            }
+        }
+    });
+}
+
 pub fn set_rdkit(enabled: bool, cx: &mut App) {
     update_switch("rdkit", false, enabled, cx);
 }

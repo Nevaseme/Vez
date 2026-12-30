@@ -42,6 +42,7 @@ namespace TypstTools {
     internal sealed class Writing {
         public string file,root,main;
         public string chemistryFolder {get;set;}
+        public Dictionary<string,bool> research {get;set;}
         public bool rdkit {get;set;}
         public bool chemistryAtRoot {get;set;}
         public string bibliographyStyle {get;set;}
@@ -205,9 +206,13 @@ namespace TypstTools {
             if(mode=="writing"){
                 string label=japanese?"化学構造式・反応図 (SMILES)":"Chemistry (SMILES)";
                 var items=Menu.Keys.ToList();
-                if(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase))items.Insert(2,label);
-                var selected=Pick("Writing tools",items);
-                if(selected==null)return null;mode=selected==label?"chemistry":Menu[selected];
+                string science=japanese?"研究ツール":"Research tools";
+                if(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase)){
+                    items.Insert(2,label);items.Insert(3,science);
+                }
+                var selected=Pick(japanese?"執筆ツール":"Writing tools",items,japanese);
+                if(selected==null)return null;
+                mode=selected==label?"chemistry":selected==science?"research":Menu[selected];
             }
             if(mode=="font-dir")return Tinymist.AddFonts();
             if(mode=="tm-record"){
@@ -248,6 +253,7 @@ namespace TypstTools {
             if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
+            if(mode=="research")return ResearchForm.Run(this);
             if(mode=="chemistry")return Molecule.Run(this);
             if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
             if(mode=="saved-export"){
