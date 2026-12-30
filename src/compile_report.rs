@@ -209,11 +209,11 @@ pub(super) async fn run(binary: &Path, mode: &str, data: &Value) -> Result<Strin
     })
     .await?;
     if mode == "tm-profile" {
-        let ms = start.elapsed().as_millis();
+        let elapsed = super::document_report::milliseconds(start.elapsed().as_millis(), ja);
         let heading = if ja {
-            format!("起動を含む組版時間   {ms} ms\n")
+            format!("起動を含む組版時間   {elapsed}\n")
         } else {
-            format!("Compilation time including startup   {ms} ms\n")
+            format!("Compilation time including startup   {elapsed}\n")
         };
         return Ok(heading
             + &timings(&stdout, ja).unwrap_or_else(|| {

@@ -15,6 +15,9 @@ namespace TypstTools {
         readonly Dictionary<string,bool> changes=new Dictionary<string,bool>();
         internal readonly ComboBox Tool=Combo(193),ActionBox=Combo(165);
         readonly CheckBox enabled=new CheckBox{AutoSize=true,Margin=new Padding(10,9,8,0)};
+        readonly CheckBox keep=new CheckBox{AutoSize=true,Margin=new Padding(8,9,0,0)};
+        readonly TextBox sigma=new TextBox{Width=80};
+        ResearchKit.Request computed;
         readonly TextBox source=Area(false),summary=Area(true);
         readonly TextBox x=new TextBox{Width=75},y=new TextBox{Width=90},sheet=new TextBox{Width=125};
         readonly TextBox xlabel=new TextBox{Width=135},ylabel=new TextBox{Width=135},option=new TextBox{Width=155};
@@ -75,7 +78,10 @@ namespace TypstTools {
             source.Font=new Font("Consolas",10);
             summary.AccessibleName=T("Result","結果");
             summary.Dock=DockStyle.Bottom;summary.Height=130;
-            left.Controls.Add(source);left.Controls.Add(hint);
+            keep.Text=T("Include input as source comments","入力を原稿のコメントに残す");
+            keep.Dock=DockStyle.Bottom;
+            keep.Visible=w.keepInputs;
+            left.Controls.Add(source);left.Controls.Add(hint);left.Controls.Add(keep);
             right.Controls.Add(picture);right.Controls.Add(summary);
             layout.Controls.Add(left,0,0);layout.Controls.Add(right,1,0);
             Body.Controls.Add(layout);Body.Controls.Add(fields);
@@ -85,7 +91,7 @@ namespace TypstTools {
             table=Add(Footer,T("Insert table","表を挿入"),()=>Save(true));
             open=Add(Footer,T("Open file…","ファイルを開く…"),OpenData);
             clear=Add(Footer,T("Clear","クリア"),ClearInput);
-            foreach(var field in new[]{source,x,y,xlabel,ylabel,option,sheet}){
+            foreach(var field in new[]{source,x,y,sigma,xlabel,ylabel,option,sheet}){
                 field.TextChanged+=(s,e)=>{if(!settingUp)ResetResult();};
             }
             Tool.SelectedIndexChanged+=(s,e)=>ChangeTool();
@@ -95,11 +101,24 @@ namespace TypstTools {
                 SetEnabled(enabled.Checked);
                 ResetResult();
             };
-            string text=w.Selected.Trim();
+            string text=w.inputs==null?w.Selected.Trim():w.inputs.data;
             settingUp=true;source.Text=WindowsLines(text);settingUp=false;
-            Tool.SelectedIndex=Detect(text);
-            if(text.StartsWith("digraph")||text.StartsWith("graph {"))ActionBox.SelectedIndex=1;
-            if(Tool.SelectedIndex==2&&text.Contains("="))ActionBox.SelectedIndex=2;
+            if(w.inputs==null){
+                int selected=String.IsNullOrEmpty(w.feature)?Detect(text):Array.FindIndex(ResearchKit.All,k=>k.Id==w.feature);
+                Program.Check(selected>=0,"Unknown research tool.");
+                Tool.SelectedIndex=selected;
+                if(Kit.Id=="diagrams"&&(text.StartsWith("digraph")||text.StartsWith("graph {")))ActionBox.SelectedIndex=1;
+                if(Tool.SelectedIndex==2&&text.Contains("="))ActionBox.SelectedIndex=2;
+            }else{
+                var r=w.inputs;
+                var kit=ResearchKit.All.SingleOrDefault(k=>k.Modes.Contains(r.mode));
+                Program.Check(kit!=null,"Unknown research operation.");
+                Tool.SelectedIndex=Array.IndexOf(ResearchKit.All,kit);
+                ActionBox.SelectedIndex=Array.IndexOf(kit.Modes,r.mode);
+                x.Text=r.x;y.Text=r.y;sigma.Text=r.sigma;sheet.Text=r.sheet;
+                xlabel.Text=r.xlabel;ylabel.Text=r.ylabel;option.Text=r.option;
+                keep.Checked=true;
+            }
             Shown+=(s,e)=>{RefreshKit();source.Focus();};
             FormClosing+=(s,e)=>{
                 if(active==null)return;
@@ -133,12 +152,12 @@ namespace TypstTools {
             if(Tool.SelectedIndex>1&&binary!=null){source.Text="";source.ReadOnly=false;ext="";binary=null;}
             if(Tool.SelectedIndex==2){x.Clear();variableMode=true;option.Clear();}
             if(Tool.SelectedIndex<2&&variableMode){x.Clear();variableMode=false;}
-            settingUp=false;Configure();
+            settingUp=false;Configure(true);
         }
         void Field(string name,TextBox box){
             box.AccessibleName=name;fields.Controls.Add(Caption(name));fields.Controls.Add(box);
         }
-        void Configure(){
+        void Configure(bool toolChanged=false){
             foreach(var label in fields.Controls.OfType<Label>().ToList())label.Dispose();
             fields.Controls.Clear();
             var id=Kit.Id;
@@ -152,6 +171,10 @@ namespace TypstTools {
                 Field(T("X column","X 列"),x);Field(T("Y column","Y 列"),y);
                 hint.Text=T("Paste rows or open a CSV, Excel or MAT file. Columns default to 1 and 2. Use a header or a number.",
                     "表を貼り付けるか CSV・Excel・MAT を開きます。列は見出し名か列番号で指定します。既定は 1 列目と 2 列目です。");
+                if(id=="regression"){
+                    Field(T("Y std. dev. column","Y の標準偏差列"),sigma);
+                    hint.Text+=T(" Optional: a column of positive Y standard deviations."," 任意で Y の標準偏差（正の値）の列を指定します。");
+                }
                 if(id=="plots")hint.Text+=T(" For several Y columns use 2,3."," Y 列は 2,3 のように複数指定できます。");
             }else if(id=="algebra"){
                 Field(T("Variable (x)","変数 (x)"),x);
@@ -171,7 +194,9 @@ namespace TypstTools {
             if(id=="plots"||id=="regression"||id=="spectra"){
                 Field(T("X label","横軸名"),xlabel);Field(T("Y label","縦軸名"),ylabel);
             }
-            RefreshKit();
+            // Shown checks the initial tool. Operations within a tool share its installation.
+            if(toolChanged&&Visible)RefreshKit();
+            else ResetResult();
         }
         bool variableMode,ready;
         string missing;
@@ -190,12 +215,14 @@ namespace TypstTools {
         protected override void Dispose(bool disposing){
             if(disposing){
                 ClearImage();
-                foreach(var box in new[]{sheet,x,y,xlabel,ylabel,option})box.Dispose();
+                foreach(var box in new[]{sheet,x,y,sigma,xlabel,ylabel,option})box.Dispose();
             }
             base.Dispose(disposing);
         }
         void ResetResult(){
-            result=null;ClearImage();
+            result=null;computed=null;ClearImage();
+            keep.Enabled=binary==null;
+            if(binary!=null)keep.Checked=false;
             summary.Text=missing;
             Status.Text=!ready?T("Install this tool to run it locally.","「追加」でこの機能を導入できます。"):
                 enabled.Checked?T("Ready","実行できます。"):T("Enable this tool to use the installed files.","「有効」をオンにすると使えます。");
@@ -267,7 +294,14 @@ namespace TypstTools {
             var kit=Kit;
             var req=new ResearchKit.Request{mode=Operation,ext=ext,file=binary,data=binary==null?source.Text:"",
                 sheet=sheet.Text.Trim(),x=x.Text.Trim(),y=y.Text.Trim(),xlabel=xlabel.Text.Trim(),
-                ylabel=ylabel.Text.Trim(),option=option.Text.Trim()};
+                ylabel=ylabel.Text.Trim(),option=option.Text.Trim(),
+                sigma=kit.Id=="regression"?sigma.Text.Trim():""};
+            // Do not embed the values of controls left over from another tool.
+            if(!fields.Controls.Contains(x))req.x="";
+            if(!fields.Controls.Contains(y))req.y="";
+            if(!fields.Controls.Contains(sheet))req.sheet="";
+            if(!fields.Controls.Contains(xlabel))req.xlabel=req.ylabel="";
+            if(!fields.Controls.Contains(option))req.option="";
             ResetResult();
             Status.Text=T("Running…","計算中…");
             ResearchKit.Result output=null;
@@ -277,14 +311,24 @@ namespace TypstTools {
                     using(var png=Image.FromStream(bytes))picture.Image=new Bitmap(png);
                 }
                 summary.Text=WindowsLines(output.text+(output.math==null?"":"\n\n"+output.math));
-                result=output;
+                result=output;computed=req;
                 Status.Text=w.start==w.end?T("Review the result before inserting.","結果を確認して挿入してください。"):
                     T("Inserting replaces the selected text.","挿入すると原稿の選択範囲が置き換わります。");
             },T("Could not compute this result. Check the input and options.","計算できませんでした。入力内容と指定条件を確認してください。"));
         }
         void Save(bool asTable){
+            if(keep.Checked){
+                string data=computed.data.Replace("\r\n","\n");
+                computed.data=data;
+                if(Program.Utf8.GetByteCount(data)>65536||data.Count(c=>c=='\n')+(data.EndsWith("\n")?0:1)>4096||
+                    data.IndexOfAny(new[]{'\r','\v','\f','\u0085','\u2028','\u2029','\0'})>=0){
+                    Status.Text=T("To keep inputs, use text up to 64 KiB and 4096 lines.",
+                        "入力の保存は64 KiB・4096行までのテキストが対象です。");
+                    return;
+                }
+            }
             string text=asTable?result.Table():result.math??Molecule.SaveFigure(w,Kit.Id,result.svg);
-            Done(w.Insert(text));
+            Done(w.InsertCalculation(text,keep.Checked?computed:null));
         }
     }
 }

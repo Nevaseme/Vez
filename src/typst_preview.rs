@@ -39,6 +39,10 @@ mod preview_root;
 mod compile_report;
 #[path = "document_report.rs"]
 mod document_report;
+#[path = "report_ui.rs"]
+mod report_ui;
+#[path = "tool_layout.rs"]
+mod tool_layout;
 #[path = "preview_platform.rs"]
 mod preview_platform;
 #[path = "compiler.rs"]
@@ -47,15 +51,39 @@ mod compiler;
 mod saved_preview;
 #[path = "document_files.rs"]
 mod document_files;
+#[path = "writing_assets.rs"]
+mod writing_assets;
+#[cfg(windows)]
+#[path = "windows_tools.rs"]
+mod windows_tools;
+
+#[cfg(windows)]
+use windows_tools::available as has_windows_tools;
+#[cfg(not(windows))]
+fn has_windows_tools() -> bool {
+    false
+}
+
+#[path = "writing_native.rs"]
+mod writing_native;
 #[path = "writing_files.rs"]
 mod writing_files;
+#[path = "research_inputs.rs"]
+mod research_inputs;
+#[path = "tool_catalog.rs"]
+mod tool_catalog;
+#[path = "research_selection.rs"]
+mod research_selection;
 #[cfg(unix)]
 #[path = "research.rs"]
 mod research;
 #[cfg(unix)]
 #[path = "research_ui.rs"]
 mod research_ui;
-#[cfg(unix)]
+#[path = "tinymist_data.rs"]
+mod tinymist_data;
+#[path = "tinymist_export.rs"]
+mod tinymist_export;
 #[path = "tinymist_portable.rs"]
 mod tinymist_portable;
 #[cfg(unix)]
@@ -147,7 +175,7 @@ fn manual_url(page: &str, japanese: bool) -> String {
 
 pub(crate) fn manual_menu() -> gpui::MenuItem {
     use gpui::{Menu, MenuItem};
-    let label = |en, ja| if ui::vez_i18n::enabled() { ja } else { en };
+    use ui::vez_i18n::text as label;
     MenuItem::submenu(Menu::new(label("Vez manual", "Vez マニュアル")).items([
         MenuItem::action(label("Getting started", "基本操作"), OpenUserGuide),
         MenuItem::action(label("Features", "機能ガイド"), OpenFeatureGuide),
@@ -171,7 +199,7 @@ pub fn init(cx: &mut App) {
         .on_action(|_: &OpenSettingsReference, cx| open_manual("settings", cx));
     Features::init(cx);
     let features = *cx.global::<Features>();
-    cx.set_global(editor::hover_popover::SheetPaste(sheet_paste, figures::chart_png));
+    cx.set_global(editor::hover_popover::SheetPaste(sheet_paste, writing_native::paste));
     cx.set_global(editor::hover_popover::DoiPaste(doi_paste));
     cx.set_global(editor::hover_popover::PreviewDoubleClick(
         source_double_click,
@@ -1303,9 +1331,15 @@ impl Render for Preview {
 mod typst_tools;
 pub(crate) use typst_tools::OpenPdfAlternate;
 use typst_tools::*;
+#[path = "preview_controls.rs"]
+mod preview_controls;
+use preview_controls::{Floating, PrintedPage, follow_button};
+#[path = "draft_recovery.rs"]
+mod draft_recovery;
+use draft_recovery::{draft_timer, recover_draft, writing_data};
 #[path = "tinymist_tools.rs"]
 mod tinymist_tools;
-use tinymist_tools::{CompileObservers, DocumentStatus, watch_compiler, report_window, tinymist_tool};
+use tinymist_tools::{CompileObservers, DocumentStatus, watch_compiler, tinymist_tool};
 pub(crate) use tinymist_tools::typst_menu;
 use server_activity::CompileInfo;
 #[path = "pdf_source.rs"]

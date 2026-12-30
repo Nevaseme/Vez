@@ -15,7 +15,7 @@ const saved = path.join(root, "手元のコピー.pdf");
 const uri = pathToFileURL(chapter).href;
 const source = color => 'Alpha preview\n\n#rect(width: 50pt, height: 25pt, fill: rgb("' + color + '"))';
 const original = source("ef2626");
-fs.writeFileSync(main, 'First page #link("https://example.com/")[Reference]\n#pagebreak()\n#include "章.typ"');
+fs.writeFileSync(main, 'First page #link("https://example.com/")[Reference] <reference-link>\n#pagebreak()\n#include "章.typ"');
 fs.writeFileSync(chapter, original);
 
 const server = spawn(path.resolve(process.argv[2]), ["lsp"], { cwd: root, windowsHide: true });
@@ -310,6 +310,16 @@ async function run() {
     await until(()=>statuses.some(s=>s.status==="compileSuccess"&&s.wordsCount?.chars>0&&s.pageCount===2),"Tinymist word count");
     const fonts=await command("tinymist.getDocumentMetrics",main);
     assert.ok(fonts.fontInfo.some(f=>f.family));
+    const families = await command("tinymist.getResources", "/fonts");
+    assert.ok(families.families.some(f=>typeof f.name==="string" && f.name));
+    const symbols = await command("tinymist.getResources", "/symbols");
+    assert.ok(symbols.symbols.some(s=>s.id==="sym.alpha" && s.value==="α"));
+    const labels = await command("tinymist.getWorkspaceLabels");
+    assert.ok(labels.some(r=>r.name.replace(/[<>]/g,"")==="reference-link"));
+    const png = await command("tinymist.exportPng",main,{ppi:48},{write:false});
+    assert.equal(png.items.length,2);
+    for(const page of png.items) assert.equal(Buffer.from(page.data,"base64").subarray(1,4).toString(),"PNG");
+    console.log("PASS Tinymist fonts, symbols, labels and multi-page PNG in memory");
     for (const fmt of ["Text","Markdown","TeX","Html"]){
         const output=await command("tinymist.export"+fmt,main,{},{write:false});
         assert.ok(output.data,fmt);

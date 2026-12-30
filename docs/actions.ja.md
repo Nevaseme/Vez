@@ -47,11 +47,11 @@
 
 | コマンド ID | パレット名 | 既定キー | 用途 | 操作・条件 |
 | --- | --- | --- | --- | --- |
-| `vez::Chemistry` | `vez: chemistry` | — | 構造式、分子式、モル質量、反応図、分子一覧を挿入・再編集する。 | ローカルの Typst 原稿で「執筆ツール → 化学構造式・反応図 (SMILES)」。物質名か SMILES を選択するか、挿入済みの関数にカーソルを置く。 |
-| `vez::ResearchTools` | `vez: research tools` | — | グラフ、回帰、数式、模式図、結晶構造、XRD、スペクトルを作成する。 | 保存先のあるローカルの Typst 原稿で「執筆ツール → [研究ツール](features.ja.md#research)」。選択範囲を入力として使えます。 |
-| `vez::WritingTools` | `vez: writing tools` | — | 執筆ツールの一覧を開く。 | ローカルファイルで「ファイル → Typst」または「… → 執筆ツール」。 |
+| `vez::Chemistry` | `vez: chemistry` | — | 構造式、分子式、モル質量、反応図、分子一覧を挿入・再編集する。 | ローカルの Typst 原稿で「研究ツール → 化学構造式・反応図 (SMILES)」。物質名か SMILES を選択するか、挿入済みの関数にカーソルを置く。 |
+| `vez::ResearchTools` | `vez: research tools` | — | グラフ、回帰、数式、模式図、結晶、スペクトル、化学・RDKit を使う。 | 保存先のあるローカルの Typst 原稿で「ファイル → Typst → [研究ツール](features.ja.md#research)」。選択範囲を入力として使えます。 |
+| `vez::WritingTools` | `vez: writing tools` | — | 原稿形式に応じた一覧を開き、執筆・研究ツールを検索する。 | ローカルファイルで「ファイル → Typst」または「… → 執筆ツール」。 |
 | `vez::NewDocument` | `vez: new document` | — | 組み込みのひな型や既存ファイルから新規作成する。 | 保存先を選ぶ。執筆ツールからも使える。 |
-| `vez::Cite` | `vez: cite` | — | 文献を検索して引用を挿入する。 | 執筆ツールの「Citations and bibliography」または「… → Citations」。 |
+| `vez::Cite` | `vez: cite` | — | 文献を検索して引用を挿入する。 | 執筆ツールの「引用と参考文献」または「… → Citations」。 |
 | `vez::OpenReferencePdf` | `vez: open reference pdf` | — | 引用した論文の PDF を開く。 | 引用にカーソルを置き「Open cited PDF」。PDF の関連付けが必要。 |
 | `vez::OpenPdf` | `vez: open pdf` | — | PDF を選び既定の表示方法で開く。 | Ctrl+O やプロジェクトパネルからも開ける。 |
 | `vez::OpenPdfAlternate` | `vez: open pdf alternate` | `ctrl-alt-o` | 既定と逆の方法で PDF を開く。 | ファイルメニューの「PDFを別ウィンドウで開く」または「PDFをタブで開く」。 |
@@ -74,7 +74,7 @@
 
 | コマンド ID | パレット名 | 既定キー | 用途 | 操作・条件 |
 | --- | --- | --- | --- | --- |
-| `vez::DocumentSummary` | `vez: document summary` | — | 文字数、フォント、取得できた組版時間を確認する。 | Typst → 原稿の統計。 |
+| `vez::DocumentSummary` | `vez: document summary` | — | 文字数、フォント、直近の組版通知の間隔を確認する。 | Typst → 原稿の統計。 |
 | `vez::FontBrowser` | `vez: font browser` | — | フォントを探し、名前を挿入する。 | Typst → フォントを探す。 |
 | `vez::AddFontDirectory` | `vez: add font directory` | — | ユーザーのフォント検索先を追加する。 | Typst → フォントフォルダーを追加。 |
 | `vez::InsertSymbol` | `vez: insert symbol` | — | 記号、記号の参照、数式用の名前を挿入する。 | Typst → 記号を挿入。入力位置に合う形式を選ぶ。 |
@@ -97,7 +97,7 @@
 | `vez::CopyAnsiHighlight` | `vez: copy ansi highlight` | — | ANSI 色付きで原稿をコピーする。 | 「ANSI色付きでコピー」。選択がなければ全体。 |
 | `vez::DebugTypst` | `vez: debug typst` | — | Tinymist でデバッグを始める。 | 保存して「Typstのデバッグ」。 |
 | `vez::ProfileDocument` | `vez: profile document` | — | 組版に時間のかかる処理を調べる。 | 組版時間の分析を有効にし、保存後に「組版時間を測定」。 |
-| `vez::ProfileServer` | `vez: profile server` | — | 編集時のサーバー通信を記録する。 | 「言語サーバーの通信を測定」を選び、記録中のウィンドウを閉じると結果が表示されます。 |
+| `vez::ProfileServer` | `vez: profile server` | — | 編集時のサーバー通信を記録する。 | 「言語サーバーの通信を測定」を選び、通知の「記録を終了」を押すと結果が表示されます。 |
 | `vez::ServerStatistics` | `vez: server statistics` | — | 作業フォルダー、フォント検索先、サーバー統計を確認する。 | Tinymist 起動中に「サーバーの統計」。 |
 | `vez::FileCoverage` | `vez: file coverage` | — | 原稿の実行範囲を調べる。 | 保存して「ファイルのカバレッジ」。 |
 | `vez::TestCoverage` | `vez: test coverage` | — | テストを実行してカバレッジを表示する。 | テスト原稿を保存して「テストのカバレッジ」。 |

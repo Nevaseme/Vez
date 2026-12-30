@@ -35,6 +35,16 @@ fn filename(value: &Value) -> &str {
         .unwrap_or_default()
 }
 
+// Both callers use whole milliseconds. A zero may mean two callbacks ran
+// within the same clock tick, even when the compiler did substantial work.
+pub(super) fn milliseconds(ms: u128, ja: bool) -> String {
+    match (ms, ja) {
+        (0, true) => "1 ms 未満".into(),
+        (0, false) => "<1 ms".into(),
+        _ => format!("{ms} ms"),
+    }
+}
+
 pub fn summary(data: &Value) -> Result<String> {
     let ja = data["japanese"] == true;
     let tr = |en, jp| if ja { jp } else { en };
@@ -51,6 +61,17 @@ pub fn summary(data: &Value) -> Result<String> {
             report,
             "{pages} {}",
             tr(if pages == 1 { "page" } else { "pages" }, "ページ")
+        )?;
+    }
+    if let Some(ms) = data["elapsed"].as_u64() {
+        writeln!(
+            report,
+            "{}   {}",
+            tr(
+                "Last compile notification interval (start to finish)",
+                "直近の組版通知の間隔（開始から完了まで）"
+            ),
+            milliseconds(ms.into(), ja)
         )?;
     }
     if let Some(encoded) = data["encoded"].as_str() {
@@ -109,16 +130,6 @@ pub fn summary(data: &Value) -> Result<String> {
         } else {
             writeln!(report, "Errors   {errors}     Warnings   {warnings}")?;
         }
-    }
-    if let Some(ms) = data["elapsed"].as_u64() {
-        writeln!(
-            report,
-            "\n{}   {ms} ms",
-            tr(
-                "Last compilation (measured between notifications)",
-                "直近の組版時間（開始通知から終了通知まで）"
-            )
-        )?;
     }
     writeln!(
         report,
@@ -245,6 +256,36 @@ pub fn server(data: &Value, ja: bool) -> Result<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn notification_interval_does_not_claim_a_zero_time_compile() {
+        use super::super::server_activity::CompileInfo;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut info = CompileInfo::default();
+        info.record("compileSuccess", &Value::Null, start);
+        let missing = summary(&json!({"elapsed":info.elapsed})).unwrap();
+        assert!(!missing.contains("notification") && !missing.contains(" ms"));
+        for (us, en, ja) in [
+            (0, "<1 ms", "1 ms 未満"),
+            (999, "<1 ms", "1 ms 未満"),
+            (1000, "1 ms", "1 ms"),
+            (2125, "2 ms", "2 ms"),
+        ] {
+            info.record("compiling", &Value::Null, start);
+            info.record(
+                "compileSuccess",
+                &Value::Null,
+                start + Duration::from_micros(us),
+            );
+            for (japanese, expected) in [(false, en), (true, ja)] {
+                let text = summary(&json!({"elapsed":info.elapsed,"japanese":japanese})).unwrap();
+                let line = text.lines().find(|s| s.contains(" ms")).unwrap();
+                assert!(line.ends_with(expected), "{line}");
+                assert!(line.contains(if japanese { "通知" } else { "notification" }));
+            }
+        }
+    }
+
     #[test]
     fn counts_selection_in_source_bytes_and_graphemes() {
         let mut data = json!({"text":"日本🧪","start":0,"end":10,"encoded":"YWJj","file":"part.typ","main":"book.typ",

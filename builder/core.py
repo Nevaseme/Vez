@@ -23,10 +23,11 @@ CORE = ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/conpty.dll", "
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
-    "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "research.rs", "research_ui.rs", "writing_portable.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
+    "typst_preview.rs", "preview_controls.rs", "draft_recovery.rs", "typst_tools.rs", "chemistry.rs", "research.rs", "research_inputs.rs", "tool_catalog.rs", "research_selection.rs", "research_ui.rs", "writing_portable.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
+    "live_layout.rs", "live_hit_test.rs", "live_pages_tests.rs", "live_delta_tests.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "live_render.rs", "live_transport.rs", "live_job.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "tinymist_portable.rs", "typst_dap.rs", "server_activity.rs",
+    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "writing_assets.rs", "writing_native.rs", "windows_tools.rs", "compile_report.rs", "document_report.rs", "report_ui.rs", "tool_layout.rs", "preview_platform.rs", "tinymist_tools.rs", "tinymist_portable.rs", "tinymist_data.rs", "tinymist_export.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
@@ -39,8 +40,8 @@ EDITOR_SOURCES = tuple(
         ("zed", PREVIEW_MODULES),
         ("cli", ("pdf_worker.rs", "pdf_engine.rs", "pdf_inspect.rs")),
         ("settings_content", ("vez_settings.rs", "vez_folder.rs")),
-        ("settings_ui", ("typst_features.rs", "preview_options.rs", "pdf_export.rs", "setting_help.rs")),
-        ("ui", ("vez_i18n.rs", "vez_folder.rs")),
+        ("settings_ui", ("typst_features.rs", "project_settings.rs", "preview_options.rs", "pdf_export.rs", "setting_help.rs")),
+        ("ui", ("vez_i18n.rs", "locale_ja.rs", "vez_folder.rs")),
         ("markdown", ("markdown_math.rs", "math_delimiters.rs", "math_raster.rs")),
     )
     for name in names

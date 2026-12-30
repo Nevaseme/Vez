@@ -31,6 +31,9 @@ pub(super) fn watch_compiler(
         let server_id = server.server_id();
         server
             .on_notification::<CompileStatus, _>(move |msg: Value, cx| {
+                // Sample once, before routing. This measures the callbacks,
+                // not the time spent inside the compiler.
+                let received = Instant::now();
                 let Some(name) = msg["path"].as_str() else {
                     return;
                 };
@@ -62,7 +65,7 @@ pub(super) fn watch_compiler(
                             {
                                 return;
                             }
-                            if preview.compilation.record(state, &msg, Instant::now()) {
+                            if preview.compilation.record(state, &msg, received) {
                                 preview.notify_status(cx);
                             }
                         })
@@ -202,148 +205,6 @@ impl Render for DocumentStatus {
     }
 }
 
-// Each report is a separate read-only GPUI editor, with the user's normal
-// selection and copy bindings. It is not a project tab or a dirty buffer.
-struct ToolReport {
-    editor: Entity<Editor>,
-    hint: &'static str,
-    restore: Option<smol::channel::Sender<()>>,
-}
-
-impl Render for ToolReport {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .bg(cx.theme().colors().editor_background)
-            .child(div().flex_1().min_h_0().w_full().child(self.editor.clone()))
-            .when_some(self.restore.clone(), |view, send| {
-                let label = if ui::vez_i18n::enabled() {
-                    "エディタに復元"
-                } else {
-                    "Restore to editor"
-                };
-                view.child(
-                    Button::new("restore-draft", label).on_click(move |_, win, _| {
-                        let _ = send.try_send(());
-                        win.remove_window();
-                    }),
-                )
-            })
-            .child(
-                div().px_3().py_2().child(
-                    Label::new(self.hint)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
-            )
-    }
-}
-
-async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext) -> Result<()> {
-    report_window(mode, text, None, cx).await
-}
-
-pub(super) async fn report_window(
-    mode: &str,
-    text: String,
-    restore: Option<smol::channel::Sender<()>>,
-    cx: &mut gpui::AsyncWindowContext,
-) -> Result<()> {
-    let ja = ui::vez_i18n::enabled();
-    let (en, jp) = match mode {
-        "draft" => ("Review draft", "下書きの変更を確認"),
-        "tm-summary" => ("Document summary", "原稿の統計"),
-        "tm-ast" => ("Typst syntax tree", "Typst の構文木"),
-        "tm-server" => ("Tinymist server statistics", "Tinymist サーバーの統計"),
-        "tm-activity" => ("Tinymist requests", "Tinymist の通信記録"),
-        "tm-record" => ("Recording Tinymist requests", "Tinymist の通信を記録中"),
-        "tm-profile" => ("Compilation time", "組版時間"),
-        "tm-test" => ("Test results", "テスト結果"),
-        _ => ("Coverage", "カバレッジ"),
-    };
-    let title = if ja { jp } else { en };
-    let recording = mode == "tm-record";
-    let (done, closed) = smol::channel::bounded(1);
-    cx.open_window(gpui::WindowOptions::default(), move |win, cx| {
-        win.set_window_title(title);
-        if recording {
-            win.on_window_should_close(cx, move |_, _| {
-                let _ = done.try_send(());
-                true
-            });
-        }
-        let editor = cx.new(|cx| {
-            let mut e = Editor::multi_line(win, cx);
-            let changes = restore.is_some().then(|| {
-                let mut rows = [0u32; 2];
-                for line in text.lines().skip(1) {
-                    if line.starts_with("- ") {
-                        rows[0] += 1;
-                    }
-                    if line.starts_with("+ ") {
-                        rows[1] += 1;
-                    }
-                }
-                rows
-            });
-            e.set_text(text, win, cx);
-            if let Some([removed, added]) = changes {
-                struct Original;
-                struct Replacement;
-                let snapshot = e.buffer().read(cx).snapshot(cx);
-                let at = |row| snapshot.anchor_before(language::Point::new(row, 0));
-                if removed > 0 {
-                    e.highlight_rows::<Original>(
-                        at(1)..at(1 + removed),
-                        |cx| cx.theme().status().deleted_background,
-                        editor::RowHighlightOptions::default(),
-                        cx,
-                    );
-                }
-                if added > 0 {
-                    e.highlight_rows::<Replacement>(
-                        at(1 + removed)..at(1 + removed + added),
-                        |cx| cx.theme().status().created_background,
-                        editor::RowHighlightOptions::default(),
-                        cx,
-                    );
-                }
-            }
-            e.set_show_gutter(false, cx);
-            e.set_show_indent_guides(false, cx);
-            e.set_soft_wrap_mode(language::language_settings::SoftWrap::EditorWidth, cx);
-            e.set_read_only(true);
-            e
-        });
-        win.focus(&editor.focus_handle(cx), cx);
-        let hint = match (ja, recording, cfg!(target_os = "macos")) {
-            (true, true, _) => "このウィンドウを閉じると記録を終了します。",
-            (false, true, _) => "Close this window to stop recording.",
-            (true, _, true) => "⌘A で全文を選択し、⌘C でコピーできます。",
-            (false, _, true) => "Press ⌘A to select the entire report, then ⌘C to copy it.",
-            (true, _, _) => "Ctrl+A で全文を選択し、Ctrl+C でコピーできます。",
-            (false, _, _) => "Press Ctrl+A to select the entire report, then Ctrl+C to copy it.",
-        };
-        let hint = if restore.is_none() {
-            hint
-        } else if ja {
-            "保存するまでディスク上の原稿は変わりません。"
-        } else {
-            "Your file won’t change until you save it."
-        };
-        cx.new(|_| ToolReport {
-            editor,
-            hint,
-            restore,
-        })
-    })
-    .await?;
-    if recording {
-        closed.recv().await.ok();
-    }
-    Ok(())
-}
-
 pub(super) async fn tinymist_tool(
     mode: &'static str,
     mut data: Value,
@@ -358,7 +219,7 @@ pub(super) async fn tinymist_tool(
                     compile_report::run(&preview_platform::tinymist()?, mode, &data).await
                 })
                 .await?;
-        show_report(mode, report, cx).await?;
+        report_ui::show(workspace, mode, report, None, cx)?;
         return Ok(Value::Null);
     }
     let server =
@@ -388,12 +249,9 @@ pub(super) async fn tinymist_tool(
                     stats.observe(matches!(kind, lsp::IoKind::StdIn), message, Instant::now());
                 }
             });
-            let instructions = if ui::vez_i18n::enabled() {
-                "原稿に戻り、調べたい操作を行ってください。記録を終えると、通信の回数や応答時間が表示されます。"
-            } else {
-                "Return to the document and try the actions you want to measure. Stop recording to see request counts and response times."
-            };
-            show_report("tm-record", instructions.to_owned(), cx).await?;
+            if !report_ui::recording(workspace, cx).await? {
+                return Ok(Value::Null);
+            }
             drop(guard);
             data["report"] = json!(
                 profile
@@ -470,11 +328,7 @@ pub(super) async fn tinymist_tool(
                     ("LaTeX", "tinymist.exportTeX"),
                     ("Query", "tinymist.exportQuery"),
                 ];
-                let title = if ui::vez_i18n::enabled() {
-                    "書き出す形式を選択"
-                } else {
-                    "Choose an export format"
-                };
+                let title = ui::vez_i18n::Message::ExportFormat.text();
                 let labels = formats.iter().map(|(name, _)| name.to_string()).collect();
                 let choice = workspace.update_in(cx, |ws, win, cx| {
                     writing_picker::pick(ws, win, cx, title, labels)
@@ -524,54 +378,33 @@ pub(super) async fn tinymist_tool(
             } else {
                 Value::Array(vec![result])
             };
-            #[cfg(unix)]
-            return tinymist_portable::show(mode,data,workspace,cx).await;
-            #[cfg(not(unix))]
-            return writing_request("tm-export", data).await;
+            return tinymist_portable::export(data, cx).await;
         }
         "tm-package" | "tm-create-package" => {
             let dirs = run!("tinymist.getResources", json!("/dir/package/local"));
             data["packageDir"] = dirs[0].clone();
         }
         "tm-gallery" | "tm-insert" => {
-            #[cfg(unix)]
-            let choice=tinymist_portable::gallery(workspace,cx).await?;
-            #[cfg(not(unix))]
-            let choice = writing_request(
-                "tm-gallery",
-                json!({"file":data["file"],"root":data["root"],"text":"","output":mode}),
-            )
-            .await?;
-            if choice.is_null() {
+            let Some(target) =
+                tinymist_portable::gallery(mode == "tm-insert", workspace, cx).await?
+            else {
                 return Ok(Value::Null);
-            }
-            let dir = PathBuf::from(choice["directory"].as_str().context("No destination")?);
-            ensure!(dir.is_absolute(), "Choose a local directory");
-            let result = run!(
-                "tinymist.doInitTemplate",
-                choice["spec"].clone(),
-                json!(dir)
-            );
-            let entry = std::path::Path::new(
-                result["entryPath"]
-                    .as_str()
-                    .context("Missing template entry")?,
-            );
-            ensure!(
-                entry
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))),
-                "Invalid template entry"
-            );
+            };
+            let dir = &target.dir;
+            let result = run!("tinymist.doInitTemplate", json!(target.spec), json!(dir));
+            let entry = result["entryPath"]
+                .as_str()
+                .context("Missing template entry")?
+                .to_owned();
+            // Keep the temporary template alive until its entry has been read.
+            let folder = dir.clone();
+            let path = cx
+                .background_spawn(async move { tinymist_data::entry_path(&folder, &entry) })
+                .await?;
             if mode == "tm-insert" {
-                data["packageDir"] = json!(dir);
-                data["output"] = json!(dir.join(entry));
-                #[cfg(unix)]
-                return tinymist_portable::show(mode,data,workspace,cx).await;
-                #[cfg(not(unix))]
-                return writing_request("tm-insert", data).await;
+                return tinymist_portable::insert_template(target, path, data, workspace, cx).await;
             }
-            return Ok(json!({"open":dir.join(entry)}));
+            return Ok(json!({"open":path}));
         }
         _ => anyhow::bail!("Unknown Tinymist action"),
     }
@@ -593,13 +426,10 @@ pub(super) async fn tinymist_tool(
                 }
             })
             .await?;
-        show_report(mode, report, cx).await?;
+        report_ui::show(workspace, mode, report, None, cx)?;
         return Ok(Value::Null);
     }
-    #[cfg(unix)]
-    return tinymist_portable::show(mode,data,workspace,cx).await;
-    #[cfg(not(unix))]
-    writing_request(mode, data).await
+    tinymist_portable::show(mode, data, workspace, cx).await
 }
 
 pub(crate) fn typst_menu() -> gpui::MenuItem {
@@ -622,6 +452,7 @@ pub(crate) fn typst_menu() -> gpui::MenuItem {
                 MenuItem::action(tr("Export with Tinymist…"), ExportWithTinymist),
                 MenuItem::separator(),
                 MenuItem::action(tr("Writing tools…"), WritingTools),
+                MenuItem::action(tr("Research tools…"), ResearchTools),
                 MenuItem::action(tr("Document summary"), DocumentSummary),
                 MenuItem::action(tr("Insert symbol…"), InsertSymbol),
                 MenuItem::action(tr("Insert label reference…"), DocumentLabels),

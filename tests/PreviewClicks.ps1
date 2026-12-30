@@ -154,7 +154,7 @@ Invoke-VezFixture desktop {
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
-    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
     # Edit table requires a literal table or an empty line at the caret.
     # Put a spreadsheet-style table at the editor's initial offset.
@@ -233,22 +233,24 @@ Invoke-VezFixture desktop {
         }
         $app.Key(119)
         Wait-PreviewReady -Source
+        if($allTests -or $Only -contains 'Reports'){Test-ReportPopovers}
         $cases=[ordered]@{
             'Insert table'='^Apply table$'
             'Writing tools…'='Citations and bibliography'
+            'Research tools…'='Scientific plots'
             'Citations…'='^Insert bibliography$'
             'Edit table…'='^Apply table$'
             'Outline'='Paper.+main\.typ:'
             'Insert image'='画像の最適化'
         }
         if($allTests -or $Only -contains 'Tools'){$Only=@($cases.Keys)}
-        else{$Only=@($Only | Where-Object {$_ -notin 'Reader','Preview','Settings'})}
+        else{$Only=@($Only | Where-Object {$_ -notin 'Reader','Preview','Settings','Reports'})}
         foreach($name in $Only){
             if(!$cases.Contains($name)){throw "Unknown test case $name"}
             Write-Host "Testing preview > $name"
             $entry=Get-PreviewMenuEntry $name
             $app.Click($entry.X,$entry.Y)
-            if($name -in 'Outline','Writing tools…','Insert table','Edit table…','Citations…'){
+            if($name -in 'Outline','Writing tools…','Research tools…','Insert table','Edit table…','Citations…'){
                 $label=$cases[$name]
                 Wait-PreviewControl "$name picker" {
                     Get-PreviewElements | Where-Object { $_.Name -match $label } | Select-Object -First 1
@@ -258,6 +260,12 @@ Invoke-VezFixture desktop {
                     -not (Get-PreviewElements | Where-Object { $_.Name -match $label })
                 } | Out-Null
             }else{
+                if($name -eq 'Insert image'){
+                    $choice=Wait-PreviewControl 'optional image optimizer' {
+                        Get-PreviewElements | Where-Object Name -eq 'Optimize a copy (Windows)' | Select-Object -First 1
+                    }
+                    $app.Click($choice.X,$choice.Y)
+                }
                 Close-TestDialog $cases[$name]
             }
             $app.CheckAlive($name)

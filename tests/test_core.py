@@ -38,9 +38,12 @@ class Integration(unittest.TestCase):
             (Path(tmp) / "test.patch").write_bytes(git("diff","--full-index"))
             with self.assertRaises(ValueError):
                 patches.apply(src,Path(tmp))
+            series = [Path(tmp) / "test.patch"]
+            self.assertEqual(patches.upstream_changes(src, series), [])
             upstream = original.replace("b","upstream")
             code.write_bytes(upstream.encode())
             git("commit","-qam","Upstream")
+            self.assertEqual(patches.upstream_changes(src, series), [("test.patch", "target.rs")])
             self.assertTrue(patches.apply(src,Path(tmp)))
             self.assertEqual(code.read_text(),upstream.replace("d","ours"))
             code.write_bytes(upstream.replace("d","conflict").encode())
@@ -49,11 +52,34 @@ class Integration(unittest.TestCase):
                 patches.apply(src,Path(tmp))
 
 
+    def test_clean_application_still_reports_upstream_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", tmp, "-c", "user.name=Test",
+                    "-c", "user.email=test@example.org", "-c", "core.autocrlf=false",
+                    "-c", "commit.gpgsign=false", *args])
+            git("init", "-q")
+            path = root / "example.rs"
+            base = "first\n" + "line\n"*12 + "old\n"
+            path.write_bytes(base.encode())
+            git("add", "example.rs")
+            git("commit", "-qm", "Base")
+            path.write_bytes(base.replace("old", "new").encode())
+            patch = root / "change.patch"
+            patch.write_bytes(git("diff", "--full-index"))
+            path.write_bytes(base.replace("first", "other").encode())
+            git("commit", "-qam", "Unrelated upstream change")
+            self.assertEqual(patches.upstream_changes(root, [patch]), [(patch.name, path.name)])
+            self.assertFalse(patches.apply(root, root))
+            self.assertTrue(path.read_text().endswith("new\n"))
+
+
 class PreviewDispatch(unittest.TestCase):
     def test_workspace_tools_do_not_reenter_preview(self):
         # Context<Preview>::defer_in leases Preview again, so a workspace
         # command that reads or updates the current preview will panic.
-        source = (core.ROOT / "src/typst_tools.rs").read_text(encoding="utf-8")
+        source = (core.ROOT / "src/preview_controls.rs").read_text(encoding="utf-8")
         dispatch = source.split("fn tool(", 1)[1].split("fn tools(", 1)[0]
         self.assertNotIn(".defer_in(", dispatch, "workspace tools must run outside Preview::update")
         self.assertIn("win.defer(cx,", dispatch)

@@ -55,7 +55,7 @@ def matrix(r):
     return iter(lines(r["data"]))
 
 
-def read_columns(r):
+def read_columns(r, sigma=""):
     rows = matrix(r)
     row = next((list(row) for row in rows if any(str(a or "").strip() or a == 0 for a in row)), [])
     check(2 <= len(row) <= 2000, "Select data with at least two columns")
@@ -69,6 +69,11 @@ def read_columns(r):
         return labels.index(key)
     cols = [index(r["x"] or "1")] + [index(y) for y in (r["y"] or "2").split(",")]
     check(len(cols) <= 5 and len(set(cols)) == len(cols), "Select different columns, up to four Y series")
+    if sigma:
+        check(len(cols) == 2, "Select one Y column for regression")
+        sd = index(sigma)
+        check(sd not in cols, "Select a separate Y standard deviation column")
+        cols.append(sd)
     first = [row[i] for i in cols]
     def numeric(x):
         try:
@@ -86,16 +91,22 @@ def read_columns(r):
     return numbers(selected()), names
 
 
-def fit(mode, pts):
+def fit(mode, pts, sigma=None):
     import numpy as np
     from scipy.optimize import curve_fit
     x, y = np.asarray(pts).T
+    if sigma is not None:
+        sigma = np.asarray(sigma, dtype=float)
+        check(sigma.shape == y.shape and np.all(np.isfinite(sigma)) and np.all(sigma > 0),
+              "Y standard deviations must be positive and finite")
     check(np.ptp(x) > 0, "X values must vary")
     grid = np.linspace(min(x), max(x), 400)
     degree = {"linear": 1, "quadratic": 2, "cubic": 3}.get(mode)
     if degree:
         check(len(np.unique(x)) > degree, "Too few distinct X values")
-        coeff = np.polynomial.Polynomial.fit(x, y, degree).convert()
+        # Polynomial.fit weights the residual, not its square.
+        coeff = np.polynomial.Polynomial.fit(
+            x, y, degree, w=None if sigma is None else 1 / sigma).convert()
         fn = coeff
         params = [(f"x^{i}" if i else "Intercept", v) for i, v in enumerate(coeff.coef)]
         model = str(coeff)
@@ -117,7 +128,8 @@ def fit(mode, pts):
             def curve(t, c, a, mu, sigma):
                 return c + a * np.exp(-0.5*((t-mu)/sigma)**2)
             bounds = ([-np.inf, 0, -np.inf, 1e-15], np.inf)
-        values, cov = curve_fit(curve, x, y, p0=start, bounds=bounds, maxfev=5000)
+        values, cov = curve_fit(curve, x, y, p0=start, bounds=bounds, maxfev=5000,
+                                sigma=sigma, absolute_sigma=sigma is not None)
         check(np.all(np.isfinite(cov)), "Unstable fit")
         params = list(zip(names, values))
         fn = lambda t: curve(t, *values)
@@ -125,13 +137,26 @@ def fit(mode, pts):
     total = sum((y-y.mean())**2)
     check(np.isfinite(residual) and np.all(np.isfinite(fn(grid))), "Non-finite fit")
     rows = [[k, fmt(v)] for k, v in params]
-    rows += [["R²", fmt(1-residual/total) if total > 0 else "—"], ["RMSE", fmt(math.sqrt(residual/len(x)))]]
+    if sigma is not None:
+        chi2 = np.sum(((y - fn(x)) / sigma)**2)
+        check(np.isfinite(chi2), "Invalid weighted residual")
+        dof = len(x) - len(params)
+        rows += [["Weights", "1 / σᵧ²"], ["χ²", fmt(chi2)], ["df", str(dof)],
+                 ["χ² / df", fmt(chi2/dof) if dof > 0 else "—"]]
+    suffix = " (unweighted)" if sigma is not None else ""
+    rows += [["R²"+suffix, fmt(1-residual/total) if total > 0 else "—"],
+             ["RMSE"+suffix, fmt(math.sqrt(residual/len(x)))]]
     return model, rows, list(zip(grid, fn(grid)))
 
 
 def run(r):
-    data, names = read_columns(r)
     mode = r["mode"]
+    sd = r.get("sigma", "").strip() if mode in ("linear","quadratic","cubic","exponential","gaussian") else ""
+    data, names = read_columns(r, sd)
+    sigma = None
+    if sd:
+        sigma = [row.pop() for row in data]
+        names.pop()
     xlabel = r["xlabel"] or names[0]
     ylabel = r["ylabel"] or (names[1] if len(names)==2 else "y")
     result = {"text": f"n = {len(data)}    " + ", ".join(names)}
@@ -140,7 +165,9 @@ def run(r):
         series = [(name, [(row[0], row[i]) for row in data], mode) for i, name in enumerate(names[1:], 1)]
     else:
         check(len(names) == 2, "Select one Y column for regression")
-        model, rows, curve = fit(mode, data)
+        model, rows, curve = fit(mode, data, sigma)
+        if sd:
+            rows.insert(0, ["σᵧ column", sd])
         result.update(rows=[["Model", model]]+rows, text=result["text"]+"\n"+model+"\n"+
                       "    ".join(k+" = "+v for k,v in rows))
         series = [(names[1], data, "scatter"), ("Fit", curve, "line")]

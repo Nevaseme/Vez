@@ -1,0 +1,55 @@
+diff --git a/crates/title_bar/src/application_menu.rs b/crates/title_bar/src/application_menu.rs
+index bde4ff6f2b55cfc6baa0dc4f3ec26ea052fe2115..bddd25f51e57a8b347da9daa4dae474dbbc7ad7b 100644
+--- a/crates/title_bar/src/application_menu.rs
++++ b/crates/title_bar/src/application_menu.rs
+@@ -143,7 +143,7 @@ impl ApplicationMenu {
+                         checked,
+                         disabled,
+                         ..
+-                    } => menu.action_checked_with_disabled(name, action, checked, disabled),
++                    } => menu.action_checked_with_disabled(ui::vez_i18n::label(name), action, checked, disabled),
+                     OwnedMenuItem::Submenu(submenu) => {
+                         submenu
+                             .items
+@@ -157,7 +157,7 @@ impl ApplicationMenu {
+                                     disabled,
+                                     ..
+                                 } => menu
+-                                    .action_checked_with_disabled(name, action, checked, disabled),
++                                    .action_checked_with_disabled(ui::vez_i18n::label(name), action, checked, disabled),
+                                 OwnedMenuItem::Submenu(_) => menu,
+                                 OwnedMenuItem::SystemMenu(_) => {
+                                     // A system menu doesn't make sense in this context, so ignore it
+@@ -226,7 +226,7 @@ impl ApplicationMenu {
+                     .trigger(
+                         Button::new(
+                             SharedString::from(format!("{}-menu-trigger", menu_name)),
+-                            menu_name,
++                            ui::vez_i18n::label(menu_name),
+                         )
+                         .style(ButtonStyle::Subtle)
+                         .label_size(LabelSize::Small)
+diff --git a/crates/title_bar/src/update_version.rs b/crates/title_bar/src/update_version.rs
+index b5164b23ea11715b781da5443943b9baed29982a..d6623d0c70a57ecd63b0bed7d9972dd7a519e511 100644
+--- a/crates/title_bar/src/update_version.rs
++++ b/crates/title_bar/src/update_version.rs
+@@ -124,6 +124,7 @@ impl UpdateVersion {
+ 
+ impl Render for UpdateVersion {
+     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        if let Some(render) = cx.try_global::<auto_update::ManagedUpdates>().map(|u| u.title) { return render(cx); }
+         if self.is_dismissed() {
+             return Empty.into_any_element();
+         }
+diff --git a/crates/ui/src/ui.rs b/crates/ui/src/ui.rs
+index 17e707f11b3a43392bff755f1ba7904b61b02f92..d1d305af04bdacdd30d636197c0fa5854b337821 100644
+--- a/crates/ui/src/ui.rs
++++ b/crates/ui/src/ui.rs
+@@ -10,6 +10,7 @@
+ pub mod component_prelude;
+ mod components;
+ pub mod prelude;
++pub mod vez_i18n;
+ mod styles;
+ mod traits;
+ pub mod utils;

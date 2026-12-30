@@ -4,6 +4,8 @@
 
 Windows x64、PowerShell 7、Git、Python 3.11 以降、Rustup、Visual Studio の C++ ツールと Spectre 対策ライブラリ、Windows SDK、.NET Framework 4.8 を用意します。
 
+Windows 版の Setup、更新プログラム、一部の追加操作には .NET Framework が必要です。Live、通常の PDF 出力、原稿の統計、組版時間の測定、新規原稿、画像の貼り付けには Windows 用の `TypstTools.exe` は不要です。
+
 ## ローカルでの確認
 
 リポジトリのルートから、変更した箇所に合わせて実行します。
@@ -37,7 +39,7 @@ python builder/core.py check-package
 - `./tests/Tools.ps1` は執筆・閲覧ツールと Setup のフォームを開き、ボタンを押して結果を検査します。ファイルの選択、クリップボード、インストール先の変更にはテスト用の処理を使います。
 - `./tests/Install.ps1 -PreviewClicks` は配布版のプレビュー、PDF、設定、更新画面を操作します。更新プログラムは、渡された引数を記録するテスト用プログラムに置き換えます。更新や復元の確認画面で取り消した後に処理が始まると失敗します。
 
-特定の画面だけを再テストするには、別の PowerShell プロセスで `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <バージョンのフォルダー> -Only Reader` を実行します。`-Slot` には `app` と `runtime` を含むフォルダー、`-Only` には `Tools`、`Reader`、`Preview`、`Settings`、`Updates` のいずれかを指定します。外部サイトを開くボタンなどはコードの検査のみです。
+特定の画面だけを再テストするには、別の PowerShell プロセスで `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <バージョンのフォルダー> -Only Reader` を実行します。`-Slot` には `app` と `runtime` を含むフォルダー、`-Only` には `Tools`、`Reader`、`Preview`、`Settings`、`Updates`、`Reports`、`Session` のいずれかを指定します。外部サイトを開くボタンなどはコードの検査のみです。
 
 この操作には一時プロファイルと非表示のデスクトップを使います。Windows に対話型デスクトップがない場合は、エディタのクリック試験だけをスキップし、ログに警告を残します。
 

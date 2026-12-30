@@ -26,10 +26,15 @@ class Research(unittest.TestCase):
             self.assertRegex(digest, r"^[a-f0-9]{64}$")
             self.assertGreater(int(uncompressed), int(size))
         cs = (ROOT / "tools/ResearchKit.cs").read_text(encoding="utf-8")
-        editor = (ROOT / "src/typst_tools.rs").read_text(encoding="utf-8")
-        ids = re.search(r"const RESEARCH: .*? = \[(.*?)\];", editor, re.S)[1]
+        catalog = (ROOT / "src/tool_catalog.rs").read_text(encoding="utf-8")
+        ids = re.findall(r'\(\s*"(\w+)",\s*Research,\s*Typst,', catalog)
+        self.assertTrue({"research","rdkit","chemistry"} <= set(ids))
         modules = re.findall(r'new ResearchKit\("(\w+)","(\w+)","([^"]+)","([^"]+)"\)', cs)
-        self.assertCountEqual(re.findall(r'"(\w+)"', ids), [m[0] for m in modules])
+        self.assertCountEqual([key for key in ids if key not in ("research","rdkit","chemistry")],
+                              [m[0] for m in modules])
+        for feature, _, _, operations in modules:
+            rows = re.search(rf'"{feature}"\s*=>\s*&\[(.*?)\]', catalog, re.S)[1]
+            self.assertEqual(re.findall(r'\(\s*"(\w+)"', rows), operations.split(), feature)
         self.assertEqual(parts, {"python"} | {lib for _, _, libs, _ in modules for lib in libs.split()})
         for _, module, _, _ in modules:
             code = "\n".join((TOOLS / f"{f}.py").read_text(encoding="utf-8") for f in ["common", module])
@@ -87,6 +92,44 @@ class Research(unittest.TestCase):
             self.assertIn("A &amp; B", svg)
             coords = re.search(r'points="([^"]+)"', svg)[1].split()
             self.assertEqual(float(coords[0].split(",")[0]) > float(coords[-1].split(",")[0]), reverse)
+
+    def test_weighted_fit(self):
+        try:
+            import numpy, scipy
+        except ImportError:
+            self.skipTest("NumPy and SciPy are optional. Also tested by portable_research.py")
+        run = runpy.run_path(str(TOOLS / "charts.py"),
+                             init_globals=runpy.run_path(str(TOOLS / "common.py")))["run"]
+        data = dict(mode="linear", x="x", y="y", ext="", xlabel="", ylabel="",
+                    data="x,y,sd\n0,1,1\n1,3,1\n2,5,1\n3,40,1000")
+        self.assertGreater(float(dict(run(data)["rows"])["x^1"]), 10)
+        fit = dict(run(dict(data, sigma="sd"))["rows"])
+        self.assertAlmostEqual(float(fit["x^1"]), 2, places=3)
+        self.assertEqual(fit["df"], "2")
+        self.assertAlmostEqual(float(fit["χ²"]), 0.001089, places=6)
+        self.assertIn("RMSE (unweighted)", fit)
+        for bad in ("0", "-1", "nan", "inf", ""):
+            with self.assertRaises(ValueError):
+                run(dict(data, sigma="3", data=data["data"].replace("1000", bad)))
+        with self.assertRaises(ValueError):
+            run(dict(data, sigma="x"))
+        exp = dict(run(dict(data, mode="exponential", sigma="sd",
+                            data="x,y,sd\n0,1,1\n1,2,1\n2,4,1\n3,8,1\n4,16,1"))["rows"])
+        self.assertAlmostEqual(float(exp["b"]), 0.693147, places=5)
+
+    def test_named_symbols(self):
+        try:
+            import sympy
+        except ImportError:
+            self.skipTest("SymPy is optional. Also tested by portable_research.py")
+        run = runpy.run_path(str(TOOLS / "algebra.py"),
+                             init_globals=runpy.run_path(str(TOOLS / "common.py")))["run"]
+        request = dict(mode="differentiate", x="time_s", data="rate*time_s^2")
+        self.assertEqual(run(request)["math"], '$ 2 dot "rate" dot "time_s" $')
+        self.assertIn('"time_s" = 2', run(dict(request, mode="solve", data="time_s=2"))["math"])
+        for bad in ("time_s.real", "__import__('sys')", "rate[0]", "foo(1)", "a"*33):
+            with self.assertRaises(ValueError):
+                run(dict(request, data=bad))
 
     def test_preserve_peaks(self):
         reduce_line = runpy.run_path(str(TOOLS / "common.py"))["reduce_line"]

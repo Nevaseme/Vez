@@ -104,7 +104,23 @@ impl Default for Transform {
         }
     }
 }
+// Page coordinates in points. A shared projection keeps the warning and outline aligned.
+pub fn overlaps([x, y, w, h]: [f32; 4], [a, b, c, d]: [f32; 4]) -> bool {
+    x < a + c && a < x + w && y < b + d && b < y + h
+}
+
 impl Transform {
+    pub fn project(self, original: Self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+        let scale = self.percent / original.percent;
+        let pt = 72. / 25.4;
+        [
+            x + (self.x - original.x) * pt,
+            y + (self.y - original.y) * pt,
+            w * scale,
+            h * scale,
+        ]
+    }
+
     fn header(self) -> String {
         let mode = if self.overlay { "place" } else { "move" };
         format!(
@@ -302,7 +318,7 @@ pub(super) fn delimited(
 // Decode on the background paste task only, with a bounded pixel budget.
 pub fn chart_png(data: &[u8]) -> std::io::Result<Vec<u8>> {
     use std::io::{Cursor, Error};
-    let mut reader = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Bmp);
+    let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -392,6 +408,23 @@ pub fn from_sheet() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn from_sheet() -> bool {
     false
+}
+
+#[test]
+fn projected_bounds_respect_original_scale_and_touching_edges() {
+    let original = Transform {
+        percent: 50.,
+        ..Default::default()
+    };
+    let moved = Transform {
+        x: 25.4,
+        ..Default::default()
+    };
+    let dst = moved.project(original, [0., 8., 40., 20.]);
+    assert_eq!(dst, [72., 8., 80., 40.]);
+    assert!(!overlaps(dst, [152., 10., 5., 6.]));
+    assert!(!overlaps(dst, [90., 48., 5., 6.]));
+    assert!(overlaps(dst, [151., 9., 20., 12.]));
 }
 
 #[cfg(test)]

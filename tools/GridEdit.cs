@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -130,19 +127,6 @@ namespace TypstTools {
                 return w.Edit(a,b,code);
             }
         }
-        internal static string Paste(Writing w){
-            using(var image=Clipboard.GetImage()){
-                Program.Check(image!=null,"Copy an image first.");
-                string caption=Writing.Ask("Figure caption","");
-                if(caption==null)return null;
-                string id=Writing.Ask("Label","fig-"+DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-                if(id==null)return null;
-                var dir=w.Resolve(w.Dir,"images");Directory.CreateDirectory(dir);
-                string path=Path.Combine(dir,"figure-"+Guid.NewGuid().ToString("N").Substring(0,10)+".png");
-                var code=Figure("#image("+Program.Literal(w.Relative(path))+", width: 100%)",caption,id);
-                using(var f=new FileStream(path,FileMode.CreateNew))image.Save(f,ImageFormat.Png);
-                return w.Insert(code);
-            }
-        }
+
     }
 }

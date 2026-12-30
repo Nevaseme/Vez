@@ -11,6 +11,7 @@ namespace TypstTools {
         readonly Writing w;
         readonly bool ja,colors;
         readonly CheckBox enabled=new CheckBox{AutoSize=true,Margin=new Padding(5,10,12,0)};
+        readonly CheckBox keep=new CheckBox{AutoSize=true,Dock=DockStyle.Bottom};
         readonly TextBox input=new TextBox{Dock=DockStyle.Top,MaxLength=256};
         readonly PictureBox image=new PictureBox{Dock=DockStyle.Fill,BackColor=Color.White,SizeMode=PictureBoxSizeMode.Zoom};
         readonly TextBox details=new TextBox{Dock=DockStyle.Bottom,Multiline=true,ReadOnly=true,BackColor=Color.White,
@@ -38,7 +39,9 @@ namespace TypstTools {
             input.Text=molecule.Type<3?molecule.Input:"";
             input.AccessibleName=T("Name or SMILES","物質名または SMILES");
             details.AccessibleName=T("Calculated properties","計算結果");
-            Body.Controls.Add(image);Body.Controls.Add(details);Body.Controls.Add(input);
+            keep.Text=T("Include input as source comments","入力を原稿のコメントに残す");
+            keep.Visible=w.keepInputs;keep.Checked=w.inputs!=null;
+            Body.Controls.Add(image);Body.Controls.Add(details);Body.Controls.Add(input);Body.Controls.Add(keep);
             ((Button)CancelButton).Text=T("Close","閉じる");
             calculate=Add(Footer,T("Calculate","計算"),Calculate,true);
             svg=Add(Footer,T("Insert SVG","SVG を挿入"),()=>Insert(true));
@@ -139,7 +142,9 @@ namespace TypstTools {
         void Insert(bool drawing){
             var molecule=new Molecule{Input=input.Text.Trim(),Colors=colors};
             string source=drawing?molecule.Image(w,Convert.FromBase64String(result.svg)):result.Table(ja);
-            Done(w.Insert(source));
+            Done(w.InsertCalculation(source,keep.Checked?new ResearchKit.Request{
+                mode="rdkit",option=colors?"color":"mono",data=ChemicalNames.Resolve(molecule.Input)
+            }:null));
         }
     }
 }

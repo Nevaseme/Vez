@@ -22,10 +22,18 @@ mod saved_preview;
 mod document_files;
 #[path = "../../src/writing_files.rs"]
 mod writing_files;
+#[path = "../../src/writing_assets.rs"]
+mod writing_assets;
+#[path = "../../src/tinymist_data.rs"]
+mod tinymist_data;
+#[path = "../../src/tinymist_export.rs"]
+mod tinymist_export;
 #[path = "../../src/compile_report.rs"]
 mod compile_report;
 #[path = "../../src/document_report.rs"]
 mod document_report;
+#[path = "../../src/tool_layout.rs"]
+mod tool_layout;
 #[path = "../../src/pdf_export.rs"]
 mod pdf_export;
 #[path = "../../src/pdf_source.rs"]
@@ -47,5 +55,11 @@ mod writing_table;
 #[path = "../../src/writing_library.rs"]
 mod writing_library;
 
+#[path = "../../src/research_inputs.rs"]
+mod research_inputs;
+#[path = "../../src/tool_catalog.rs"]
+mod tool_catalog;
+#[path = "../../src/research_selection.rs"]
+mod research_selection;
 #[path = "../../src/research.rs"]
 mod research;

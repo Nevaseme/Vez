@@ -60,7 +60,7 @@
 
 | JSON キー | 型 | 初期値 | 選択肢 | 効果 |
 | --- | --- | --- | --- | --- |
-| `vez.writing.doi_paste` | string | `text` | `text`, `cite`, `references` | DOIをそのまま貼る、本文に引用する、参考文献だけに追加する。変換時は未登録のDOIをdoi.orgに送信します。 |
+| `vez.writing.doi_paste` | string | `text` | `text`, `cite`, `references` | DOIをそのまま貼る、本文に引用する、参考文献だけに追加する。変換時は未登録のDOIをdoi.orgに送信します。`.bib` の更新前に確認します。原稿の取り消し操作で文献は削除されません。 |
 | `vez.writing.bibliography_style` | string | `ieee` | `ieee`, `apa`, `chicago`, `mla` | 新しく作る参考文献の書式。原稿に既にある書式指定を優先します。 |
 | `vez.writing.image_folder` | string | `""` | — | 貼り付け画像の保存先を相対パスで指定します。空欄なら基準フォルダーの直下に保存します。 |
 | `vez.writing.template` | boolean | `true` | `true`, `false` | 新しい原稿を書くときにテンプレートを選べます。 |

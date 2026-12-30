@@ -70,7 +70,13 @@ if __name__ == "__main__":
             assert call(home, name, "run")[field]
             if name == "diagrams":
                 assert call(home, name, "run", {"mode": "dot", "data": "digraph G { A -> B }"})["svg"]
+            if name == "algebra":
+                eq = call(home, name, "run", dict(mode="differentiate", x="time_s", data="rate*time_s^2"))
+                assert eq["math"] == '$ 2 dot "rate" dot "time_s" $'
             if name == "regression":
+                result = call(home, name, "run", dict(mode="linear", sigma="3",
+                              data="0,1,1\n1,3,1\n2,5,1\n3,40,1000"))
+                assert abs(float(dict(result["rows"])["x^1"]) - 2) < 0.001
                 assert call(home, "plots", "remove")["removed"]
                 assert call(home, name, "run")[field]
             print(name, "OK", flush=True)

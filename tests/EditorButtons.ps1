@@ -114,6 +114,30 @@ function Wait-PreviewReady([switch]$Source) {
         }
     } 50 | Out-Null
 }
+function Test-ReportPopovers {
+    # Exercise the commands from the focused preview on a private desktop.
+    $known=$app.EditorWindows()
+    foreach($key in 114,113,112){
+        $app.Key($key)
+        if($key -eq 112){
+            Invoke-EditorButton '^Stop recording$'
+        }
+        $button=Wait-PreviewControl 'report inside editor' {Get-EditorButton '^Copy all$'} 95
+        if(@($app.EditorWindows() | Where-Object {$_ -notin $known}).Count){throw 'Unexpected report window'}
+        if($key -eq 114){
+            # Allow the 150 ms entrance to finish before checking its position.
+            Start-Sleep -Milliseconds 250
+            $button=Wait-EditorButton '^Copy all$'
+            $bounds=$window.Current.BoundingRectangle
+            if($button.Y -lt ($bounds.Top + 0.45*$bounds.Height)){throw 'Expected summary at bottom'}
+            $app.Key(27)
+        }else{
+            Invoke-EditorButton '^Close$'
+        }
+        Wait-PreviewControl 'return from report' {!(Get-EditorButton '^Copy all$')} | Out-Null
+    }
+    Write-Host 'PASS summary, document profile and server recording inside editor'
+}
 function Test-PreviewButtons {
     Wait-EditorButton '^\d+ / 3$' | Out-Null
     $retry=[Diagnostics.Stopwatch]::StartNew()
@@ -242,8 +266,13 @@ function Test-ReaderButtons([string]$Pdf){
         }
         Invoke-EditorButton '^Reload$'
         Wait-EditorButton '^\d+ / 3$' | Out-Null
-        # The page picker needs the complete JSON request over stdin.
+        # Native navigation works before opening the optional Windows viewer.
         Invoke-EditorButton '^Pages$'
+        Invoke-EditorButton '^Go to page$' MenuItem
+        Wait-EditorButton '^Close$' | Out-Null
+        Invoke-EditorButton '^Close$'
+        Invoke-EditorButton '^Pages$'
+        Invoke-EditorButton '^Thumbnails and bookmarks… \(Windows\)$' MenuItem
         Close-TestDialog 'reader.pdf'
         Invoke-EditorButton '^Open in separate window$'
         Invoke-EditorButton '^Return to tab$'

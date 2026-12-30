@@ -76,11 +76,7 @@ impl Sheet {
     ) -> Option<&Equation> {
         if self.notice_at == Some(offset) {
             builder.flush_text();
-            let note = if ui::vez_i18n::enabled() {
-                "数式の描画上限に達したため、一部の数式を文字で表示します。"
-            } else {
-                "Some equations are shown as text because the preview reached its rendering limit."
-            };
+            let note = ui::vez_i18n::Message::MathBudget.text();
             builder.append_child(
                 div()
                     .child(ui::Label::new(note).color(ui::Color::Warning))

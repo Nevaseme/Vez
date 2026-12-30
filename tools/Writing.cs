@@ -43,16 +43,15 @@ namespace TypstTools {
         public string file,root,main;
         public string chemistryFolder {get;set;}
         public Dictionary<string,bool> research {get;set;}
+        public string feature {get;set;}
+        public bool keepInputs {get;set;}
+        public ResearchKit.Request inputs {get;set;}
         public bool rdkit {get;set;}
         public bool chemistryAtRoot {get;set;}
         public string bibliographyStyle {get;set;}
         public Compilation compiler {get;set;}
         public string layoutToken {get;set;}
         public object[] rows {get;set;}
-        public object[] families {get;set;}
-        public object[] used {get;set;}
-        public string packageDir {get;set;}
-        public string output {get;set;}
         public int page {get;set;}
         public string fileStamp {get;set;}
         public string owner {get;set;}
@@ -90,6 +89,15 @@ namespace TypstTools {
             return Json.Serialize(new {start=offset,end=offset+length,text=change});
         }
         internal string Insert(string s){return Edit(start,end,s);}
+        internal string InsertCalculation(string output,ResearchKit.Request request){
+            if(!keepInputs||request==null||request.file!=null)return Insert(output);
+            // Keep whole-line boundaries. The editor wraps inputs and output as a single edit.
+            return Json.Serialize(new {
+                start=Program.Utf8.GetByteCount(text.Substring(0,start)),
+                end=Program.Utf8.GetByteCount(text.Substring(0,end)),
+                text=output.Replace("\r\n","\n"), inputs=request
+            });
+        }
         internal static string Open(string file){return Json.Serialize(new {open=file});}
         internal bool IsDirty(string name){
             return (dirtyFiles??new string[0]).Contains(name,StringComparer.OrdinalIgnoreCase);
@@ -187,7 +195,6 @@ namespace TypstTools {
             if(compiler!=null)Compilation.Current=compiler;
             if(mode=="pdf-copy"||mode=="pdf-embed")return NativePdf.SaveAnnotations(this,mode=="pdf-embed");
             if(mode=="pdf-navigate")return PdfNavigation.Run(this);
-            if(mode=="new")return Documents.New();
             file=Program.LocalPath(file);root=Program.LocalPath(root);Program.CheckPath(root,file);
             if(main!=null){main=Program.LocalPath(main);Program.CheckPath(root,main);}
             if(dirtyFiles!=null)dirtyFiles=dirtyFiles.Select(Program.LocalPath).ToArray();
@@ -202,11 +209,9 @@ namespace TypstTools {
             if(mode=="chemistry")return Molecule.Run(this);
             if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
             if(mode=="present"){Documents.Present(this);return null;}
-            if(mode.StartsWith("tm-",StringComparison.Ordinal))return Tinymist.Run(this,mode);
             if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);
             if(mode=="arrange")return NativePdf.FigureBounds(this);
             if(mode=="grid")return GridEdit.Run(this);
-            if(mode=="paste")return GridEdit.Paste(this);
             throw new InvalidDataException("Unknown action");
         }
         internal static int Run(string mode){

@@ -112,7 +112,7 @@ namespace TypstTools {
             }
         }
         internal sealed class Request {
-            public string mode,data,ext,sheet,x,y,xlabel,ylabel,option;
+            public string mode,data,ext,sheet,x,y,sigma,xlabel,ylabel,option;
             public string file {get;set;}
         }
         internal sealed class Result {

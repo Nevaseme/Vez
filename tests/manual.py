@@ -40,7 +40,7 @@ def palette(action):
 def commands():
     windows = read("patches/keymaps.patch").split("+++ b/assets/keymaps/default-windows.json", 1)[1]
     apply = "\n".join(l[1:] for l in windows.splitlines() if l.startswith("+"))
-    apply += "\n" + read("patches/workspace.patch")
+    apply += "\n" + "\n".join(read(f"patches/{p}.patch") for p in ("workspace", "zed", "menus", "project_panel", "search"))
     keys = {}
     for line in apply.splitlines():
         if '"bindings":' not in line:
@@ -145,7 +145,7 @@ def settings():
     paths = re.findall(r'"pdf-[\w-]+",\s*pdf_export::(\w+),', ui)
     default = re.search(r'get\("outputPath"\).*?unwrap_or\(pdf_export::(\w+)\)', ui, re.S)[1]
     add(SERVER + "outputPath", "string", folders[default], [folders[p] for p in paths])
-    project = ui.split("fn project_settings(")[1]
+    project = read("src/project_settings.rs").split("fn project_settings(")[1]
     for key, kind in [("fontPaths", "string[]"), ("vezDisabledFonts", "string[]"),
                       ("inputs", "object"), ("rootPath", "string")]:
         require(f'"{key}"' in project, key)
@@ -212,12 +212,12 @@ def validate_example(data, settings, prefix=""):
 
 def check_controls(files):
     # These toolbar actions do not all have palette IDs.
-    tools = read("src/typst_tools.rs")
+    tools = read("src/preview_controls.rs")
     pdf = read("src/pdf_reader.rs").split("for (key, text, disabled) in [")[1].split("] {")[0]
     labels = re.findall(r'\("[\w-]+", "([A-Za-z][^"]*)"', pdf)
     items = tools.split("for (kind, title) in [")[1].split("] {")[0]
     labels.extend(re.findall(r'\("[\w-]+", "([^"]+)"\)', items))
-    translations = dict(re.findall(r'"([^"]+)" => "([^"]+)"', read("src/vez_i18n.rs")))
+    translations = dict(re.findall(r'"([^"]+)" => "([^"]+)"', read("src/locale_ja.rs")))
     for lang in ("", ".ja"):
         text = files[ROOT / f"docs/features{lang}.md"]
         for label in labels:
@@ -281,7 +281,7 @@ def check(files, write=False):
     require('"{HOME}/blob/main/docs/{page}{suffix}.md"' in menu, "manual URL")
     require(sorted(routes.values()) == sorted(PAGES) and all(
         f"vez::{key}" in catalogs["actions"] and re.search(rf"\),\s*{key},?\s*\)", menu) for key in routes
-    ) and "crate::typst_preview::manual_menu()" in read("patches/workspace.patch"), "check Help menu")
+    ) and "crate::typst_preview::manual_menu()" in read("patches/zed.patch"), "check Help menu")
     return catalogs
 
 

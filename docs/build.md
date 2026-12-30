@@ -4,6 +4,8 @@
 
 Use Windows x64, PowerShell 7, Git, Python 3.11+, Rustup, Visual Studio C++ tools with Spectre-mitigated libraries, the Windows SDK and .NET Framework 4.8.
 
+The Windows setup, updater and optional tools require .NET Framework. Live preview, standard PDF export, document summary, profiling, new documents and image paste work without the Windows-only `TypstTools.exe`.
+
 ## Local checks
 
 From the repository root, run the checks for the part you changed.
@@ -37,7 +39,7 @@ python builder/core.py check-package
 - `./tests/Tools.ps1` opens the writing, reading and Setup forms and checks the results of button clicks. File pickers, the clipboard and installation changes use test doubles.
 - `./tests/Install.ps1 -PreviewClicks` exercises preview, PDF, settings and update controls in the packaged editor. A test helper records update requests. The test fails if cancelling a confirmation starts an installation change.
 
-To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <version-directory> -Only Reader` in a separate process. Point `-Slot` at the directory containing `app` and `runtime`. Choose `Tools`, `Reader`, `Preview`, `Settings` or `Updates` for `-Only`. Some controls, including external links, are checked only in source.
+To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <version-directory> -Only Reader` in a separate process. Point `-Slot` at the directory containing `app` and `runtime`. Choose `Tools`, `Reader`, `Preview`, `Settings`, `Updates`, `Reports` or `Session` for `-Only`. Some controls, including external links, are checked only in source.
 
 The editor runs with a disposable profile on a private Windows desktop. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
 

@@ -76,54 +76,7 @@ pub(super) fn has_unsaved_files(
         })
 }
 
-fn writing_helper() -> Result<util::command::Command> {
-    use util::command::Stdio;
-    let exe = preview_platform::helper("TypstTools")?;
-    ensure!(
-        exe.is_file(),
-        "Writing tools are unavailable in this installation."
-    );
-    let mut child = util::command::new_command(&exe);
-    child
-        .current_dir(exe.parent().context("Missing app directory")?)
-        .kill_on_drop(true)
-        .stdout(Stdio::piped());
-    Ok(child)
-}
-
-pub(super) async fn insert_dialog(
-    kind: &str,
-    file: &std::path::Path,
-    root: &std::path::Path,
-) -> Result<String> {
-    use util::command::Stdio;
-    let mut child = writing_helper()?
-        .arg(kind)
-        .arg(file)
-        .arg(root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let out = child.stdout.take().context("Missing output pipe")?;
-    let err = child.stderr.take().context("Missing error pipe")?;
-    let (data, log) = smol::future::try_zip(
-        compiler::read_limited(out, 64 << 20),
-        compiler::read_limited(err, 8 << 20),
-    )
-    .await?;
-    ensure!(
-        child.status().await?.success(),
-        "{}",
-        String::from_utf8_lossy(&log).trim()
-    );
-    let mut text = String::from_utf8(data)?;
-    if text.starts_with('\u{feff}') {
-        text.remove(0);
-    }
-    Ok(text)
-}
-
-fn run_editor_tool(
+pub(super) fn run_editor_tool(
     ws: &mut Workspace,
     editor: Entity<Editor>,
     kind: &'static str,
@@ -184,11 +137,7 @@ fn run_editor_tool(
                     )
                 })
                 .collect();
-            let title = if ui::vez_i18n::enabled() {
-                "保存済みの原稿から見出しを検索"
-            } else {
-                "Find a heading in the saved document"
-            };
+            let title = ui::vez_i18n::Message::FindHeading.text();
             let pick = ws.update_in(cx, |ws, win, cx| {
                 writing_picker::pick(ws, win, cx, title, labels)
             })?;
@@ -220,10 +169,7 @@ fn run_editor_tool(
             })?;
             return Ok(());
         }
-        #[cfg(unix)]
-        let inserted = writing_portable::image(&path,&root,cx).await;
-        #[cfg(not(unix))]
-        let inserted = insert_dialog(kind, &path, &root).await;
+        let inserted = writing_native::image(&path, &root, &ws, cx).await;
         let text = match inserted {
             Ok(text) if text.is_empty() => return Ok(()),
             Ok(text) => text,
@@ -236,6 +182,9 @@ fn run_editor_tool(
             if let Some(ed) = editor.upgrade()
                 && source(&ed, cx).as_ref() == Some(&buffer)
                 && buffer.read(cx).version() == version
+                && path_of(&buffer, cx).as_ref() == Some(&path)
+                && !buffer.read(cx).has_conflict()
+                && !ed.read(cx).read_only(cx)
                 && ed.read(cx).selections.newest_anchor() == &selection
                 && ed.read(cx).selections.count() == 1
                 && ws
@@ -246,9 +195,14 @@ fn run_editor_tool(
                 win.activate_window();
                 win.focus(&ed.focus_handle(cx), cx);
             } else {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                ws.show_error(
-                    anyhow::anyhow!("Source or selection changed. Copied Typst to clipboard."),
+                let _ = win.prompt(
+                    gpui::PromptLevel::Warning,
+                    ui::vez_i18n::text(
+                        "The document or selection changed. Image not inserted.",
+                        "原稿または選択範囲が変わったため画像を挿入しませんでした。",
+                    ),
+                    Some(&text),
+                    &["OK"],
                     cx,
                 );
             }
@@ -288,7 +242,15 @@ macro_rules! writing_actions {
 
         pub(super) fn register_writing_actions(ws: &mut Workspace) {
             $(ws.register_action(|ws, _: &$name, win, cx| {
-                let ed = ws.item_for_action(win, cx).and_then(|i| i.act_as::<Editor>(cx));
+                let ed = ws.item_for_action(win, cx).and_then(|item| {
+                    item.act_as::<Editor>(cx).or_else(|| {
+                        if matches!($mode, "writing" | "research" | "chemistry" | "tm-summary" | "tm-profile" | "tm-activity" | "tm-server" | "tm-ast" | "tm-cov" | "tm-test") {
+                            item.downcast::<Preview>()?.read(cx).editor.upgrade()
+                        } else {
+                            None
+                        }
+                    })
+                });
                 writing_command(ws, ed, $mode, win, cx);
             });)+
             ws.register_action(|_, _: &TinymistLog, win, cx| {
@@ -342,46 +304,6 @@ writing_actions! {
     MarkdownNotes => "notes",
     LinksAndBacklinks => "links",
     Recovery => "recovery",
-}
-
-// Snapshot only on explicit requests. Helpers receive text through a pipe,
-// never on the command line. Accept a single bounded edit against its version.
-pub(super) async fn writing_request(mode: &str, payload: Value) -> Result<Value> {
-    use smol::io::AsyncWriteExt;
-    use util::command::Stdio;
-    let [pdf, png, svg] = settings_ui::typst_features::export_actions();
-    let mut child = writing_helper()?
-        .env("VEZ_AFTER_PDF", pdf)
-        .env("VEZ_AFTER_PNG", png)
-        .env("VEZ_AFTER_SVG", svg)
-        .arg("writing")
-        .arg(mode)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut input = child.stdin.take().context("Missing input pipe")?;
-    // The helper may keep a dialog open. Release both the document and
-    // the wire buffer before waiting for it, especially for large PDFs.
-    {
-        let encoded = serde_json::to_vec(&payload)?;
-        drop(payload);
-        input.write_all(&encoded).await?;
-        // On Windows the async pipe buffers writes on a worker thread.
-        // Drain it before closing stdin or the helper can see a truncated request.
-        input.flush().await?;
-    }
-    drop(input);
-    let out = child.stdout.take().context("Missing output pipe")?;
-    let bytes = compiler::read_limited(out, (64 << 20) - 1).await?;
-    ensure!(child.status().await?.success(), "Writing tool failed");
-    if bytes.is_empty() {
-        return Ok(Value::Null);
-    }
-    let reply: Value = serde_json::from_slice(&bytes)?;
-    if let Some(msg) = reply["error"].as_str() {
-        anyhow::bail!("{msg}")
-    }
-    Ok(reply)
 }
 
 pub(super) fn valid_edit_range(b: &Buffer, start: usize, end: usize) -> bool {
@@ -570,7 +492,7 @@ pub(super) fn doi_paste(
     });
 }
 
-fn writing_command(
+pub(super) fn writing_command(
     ws: &mut Workspace,
     ed: Option<Entity<Editor>>,
     mode: &'static str,
@@ -578,25 +500,7 @@ fn writing_command(
     cx: &mut Context<Workspace>,
 ) {
     if mode == "writing" {
-        let ja = ui::vez_i18n::enabled();
-        let typst = ed.as_ref().is_some_and(|ed| source(ed, cx).is_some());
-        let (commands, labels) = writing_picker::tools(typst, ja);
-        let title = if ja {
-            "執筆ツール"
-        } else {
-            "Writing tools"
-        };
-        let pick = writing_picker::pick(ws, win, cx, title, labels);
-        cx.spawn_in(win, async move |ws, cx| {
-            if let Ok(Some(index)) = pick.recv().await
-                && let Some(&mode) = commands.get(index)
-            {
-                ws.update_in(cx, |ws, win, cx| writing_command(ws, ed, mode, win, cx))
-                    .ok();
-            }
-        })
-        .detach();
-        return;
+        return writing_picker::open_catalog(ws, ed, false, win, cx);
     }
     if matches!(mode, "reader" | "reader-alternate" | "font-dir") {
         let font = mode == "font-dir";
@@ -652,11 +556,7 @@ fn writing_command(
                             .as_ref()
                             .is_none_or(|e| source(e, cx).as_ref() == Some(&p.root))
                 })
-                .context(if ui::vez_i18n::enabled() {
-                    "親原稿の Live プレビューを開いてください。"
-                } else {
-                    "Open the main document in Live preview first."
-                })?;
+                .context(ui::vez_i18n::Message::OpenMain.text())?;
             let p = preview.read(cx);
             let live = p.live.clone().context("No preview")?;
             let buffer = p.root.clone();
@@ -701,17 +601,39 @@ fn writing_command(
         }
         return;
     }
-    #[cfg(unix)]
     if mode == "paste" {
-        if let Some(ed) = ed
-            && let Some(item) = cx.read_from_clipboard()
-            && item.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::Image(_)))
-        {
-            ed.update(cx, |ed, cx| ed.paste_item(&item, win, cx));
+        let image = cx.read_from_clipboard().and_then(|item| {
+            item.into_entries().find_map(|entry| match entry {
+                gpui::ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image),
+                _ => None,
+            })
+        });
+        if let (Some(ed), Some(image)) = (ed, image) {
+            if !ed.update(cx, |ed, cx| {
+                writing_native::paste_figure(ed, image, win, cx)
+            }) {
+                ws.show_error(
+                    anyhow::anyhow!(
+                        "{}",
+                        writing_ui::writing_label(
+                            "Open an editable local Typst file.",
+                            "編集可能なローカルの Typst 原稿を開いてください。"
+                        )
+                    ),
+                    cx,
+                );
+            }
         } else {
-            ws.show_error(anyhow::anyhow!("{}", writing_ui::writing_label(
-                "Copy an image first.", "先に画像をコピーしてください。"
-            )), cx);
+            ws.show_error(
+                anyhow::anyhow!(
+                    "{}",
+                    writing_ui::writing_label(
+                        "Copy an image first.",
+                        "先に画像をコピーしてください。"
+                    )
+                ),
+                cx,
+            );
         }
         return;
     }
@@ -735,14 +657,16 @@ fn run_writing(
     {
         return;
     }
-    const RESEARCH: [&str; 6] = [
-        "plots",
-        "regression",
-        "algebra",
-        "diagrams",
-        "crystals",
-        "spectra",
-    ];
+    let feature = match mode {
+        "rdkit" | "chemistry" => Some(mode),
+        _ => tool_catalog::research_features().find(|&id| id == mode),
+    };
+    let mut mode = match feature {
+        Some("rdkit" | "chemistry") => "chemistry",
+        Some(_) => "research",
+        None => mode,
+    };
+    let mut selection = None;
     let mut discovery = None;
     let mut preferred = None;
     let detached = mode == "new";
@@ -795,24 +719,33 @@ fn run_writing(
         if matches!(mode, "doi-cite" | "doi-only" | "cite" | "uncited") {
             payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
         }
-        if mode == "research" {
-            for key in RESEARCH {
-                payload["research"][key] = json!(ui::vez_i18n::option(key));
-            }
+        let calculation = matches!(mode, "chemistry" | "research");
+        if calculation
+            && !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("typ"))
+        {
+            ws.show_error(
+                anyhow::anyhow!(
+                    "{}",
+                    ui::vez_i18n::text(
+                        "Open a Typst document first.",
+                        "先に Typst 原稿を開いてください。"
+                    )
+                ),
+                cx,
+            );
+            return;
         }
-        if matches!(mode, "chemistry" | "research") {
-            payload["rdkit"] = json!(ui::vez_i18n::option("rdkit"));
-            payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
-            payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
-        }
-        // Tinymist already has the live document. Only send source text to
-        // helpers that inspect or edit it. AST and ANSI need positions only.
+        // For editor-native insertions retain only byte offsets and one character
+        // of context. Do not copy large manuscripts into picker requests.
+        let insertion = matches!(mode, "tm-label" | "tm-symbol" | "tm-font" | "tm-insert");
         let text = match mode {
-            "tm-label" | "tm-symbol" | "tm-font" | "tm-summary" | "tm-insert" => true,
+            "tm-summary" => true,
             "export" | "present" | "external" => false,
             _ => !tinymist,
         };
-        if text || matches!(mode, "tm-ast" | "tm-ansi") {
+        if insertion || text || matches!(mode, "tm-ast" | "tm-ansi") {
             if (text && buffer.read(cx).len() > 8 * 1024 * 1024)
                 || ed.read(cx).selections.count() != 1
             {
@@ -834,7 +767,46 @@ fn run_writing(
             if !valid_edit_range(b, start, end) {
                 return;
             }
-            if text {
+            if insertion {
+                payload["start"] = json!(start);
+                payload["end"] = json!(end);
+                if mode == "tm-label" {
+                    payload["afterAt"] = json!(b.reversed_chars_at(start).next() == Some('@'));
+                }
+            } else if calculation {
+                if feature.is_none()
+                    && !research_inputs::starts_block(
+                        b.text_for_range(start..end).flat_map(str::chars),
+                    )
+                {
+                    return writing_picker::open_catalog(ws, Some(ed), true, win, cx);
+                }
+                let newline = start < end && b.reversed_chars_at(end).next() == Some('\n');
+                let region = research_selection::Selection::capture(
+                    start..end,
+                    b.reversed_chars_at(start),
+                    b.chars_at(end),
+                    newline,
+                    cfg!(windows) && mode == "chemistry",
+                );
+                let original = b.text_for_range(region.sent.clone()).collect::<String>();
+                mode = match region.request(original, feature, cfg!(windows), &mut payload) {
+                    Ok(backend) => backend,
+                    Err(err) => {
+                        ws.show_error(err, cx);
+                        return;
+                    }
+                };
+                if mode == "research" {
+                    for key in tool_catalog::research_features() {
+                        payload["research"][key] = json!(ui::vez_i18n::option(key));
+                    }
+                }
+                payload["rdkit"] = json!(ui::vez_i18n::option("rdkit"));
+                payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
+                payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
+                selection = Some(region);
+            } else if text {
                 let contents = b.text();
                 let start = if let Some(raw) = pasted {
                     let Some(from) = end.checked_sub(raw.len()) else {
@@ -863,7 +835,8 @@ fn run_writing(
                         | "reference"
                         | "doi-cite"
                         | "doi-only"
-                ) || cfg!(unix) {
+                ) || cfg!(unix)
+                {
                     payload["start"] = json!(start);
                     payload["end"] = json!(end);
                 } else {
@@ -901,7 +874,24 @@ fn run_writing(
                 .filter(|p| p.starts_with(&root))
         });
         payload["main"] = json!(main);
-        if !tinymist || matches!(mode, "tm-profile" | "tm-test" | "tm-cov") {
+        // Only operations that inspect or update other project files need
+        // to walk all open buffers. Keep the guard for shared figures and BibTeX.
+        if matches!(
+            mode,
+            "tm-profile"
+                | "tm-test"
+                | "tm-cov"
+                | "export"
+                | "external"
+                | "present"
+                | "cite"
+                | "reference"
+                | "uncited"
+                | "doi-cite"
+                | "doi-only"
+                | "research"
+                | "chemistry"
+        ) {
             let dirty_files: Vec<_> = ws
                 .project()
                 .read(cx)
@@ -923,18 +913,6 @@ fn run_writing(
         }
         if tinymist {
             if mode == "tm-summary" {
-                if let Some((elapsed, pages)) = ws.items_of_type::<Preview>(cx).find_map(|v| {
-                    let p = v.read(cx);
-                    let info = &p.compilation;
-                    (path_of(&p.root, cx).as_ref() == Some(main.as_ref().unwrap_or(&path))
-                        && info.state == "compileSuccess")
-                        .then_some((info.elapsed, info.counts.map(|(_, _, pages)| pages)))
-                }) {
-                    payload["elapsed"] = json!(elapsed);
-                    if let Some(pages) = pages {
-                        payload["page"] = json!(pages);
-                    }
-                }
                 payload["checkFonts"] = json!(ui::vez_i18n::option("missing-fonts"));
             }
             if main.is_none()
@@ -1009,6 +987,27 @@ fn run_writing(
                 return;
             }
         }
+        if mode == "tm-summary" {
+            // Root discovery may have selected a different document. Never
+            // attach a chapter's or a stopped preview's metrics to it.
+            if let Some(file) = payload["main"]
+                .as_str()
+                .or_else(|| payload["file"].as_str())
+                && let Ok(Some((elapsed, pages))) = ws.update(cx, |ws, cx| {
+                    ws.items_of_type::<Preview>(cx).find_map(|v| {
+                        let p = v.read(cx);
+                        let info = &p.compilation;
+                        (p.mode == Mode::Live
+                            && info.state == "compileSuccess"
+                            && path_of(&p.root, cx).as_deref() == Some(std::path::Path::new(file)))
+                        .then_some((info.elapsed, info.counts.map(|(_, _, pages)| pages)))
+                    })
+                })
+            {
+                payload["elapsed"] = json!(elapsed);
+                payload["page"] = json!(pages);
+            }
+        }
         if mode == "tm-profile" {
             let target = payload["main"]
                 .as_str()
@@ -1021,13 +1020,35 @@ fn run_writing(
             };
             payload["compiler"] = options;
         }
-        let res = if matches!(mode, "grid" | "new-table") {
+        let res = if mode == "new" {
+            writing_native::new_document(&ws, cx).await
+        } else if matches!(mode, "grid" | "new-table") {
             edit_table(payload, mode == "new-table", &ws, cx).await
         } else if matches!(
             mode,
             "cite" | "uncited" | "reference" | "doi-cite" | "doi-only"
         ) {
-            citation_tool(mode, payload, &ws, cx).await
+            citation_tool(mode, payload, &ws, cx, |cx| {
+                guard
+                    .as_ref()
+                    .is_some_and(|(editor, buffer, version, path)| {
+                        let b = buffer.read(cx);
+                        editor.upgrade().is_some_and(|e| {
+                            !e.read(cx).read_only(cx)
+                                && e.read(cx).buffer().read(cx).as_singleton().as_ref()
+                                    == Some(buffer)
+                        }) && b
+                            .file()
+                            .and_then(|f| f.as_local())
+                            .map(|f| f.abs_path(cx))
+                            .as_ref()
+                            == Some(path)
+                            && &b.version() == version
+                            && !b.has_conflict()
+                            && !b.read_only()
+                    })
+            })
+            .await
         } else if mode == "recovery" {
             recover_draft(payload, &ws, cx).await
         } else if mode.starts_with("tm-") {
@@ -1039,8 +1060,8 @@ fn run_writing(
             } else {
                 writing_portable::show(mode, payload, &ws, cx).await
             }
-            #[cfg(not(unix))]
-            writing_request(mode, payload).await
+            #[cfg(windows)]
+            windows_tools::request(mode, payload).await
         };
         let result: Result<()> = async {
             let reply = res?;
@@ -1069,8 +1090,7 @@ fn run_writing(
                 return anyhow::Ok(());
             }
             if mode == "research" && reply["research"].is_object() {
-                let changes = RESEARCH
-                    .into_iter()
+                let changes = tool_catalog::research_features()
                     .filter_map(|key| reply["research"][key].as_bool().map(|v| (key, v)))
                     .collect::<Vec<_>>();
                 if !changes.is_empty() {
@@ -1115,10 +1135,11 @@ fn run_writing(
                 let path = PathBuf::from(target);
                 ensure!(
                     path.is_absolute()
-                        && path.extension().is_some_and(|e| matches!(
-                            e.to_str(),
-                            Some("typ" | "md" | "tex" | "qmd" | "markdown" | "png" | "svg")
-                        )),
+                        && path.extension().is_some_and(|e| [
+                            "typ", "md", "tex", "qmd", "markdown", "png", "svg"
+                        ]
+                        .iter()
+                        .any(|ext| e.eq_ignore_ascii_case(ext))),
                     "Invalid document"
                 );
                 ws.update_in(cx, |ws, win, cx| {
@@ -1130,6 +1151,13 @@ fn run_writing(
             {
                 let start = usize::try_from(reply["start"].as_u64().context("Invalid edit")?)?;
                 let end = usize::try_from(reply["end"].as_u64().context("Invalid edit")?)?;
+                let block = reply["inputs"].is_object();
+                let (start, end) = if let Some(region) = &selection {
+                    let range = region.edit(start..end, block)?;
+                    (range.start, range.end)
+                } else {
+                    (start, end)
+                };
                 ws.update_in(cx, |_, _, cx| {
                     let ed = ed.upgrade().context("Document closed")?;
                     let b = buffer.read(cx);
@@ -1147,17 +1175,29 @@ fn run_writing(
                         "The document changed. Reopen the tool and review the current text."
                     );
                     ensure!(valid_edit_range(b, start, end), "Invalid edit range");
+                    let wrapped;
+                    let edit = if let Some(region) = &selection
+                        && block
+                    {
+                        wrapped = research_inputs::wrap(&reply["inputs"], edit, region.newline)?;
+                        wrapped.as_str()
+                    } else {
+                        edit
+                    };
                     let header = if let Some(function) = reply["chemistry"].as_str() {
                         chemistry::import(&b.text(), start, function, false)?
                     } else {
                         String::new()
                     };
                     buffer.update(cx, |b, cx| {
+                        // A delayed lookup must not swallow the paste or subsequent typing in Undo.
+                        b.finalize_last_transaction();
                         if !header.is_empty() && start > 0 {
                             b.edit([(0..0, header), (start..end, edit.to_owned())], None, cx)
                         } else {
                             b.edit([(start..end, header + edit)], None, cx)
-                        }
+                        };
+                        b.finalize_last_transaction();
                     });
                     anyhow::Ok(())
                 })??;
@@ -1262,1078 +1302,4 @@ pub(super) fn tools_init(cx: &mut App) {
         preview_action!(ToggleLowMemory, Preview::toggle_light);
     })
     .detach();
-}
-
-enum PrintedOutput {
-    Pdf(Arc<saved_preview::Output>, String),
-    Page(Arc<saved_preview::Output>, u32, u32),
-}
-
-impl PrintedOutput {
-    async fn render(
-        mode: Mode,
-        path: &std::path::Path,
-        root: &std::path::Path,
-        options: &Value,
-        force: bool,
-        page: u32,
-        cache: &mut Option<Box<saved_preview::PageCache>>,
-    ) -> Result<Self> {
-        match mode {
-            Mode::Page => {
-                let output = cache
-                    .get_or_insert_with(Default::default)
-                    .page(
-                        &preview_platform::tinymist()?,
-                        root,
-                        path,
-                        options,
-                        page,
-                        force,
-                    )
-                    .await?;
-                let (number, total) = output.page.context("Missing page number")?;
-                Ok(Self::Page(output, number, total))
-            }
-            Mode::Pdf | Mode::Draft | Mode::Edit => {
-                let binary = preview_platform::tinymist()?;
-                let (file, stamp) = match mode {
-                    Mode::Edit => document_files::editable(&binary, root, path, options).await?,
-                    Mode::Draft => (
-                        document_files::draft(&binary, root, path, options).await?,
-                        String::new(),
-                    ),
-                    _ => (
-                        saved_preview::pdf(&binary, root, path, options).await?,
-                        String::new(),
-                    ),
-                };
-                Ok(Self::Pdf(file, stamp))
-            }
-            Mode::Live => anyhow::bail!("Live preview uses the language server"),
-        }
-    }
-}
-
-pub(super) struct PrintedPage(Arc<saved_preview::Output>);
-impl Render for PrintedPage {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .image_cache(gpui::retain_all("printed-page"))
-            .id("typst-page")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
-            .child(gpui::img(self.0.path.clone()).w_full().h_auto())
-    }
-}
-
-pub(super) fn follow_button(
-    owner: WeakEntity<Preview>,
-    following: bool,
-    always: bool,
-) -> ui::IconButton {
-    use ui::vez_i18n::label as tr;
-    let label = tr(if always {
-        "Center on cursor"
-    } else if following {
-        "Pause following"
-    } else {
-        "Return to cursor and resume following"
-    });
-    ui::IconButton::new("follow", ui::IconName::Crosshair)
-        .aria_label(label)
-        .toggle_state(following)
-        .selected_icon_color(Color::Accent)
-        .tooltip(ui::Tooltip::text(label))
-        .on_click(move |_, _, cx| {
-            owner.update(cx, |p, cx| p.toggle(cx)).ok();
-        })
-}
-
-pub(super) struct Floating {
-    pub(super) live: Option<Entity<Live>>,
-    raster: Option<Entity<PrintedPage>>,
-}
-
-impl Render for Floating {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        if let Some(live) = &self.live {
-            return v_flex().size_full().child(live.clone()).into_any_element();
-        }
-        if let Some(page) = &self.raster {
-            return v_flex().size_full().child(page.clone()).into_any_element();
-        }
-        div().size_full().into_any_element()
-    }
-}
-
-impl Preview {
-    pub(super) fn clear_page(&mut self, cx: &mut App) {
-        self.page_cache = None;
-        self.raster = None;
-        if let Some(handle) = self.floating {
-            handle
-                .update(cx, |f, _, cx| {
-                    f.raster = None;
-                    cx.notify();
-                })
-                .ok();
-        }
-    }
-    fn mount_page(
-        &mut self,
-        file: Arc<saved_preview::Output>,
-        index: u32,
-        total: u32,
-        cx: &mut Context<Self>,
-    ) {
-        self.page = index;
-        self.pages = total;
-        let page = cx.new(|_| PrintedPage(file));
-        if let Some(handle) = self.floating {
-            handle
-                .update(cx, |f, _, cx| {
-                    f.raster = Some(page.clone());
-                    cx.notify();
-                })
-                .ok();
-        }
-        self.raster = Some(page);
-    }
-    pub(super) fn mount_live(&mut self, view: Entity<Live>, cx: &mut Context<Self>) {
-        if let Some(handle) = self.floating {
-            handle
-                .update(cx, |f, _, cx| {
-                    f.live = Some(view.clone());
-                    cx.notify();
-                })
-                .ok();
-        }
-        self.live = Some(view);
-        cx.notify();
-    }
-
-    fn float(&mut self, _win: &mut Window, cx: &mut Context<Self>) {
-        if self.moving {
-            return;
-        }
-        if let Some(handle) = self.floating.take() {
-            handle
-                .update(cx, |_, win, _| {
-                    win.remove_window();
-                })
-                .ok();
-            cx.notify();
-            return;
-        }
-        self.moving = true;
-        let preview = cx.weak_entity();
-        let task = cx.open_window(gpui::WindowOptions::default(), move |win, cx| {
-            win.set_window_title("Typst Preview");
-            win.on_window_should_close(cx, move |_, cx| {
-                preview
-                    .update(cx, |p, cx| {
-                        p.floating = None;
-                        cx.notify();
-                    })
-                    .ok();
-                true
-            });
-            cx.new(|_| Floating {
-                live: None,
-                raster: None,
-            })
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            if this.upgrade().is_none() {
-                if let Ok(h) = result {
-                    h.update(cx, |_, w, _| w.remove_window()).ok();
-                }
-                return;
-            }
-            this.update(cx, |p, cx| {
-                p.moving = false;
-                if let Some(handle) = result.log_err() {
-                    if handle
-                        .update(cx, |f, _, cx| {
-                            f.raster = p.raster.clone();
-                            f.live = p.live.clone();
-                            cx.notify();
-                        })
-                        .is_ok()
-                    {
-                        p.floating = Some(handle);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    pub(super) fn root_editor(&self, cx: &App) -> Option<Entity<Editor>> {
-        self.workspace
-            .upgrade()?
-            .read(cx)
-            .items_of_type::<Editor>(cx)
-            .find(|e| source(e, cx).as_ref() == Some(&self.root))
-    }
-    pub(super) fn tool(&mut self, kind: &'static str, win: &mut Window, cx: &mut Context<Self>) {
-        if matches!(kind, "refs" | "check") {
-            self.research_open(kind == "check", cx);
-            return;
-        }
-        // Workspace commands can read or replace this very preview. A
-        // Context::defer_in callback would hold its update lease again.
-        let origin = cx.weak_entity();
-        win.defer(cx, move |win, cx| {
-            let Some(view) = origin.upgrade() else { return };
-            let preview = view.read(cx);
-            let editor = if matches!(kind, "outline" | "export-pdf" | "writing-arrange") {
-                preview.root_editor(cx).or_else(|| preview.editor.upgrade())
-            } else {
-                preview.editor.upgrade()
-            };
-            let (Some(ws), Some(editor)) = (preview.workspace.upgrade(), editor) else {
-                return;
-            };
-            ws.update(cx, |ws, cx| {
-                if kind == "choose" {
-                    if let Some(file) = source(&editor, cx) {
-                        choose_document(ws, editor, file, win, cx);
-                    }
-                    return;
-                }
-                win.focus(&editor.focus_handle(cx), cx);
-                if let Some(mode) = kind.strip_prefix("writing-") {
-                    writing_command(ws, Some(editor), mode, win, cx);
-                } else {
-                    run_editor_tool(ws, editor, kind, win, cx);
-                }
-            });
-        });
-    }
-    pub(super) fn tools(&self, cx: &Context<Self>) -> impl IntoElement {
-        use ui::{ContextMenu, IconButton, IconName, PopoverMenu, Tooltip};
-        let mut row = h_flex().flex_wrap().w_full().px_2().py_1().gap_1();
-        let owner = cx.weak_entity();
-        let features = *cx.global::<Features>();
-        let mode = self.mode;
-        let low = self.light.is_some();
-        let compact = self.live.as_ref().is_some_and(|v| v.read(cx).compact());
-        use ui::vez_i18n::label as tr;
-        let label = match mode {
-            Mode::Live => "Live",
-            Mode::Pdf => "PDF",
-            Mode::Edit => "Edit PDF",
-            Mode::Draft => "Draft",
-            Mode::Page => "Low RAM",
-        };
-        row = row.child(
-            PopoverMenu::new("typst-mode")
-                .trigger(
-                    Button::new("choose-mode", tr(label))
-                        .end_icon(ui::Icon::new(IconName::ChevronDown)),
-                )
-                .menu(move |w, c| {
-                    let owner = owner.clone();
-                    Some(ContextMenu::build(w, c, move |mut menu, _, _| {
-                        for (next, title) in [
-                            (Mode::Live, "Live"),
-                            (Mode::Pdf, "PDF"),
-                            (Mode::Edit, "Edit PDF (Preview)"),
-                            (Mode::Draft, "Draft"),
-                            (Mode::Page, "Low RAM"),
-                        ] {
-                            if (next == Mode::Edit && !features.edit_pdf)
-                                || (next == Mode::Draft && !features.draft)
-                                || (next == Mode::Page && !features.low_ram && !low)
-                            {
-                                continue;
-                            }
-                            let target = owner.clone();
-                            menu = menu.entry(tr(title), None, move |win, cx| {
-                                target
-                                    .update(cx, |p, cx| {
-                                        if next == Mode::Page {
-                                            if p.light.is_none() {
-                                                p.toggle_light(win, cx)
-                                            }
-                                        } else {
-                                            p.switch(next, win, cx)
-                                        }
-                                    })
-                                    .ok();
-                            });
-                        }
-                        menu
-                    }))
-                }),
-        );
-        if let Some(live) = &self.live {
-            let (page, total, percent, back, forward) = live.read(cx).bar();
-            if self.slides && self.mode == Mode::Live {
-                for (id, icon, number) in [
-                    ("slide-prev", IconName::ArrowLeft, page.saturating_sub(1)),
-                    ("slide-next", IconName::ArrowRight, page + 1),
-                ] {
-                    row = row.child(
-                        IconButton::new(id, icon)
-                            .aria_label(tr(if id == "slide-prev" {
-                                "Previous slide"
-                            } else {
-                                "Next slide"
-                            }))
-                            .disabled(number == 0 || number > total)
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                if let Some(v) = &p.live {
-                                    v.update(cx, |v, cx| {
-                                        v.go_to_page(number, cx);
-                                        v.fit("page", cx);
-                                    });
-                                }
-                            })),
-                    );
-                }
-            }
-            for (id, icon, title, enabled, next) in [
-                ("back", IconName::ArrowLeft, "Back (Alt+Left)", back, false),
-                (
-                    "forward",
-                    IconName::ArrowRight,
-                    "Forward (Alt+Right)",
-                    forward,
-                    true,
-                ),
-            ] {
-                if compact || self.slides && self.mode == Mode::Live {
-                    continue;
-                }
-                row = row.child(
-                    IconButton::new(id, icon)
-                        .aria_label(tr(title))
-                        .disabled(!enabled)
-                        .tooltip(Tooltip::text(tr(title)))
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            if let Some(v) = &p.live {
-                                v.update(cx, |v, cx| v.travel(next, cx));
-                            }
-                        })),
-                );
-            }
-            row = row.child(
-                Button::new("typst-page-number", format!("{page} / {total}"))
-                    .tooltip(Tooltip::text(tr("Go to page (Ctrl+G)")))
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        if let Some(v) = &p.live {
-                            v.update(cx, |v, cx| v.enter_page(cx));
-                        }
-                    })),
-            );
-            let view = live.downgrade();
-            if !compact {
-                row = row.child(
-                    IconButton::new("out", IconName::Dash)
-                        .aria_label(tr("Zoom out"))
-                        .tooltip(Tooltip::text(tr("Zoom out")))
-                        .on_click(cx.listener(|p, _, _, cx| p.zoom(-1, cx))),
-                );
-            }
-            row = row.child(
-                PopoverMenu::new("zoom-presets")
-                    .trigger(Button::new("zoom", format!("{percent}%")))
-                    .menu(move |w, c| {
-                        let view = view.clone();
-                        Some(ContextMenu::build(w, c, move |mut menu, _, _| {
-                            for (title, kind) in [
-                                ("Fit width", "width"),
-                                ("Fit page", "page"),
-                                ("100%", "actual"),
-                                ("Zoom in", "in"),
-                                ("Zoom out", "out"),
-                            ] {
-                                if !compact && matches!(kind, "in" | "out") {
-                                    continue;
-                                }
-                                let view = view.clone();
-                                menu = menu.entry(tr(title), None, move |_, cx| {
-                                    view.update(cx, |v, cx| v.fit(kind, cx)).ok();
-                                });
-                            }
-                            menu
-                        }))
-                    }),
-            );
-            if !compact {
-                row = row.child(
-                    IconButton::new("in", IconName::Plus)
-                        .aria_label(tr("Zoom in"))
-                        .tooltip(Tooltip::text(tr("Zoom in")))
-                        .on_click(cx.listener(|p, _, _, cx| p.zoom(1, cx))),
-                );
-            }
-            if mode == Mode::Live {
-                row = row.child(follow_button(
-                    cx.weak_entity(),
-                    self.follow,
-                    self.preferences.always_follow,
-                ));
-            }
-            row = row.child(
-                IconButton::new("find", IconName::MagnifyingGlass)
-                    .aria_label(tr("Find (Ctrl+F)"))
-                    .tooltip(Tooltip::text(tr("Find (Ctrl+F)")))
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        if let Some(live) = &p.live {
-                            live.update(cx, |v, cx| v.find(cx));
-                        }
-                    })),
-            );
-            if !compact && matches!(mode, Mode::Live | Mode::Pdf | Mode::Edit) {
-                row = row.child(
-                    Button::new(
-                        "export-pdf",
-                        if self.exporting {
-                            tr("Saving…")
-                        } else {
-                            tr("Save PDF")
-                        },
-                    )
-                    .tooltip(Tooltip::text(if mode == Mode::Live {
-                        tr("Export including unsaved edits")
-                    } else {
-                        tr("Export saved source files")
-                    }))
-                    .disabled(self.exporting || self.pdf_job.is_some() || self.failed)
-                    .on_click(cx.listener(|p, _, win, cx| p.save_preview(win, cx))),
-                );
-            }
-        }
-        if self.mode == Mode::Page {
-            row = row
-                .child(
-                    Button::new("prev-page", "‹")
-                        .disabled(self.page <= 1)
-                        .on_click(cx.listener(|p, _, w, cx| p.turn_page(-1, w, cx))),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .child(format!("{} / {}", self.page, self.pages)),
-                )
-                .child(
-                    Button::new("next-page", "›")
-                        .disabled(self.page >= self.pages)
-                        .on_click(cx.listener(|p, _, w, cx| p.turn_page(1, w, cx))),
-                );
-        }
-        if self.failed {
-            row = row.child(
-                Button::new("retry", tr("Retry"))
-                    .on_click(cx.listener(|p, _, w, cx| p.restart(w, cx))),
-            );
-        }
-        let owner = cx.weak_entity();
-        let floating = self.floating.is_some();
-        let slides = self.slides;
-        let browsing = self.browsing;
-        if floating {
-            row = row.child(
-                Button::new("dock", tr("Dock")).on_click(cx.listener(|p, _, w, cx| p.float(w, cx))),
-            );
-        }
-        row.child(
-            PopoverMenu::new("preview-tools")
-                .trigger_with_tooltip(
-                    IconButton::new("tools", IconName::Ellipsis).aria_label(tr("Tools")),
-                    Tooltip::text(tr("Tools")),
-                )
-                .anchor(gpui::Anchor::TopRight)
-                .menu(move |w, c| {
-                    let owner = owner.clone();
-                    Some(ContextMenu::build(w, c, move |mut menu, _, _| {
-                        if mode == Mode::Live {
-                            let target = owner.clone();
-                            menu = menu.entry(
-                                tr(if browsing {
-                                    "Keep current document"
-                                } else {
-                                    "Preview active file"
-                                }),
-                                None,
-                                move |win, cx| {
-                                    target
-                                        .update(cx, |p, cx| {
-                                            p.browsing = !p.browsing;
-                                            if p.browsing
-                                                && let Some(editor) = p.editor.upgrade()
-                                                && let Some(file) = source(&editor, cx)
-                                            {
-                                                p.set_document(file, win, cx);
-                                            }
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                },
-                            );
-                            let target = owner.clone();
-                            menu = menu.entry(tr("Show cursor once"), None, move |_, cx| {
-                                target
-                                    .update(cx, |p, cx| p.sync_cursor(CursorSync::Reveal, cx))
-                                    .ok();
-                            });
-                            let target = owner.clone();
-                            menu = menu.entry(tr("Open in browser"), None, move |_, cx| {
-                                target
-                                    .update(cx, |p, cx| {
-                                        if p.session.is_some() && p.mapping_port != 0 {
-                                            cx.open_url(&format!(
-                                                "http://127.0.0.1:{}/",
-                                                p.mapping_port
-                                            ));
-                                        }
-                                    })
-                                    .ok();
-                            });
-                            let target = owner.clone();
-                            menu = menu.entry(
-                                tr(if slides {
-                                    "Document view"
-                                } else {
-                                    "Slide view"
-                                }),
-                                None,
-                                move |win, cx| {
-                                    target
-                                        .update(cx, |p, cx| {
-                                            p.slides = !p.slides;
-                                            p.bookmark = p.position(cx);
-                                            p.restart(win, cx);
-                                        })
-                                        .ok();
-                                },
-                            );
-                        }
-                        if compact {
-                            if matches!(mode, Mode::Live | Mode::Pdf | Mode::Edit) {
-                                let t = owner.clone();
-                                menu = menu.entry(tr("Save PDF"), None, move |w, c| {
-                                    t.update(c, |p, c| p.save_preview(w, c)).ok();
-                                });
-                            }
-                            for (name, next) in [("Back", false), ("Forward", true)] {
-                                let t = owner.clone();
-                                menu = menu.entry(tr(name), None, move |_, c| {
-                                    t.update(c, |p, c| {
-                                        if let Some(v) = &p.live {
-                                            v.update(c, |v, c| v.travel(next, c));
-                                        }
-                                    })
-                                    .ok();
-                                });
-                            }
-                            menu = menu.separator();
-                        }
-                        let target = owner.clone();
-                        menu = menu
-                            .entry(
-                                if floating {
-                                    tr("Dock")
-                                } else {
-                                    tr("Open in separate window")
-                                },
-                                None,
-                                move |win, cx| {
-                                    target.update(cx, |p, cx| p.float(win, cx)).ok();
-                                },
-                            )
-                            .separator();
-                        for (kind, title) in [
-                            ("choose", "Preview document…"),
-                            ("outline", "Outline"),
-                            ("refs", "Figures, tables & equations"),
-                            ("check", "Check document"),
-                            ("table", "Insert table"),
-                            ("writing-grid", "Edit table…"),
-                            ("writing-arrange", "Arrange figures and tables…"),
-                            ("image", "Insert image"),
-                            ("writing-cite", "Citations…"),
-                            ("writing-writing", "Writing tools…"),
-                        ] {
-                            if kind == "writing-arrange" && mode != Mode::Live {
-                                continue;
-                            }
-                            if kind == "refs" && !ui::vez_i18n::option("panel") {
-                                continue;
-                            }
-                            let target = owner.clone();
-                            menu = menu.entry(tr(title), None, move |w, c| {
-                                target.update(c, |p, c| p.tool(kind, w, c)).ok();
-                            });
-                        }
-                        menu.separator().entry(tr("Refresh"), None, move |w, c| {
-                            owner.update(c, |p, c| p.restart(w, c)).ok();
-                        })
-                    }))
-                }),
-        )
-    }
-    fn turn_page(&mut self, direction: i32, win: &mut Window, cx: &mut Context<Self>) {
-        let page = self
-            .page
-            .saturating_add_signed(direction)
-            .clamp(1, self.pages);
-        if self.page != page {
-            self.page = page;
-            self.compile_pdf(win, false, cx);
-        }
-    }
-    pub(super) fn resume(&mut self, cx: &mut App) {
-        let Some(registration) = self.light.take() else {
-            return;
-        };
-        let project = self.project.clone();
-        let buffer = self.root.clone();
-        cx.defer(move |cx| {
-            project.update(cx, |project, cx| {
-                // Restart only Tinymist. The editor clears its registrations on
-                // LanguageServerRemoved, including those for hidden chapters.
-                let mut buffers = project
-                    .opened_buffers(cx)
-                    .into_iter()
-                    .filter(|b| {
-                        path_of(b, cx).is_some()
-                            && b.read(cx).file().map(|f| f.worktree_id(cx))
-                                == buffer.read(cx).file().map(|f| f.worktree_id(cx))
-                    })
-                    .collect::<Vec<_>>();
-                if !buffers.contains(&buffer) {
-                    buffers.push(buffer.clone());
-                }
-                let name = LanguageServerName::new_static("tinymist");
-                if project
-                    .language_server_id_for_name(buffer.read(cx), &name, cx)
-                    .is_none()
-                {
-                    project.restart_language_servers_for_buffers(
-                        buffers,
-                        [lsp::LanguageServerSelector::Name(name)]
-                            .into_iter()
-                            .collect(),
-                        cx,
-                    );
-                }
-            });
-            // The restart runs asynchronously and ignores buffers that are
-            // no longer registered. Keep the root alive until Zed assigns a server.
-            cx.spawn(async move |cx| {
-                let _registration = registration;
-                for _ in 0..80 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
-                    if cx.update(|cx| {
-                        project
-                            .read(cx)
-                            .language_server_id_for_name(
-                                buffer.read(cx),
-                                &LanguageServerName::new_static("tinymist"),
-                                cx,
-                            )
-                            .is_some()
-                    }) {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        });
-    }
-    fn toggle_light(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if !cx.global::<Features>().low_ram && self.light.is_none() {
-            return;
-        }
-        if self.light.is_some() {
-            self.switch(Mode::Live, win, cx);
-            return;
-        }
-        let Some((server, _)) = self.lookup(cx) else {
-            self.pdf_note = Some("Wait for Tinymist, then retry.".into());
-            cx.notify();
-            return;
-        };
-        let id = server.server_id();
-        self.light = Some(self.project.update(cx, |project, cx| {
-            project.register_buffer_with_language_servers(&self.root, cx)
-        }));
-        self.switch(Mode::Page, win, cx);
-        self.project.update(cx, |project, cx| {
-            project.stop_language_servers_for_buffers(
-                Vec::new(),
-                [lsp::LanguageServerSelector::Id(id)].into_iter().collect(),
-                cx,
-            );
-        });
-        self.pdf_note = Some("Low RAM · save to update · Live restores Tinymist".into());
-        cx.notify();
-    }
-    pub(super) fn switch(&mut self, mode: Mode, win: &mut Window, cx: &mut Context<Self>) {
-        let features = cx.global::<Features>();
-        if (mode == Mode::Edit && !features.edit_pdf) || (mode == Mode::Draft && !features.draft) {
-            return;
-        }
-        if mode == self.mode {
-            return;
-        }
-        self.research = Research::default();
-        self.export_when_ready = false;
-        self.bookmark = self.position(cx);
-        if mode == Mode::Page {
-            // Preserve the precise scroll anchor for a round trip, but show
-            // the same page as the toolbar when only one page fits.
-            self.page = self.live.as_ref().map_or_else(
-                || self.bookmark.map_or(1, |pos| pos.index as u32 + 1),
-                |v| v.read(cx).single_page(),
-            );
-            self.page_origin = self.page;
-        } else if self.mode == Mode::Page && self.page != self.page_origin {
-            let zoom = self.bookmark.map_or(1., |b| b.zoom);
-            self.bookmark = live_pages::Bookmark::decode(((self.page - 1) as usize, 0., 0., zoom));
-        }
-        cx.emit(());
-        if self.mode == Mode::Page || mode == Mode::Page {
-            self.stop(cx);
-            if mode != Mode::Page {
-                self.resume(cx);
-            }
-        }
-        if mode == Mode::Edit {
-            self.page = 1;
-        }
-        self.clear_live(cx);
-        self.mode = mode;
-        self.generation = 0;
-        self.pdf_note = None;
-        self.pdf_pending = false;
-        self.failed = false;
-        if mode == Mode::Live {
-            self.pdf_job = None;
-            self.restart(win, cx);
-        } else {
-            self.notify_status(cx);
-            self.sync_task = None;
-            self.mapping_reply = None;
-            if mode != Mode::Edit
-                && let Some(session) = self.session.take()
-            {
-                session.stop(cx);
-            }
-            self.compile_pdf(win, false, cx);
-        }
-        cx.notify();
-    }
-    pub(super) fn compile_pdf(&mut self, win: &mut Window, force: bool, cx: &mut Context<Self>) {
-        if self.mode == Mode::Live {
-            return;
-        }
-        if self.pdf_job.is_some() {
-            self.pdf_pending = true;
-            return;
-        }
-        let Some(path) = path_of(&self.root, cx) else {
-            return;
-        };
-        let root = match workspace_root(&self.project, &path, cx) {
-            Ok(root) => root,
-            Err(e) => {
-                self.pdf_note = Some(e.to_string().into());
-                cx.notify();
-                return;
-            }
-        };
-        let mode = self.mode;
-        let page = self.page;
-        let mut cache = self.page_cache.take().filter(|_| mode == Mode::Page);
-        self.pdf_note = Some("Compiling saved files…".into());
-        let owner = Window::window_handle(win);
-        let options = compiler_options(&self.project, &path, cx);
-        let job = cx.background_executor().spawn(async move {
-            let result =
-                PrintedOutput::render(mode, &path, &root, &options, force, page, &mut cache).await;
-            (path, root, result, cache)
-        });
-        self.pdf_job = Some(cx.spawn_in(win, async move |this, cx| {
-            let (path, root, result, cache) = job.await;
-            this.update_in(cx, |p, win, cx| {
-                p.pdf_job = None;
-                if p.mode == Mode::Live {
-                    return;
-                }
-                if p.pdf_pending
-                    || p.mode != mode
-                    || p.page != page
-                    || path_of(&p.root, cx).as_ref() != Some(&path)
-                {
-                    p.pdf_pending = false;
-                    p.compile_pdf(win, true, cx);
-                    return;
-                }
-                p.page_cache = cache;
-                match result {
-                    Ok(PrintedOutput::Page(file, index, total)) => {
-                        p.failed = false;
-                        p.mount_page(file, index, total, cx);
-                        p.pdf_note =
-                            Some("Low RAM · save to update · Live restores Tinymist".into());
-                    }
-                    Ok(PrintedOutput::Pdf(artifact, stamp)) => {
-                        let file = artifact.path.clone();
-                        p.failed = false;
-                        let (tx, rx) = smol::channel::bounded(2);
-                        let origin = (cx.weak_entity(), owner);
-                        let view = cx.new(|cx| {
-                            Live::new(
-                                None,
-                                file,
-                                0,
-                                None,
-                                false,
-                                Some(origin),
-                                (mode == Mode::Edit).then_some(tx),
-                                cx,
-                            )
-                            .with_output(artifact)
-                        });
-                        if let Some(pos) = p.position(cx) {
-                            view.update(cx, |v, _| v.restore(pos));
-                        }
-                        p.bookmark = None;
-                        p.mount_live(view, cx);
-                        if mode == Mode::Edit {
-                            p.listen_pdf(rx, path, root, stamp, win, cx);
-                        }
-                        p.pdf_note = Some(
-                            match mode {
-                                Mode::Edit => "Click text or select a phrase to edit",
-                                Mode::Draft => "Draft · placeholders",
-                                _ => "PDF · Ctrl+F",
-                            }
-                            .into(),
-                        );
-                    }
-                    Err(e) => {
-                        p.failed = true;
-                        let msg = e.to_string();
-                        let hint = if p.live.is_some() || p.raster.is_some() {
-                            "Last preview kept"
-                        } else {
-                            "Preview failed"
-                        };
-                        p.pdf_note = Some(
-                            format!(
-                                "{hint} · {}",
-                                msg.lines()
-                                    .take(3)
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                                    .chars()
-                                    .take(210)
-                                    .collect::<String>()
-                            )
-                            .into(),
-                        );
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-}
-
-// Reading a paper doesn't replace the preview session or start a compiler.
-
-// Explicitly enabled for a single open document. No per-keystroke observer.
-#[derive(Default)]
-struct DraftTimers(std::collections::BTreeMap<PathBuf, Task<()>>);
-impl gpui::Global for DraftTimers {}
-fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Context<Workspace>) {
-    if cx.try_global::<DraftTimers>().is_none() {
-        cx.set_global(DraftTimers::default());
-    }
-    cx.global_mut::<DraftTimers>()
-        .0
-        .retain(|key, task| key != &path && !task.is_ready());
-    if !enabled {
-        return;
-    }
-    let buffer = buffer.downgrade();
-    let file = path.clone();
-    let task = cx.spawn(async move |ws, cx| {
-        let mut last = None;
-        loop {
-            cx.background_executor()
-                .timer(Duration::from_secs(60))
-                .await;
-            let Ok(Some((version, text))) = ws.update(cx, |ws, cx| {
-                let b = buffer.upgrade()?;
-                let value = b.read(cx);
-                let version = value.version();
-                if value.file()?.as_local()?.abs_path(cx) != file || value.len() > 8 * 1024 * 1024 {
-                    return None;
-                }
-                let next = (value.is_dirty() && last.as_ref() != Some(&version))
-                    .then(|| value.as_rope().clone());
-                if next.is_some() {
-                    workspace_root(ws.project(), &file, cx).ok()?;
-                }
-                Some((version, next))
-            }) else {
-                break;
-            };
-            if let Some(text) = text {
-                let path = file.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let dir = writing_files::history_dir(&writing_data()?, &path);
-                        writing_files::save(&dir, &text.to_string())
-                    })
-                    .await;
-                match result {
-                    Ok(_) => last = Some(version),
-                    Err(e) => {
-                        ws.update(cx, |ws, cx| ws.show_error(e, cx)).ok();
-                        break;
-                    }
-                }
-            }
-        }
-    });
-    cx.global_mut::<DraftTimers>().0.insert(path, task);
-}
-
-pub(super) fn writing_data() -> Result<PathBuf> {
-    #[cfg(windows)]
-    let data =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Missing user data directory")?)
-            .join("ZedTypst");
-    #[cfg(not(windows))]
-    let data = paths::data_dir().join("vez");
-    Ok(data)
-}
-
-async fn recover_draft(
-    mut data: Value,
-    ws: &WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncWindowContext,
-) -> Result<Value> {
-    let ja = ui::vez_i18n::enabled();
-    let file = PathBuf::from(data["file"].as_str().context("Missing document")?);
-    let Value::String(text) = data["text"].take() else {
-        anyhow::bail!("Missing text")
-    };
-    let dir = writing_files::history_dir(&writing_data()?, &file);
-    let folder = dir.clone();
-    let (paths, labels) = cx
-        .background_spawn(async move {
-            let paths = writing_files::drafts(&folder)?;
-            let mut labels: Vec<String> = if ja {
-                [
-                    "下書きを保存",
-                    "保存済みの原稿と比較",
-                    "このセッション中は60秒ごとに下書きを保存",
-                    "下書きの自動保存を停止",
-                ]
-            } else {
-                [
-                    "Save a local draft",
-                    "Compare with the saved file",
-                    "Save a draft every 60 seconds for this session",
-                    "Stop saving drafts automatically",
-                ]
-            }
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-            for (i, path) in paths.iter().enumerate() {
-                let time: chrono::DateTime<chrono::Utc> = path.metadata()?.modified()?.into();
-                labels.push(format!(
-                    "{}  {} UTC  #{}",
-                    if ja { "復元" } else { "Restore" },
-                    time.format("%Y-%m-%d %H:%M:%S"),
-                    i + 1
-                ));
-            }
-            anyhow::Ok((paths, labels))
-        })
-        .await?;
-    let title = if ja {
-        "このPCの下書き"
-    } else {
-        "Local drafts"
-    };
-    let answer = ws.update_in(cx, |ws, win, cx| {
-        writing_picker::pick(ws, win, cx, title, labels)
-    })?;
-    let Ok(Some(index)) = answer.recv().await else {
-        return Ok(Value::Null);
-    };
-    match index {
-        0 | 2 => {
-            cx.background_spawn(async move { writing_files::save(&dir, &text) })
-                .await?;
-            return Ok(if index == 0 {
-                Value::Null
-            } else {
-                json!({"autosave":true})
-            });
-        }
-        3 => return Ok(json!({"autosave":false})),
-        _ => {}
-    }
-    let next = if index == 1 {
-        file
-    } else {
-        paths[index - 4].clone()
-    };
-    let (current, next, changes) = cx
-        .background_spawn(async move {
-            let other = writing_files::read(&next)?;
-            let changes = (text != other).then(|| writing_files::diff(&text, &other, ja));
-            anyhow::Ok((text, other, changes))
-        })
-        .await?;
-    let Some(changes) = changes else {
-        cx.update(|win, cx| {
-            drop(win.prompt(
-                gpui::PromptLevel::Info,
-                if ja {
-                    "原稿に差分はありません。"
-                } else {
-                    "No differences."
-                },
-                None,
-                &["OK"],
-                cx,
-            ));
-        })?;
-        return Ok(Value::Null);
-    };
-    let (confirm, decision) = smol::channel::bounded(1);
-    report_window("draft", changes, Some(confirm), cx).await?;
-    if decision.recv().await.is_err() {
-        return Ok(Value::Null);
-    }
-    let end = current.len();
-    cx.background_spawn(async move { writing_files::save(&dir, &current) })
-        .await?;
-    let mut reply = json!({"start":0,"end":end});
-    reply["text"] = Value::String(next);
-    Ok(reply)
 }

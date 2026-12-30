@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Reuse Zed's focus, selection, project, dialogs and undo stack on all platforms.
 use super::*;
-pub(super) fn writing_label(en: &'static str, ja: &'static str) -> &'static str {
-    if ui::vez_i18n::enabled() { ja } else { en }
-}
+pub(super) use ui::vez_i18n::text as writing_label;
 
 struct TableEditor {
     folder: PathBuf,
@@ -375,7 +373,7 @@ impl Render for TableEditor {
             .child(self.button("apply", t("Apply table", "表を反映"), cx))
             .child(self.button("save", t("Save .typ", ".typに保存"), cx))
             .child(self.button("copy", t("Copy Typst", "Typstをコピー"), cx));
-        if cfg!(windows)
+        if has_windows_tools()
             && !self.changed
             && self.field.read(cx).text(cx) == self.table.rows[self.row][self.col]
         {
@@ -481,11 +479,14 @@ pub(super) async fn edit_table(
     })?;
     match receive.recv().await {
         Err(_) => Ok(Value::Null),
+        #[cfg(not(windows))]
+        Ok(None) => Ok(Value::Null),
+        #[cfg(windows)]
         Ok(None) => {
             if insert {
                 let file = PathBuf::from(input["file"].as_str().context("Missing file")?);
                 let root = PathBuf::from(input["root"].as_str().context("Missing root")?);
-                let code = insert_dialog("table", &file, &root).await?;
+                let code = windows_tools::insert_dialog("table", &file, &root).await?;
                 if code.is_empty() {
                     return Ok(Value::Null);
                 }
@@ -494,7 +495,7 @@ pub(super) async fn edit_table(
                 input["start"] = json!(text[..a].encode_utf16().count());
                 input["end"] = json!(text[..b].encode_utf16().count());
                 input["text"] = Value::String(text);
-                writing_request("grid", input).await
+                windows_tools::request("grid", input).await
             }
         }
         Ok(Some(mut code)) => {
@@ -810,6 +811,7 @@ pub(super) async fn citation_tool(
     mut data: Value,
     ws: &WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
+    source_current: impl Fn(&App) -> bool,
 ) -> Result<Value> {
     use writing_library::Library;
     let t = writing_label;
@@ -889,7 +891,7 @@ pub(super) async fn citation_tool(
                 t("Cite multiple references", "複数の文献を引用"),
             ),
         ]);
-        if cfg!(windows) {
+        if has_windows_tools() {
             actions.push((
                 "advanced",
                 t("Windows citation manager", "Windows版の文献管理"),
@@ -965,6 +967,7 @@ pub(super) async fn citation_tool(
             }
         }
     }
+    #[cfg(windows)]
     if choice == "advanced" {
         data["start"] = json!(lib.text[..lib.start].encode_utf16().count());
         data["end"] = json!(lib.text[..lib.end].encode_utf16().count());
@@ -974,7 +977,7 @@ pub(super) async fn citation_tool(
                 .context("Reference list still in use")?
                 .text,
         );
-        return writing_request(mode, data).await;
+        return windows_tools::request(mode, data).await;
     }
     if choice == "list" {
         return Ok(json!({"start":lib.start,"end":lib.end,"text":lib.bibliography(bib,false)?}));
@@ -990,14 +993,73 @@ pub(super) async fn citation_tool(
         {
             selected.push(found.key.clone())
         } else {
-            let dirty = ws.update(cx, |ws, cx| {
-                ws.project()
-                    .read(cx)
-                    .opened_buffers(cx)
-                    .into_iter()
-                    .any(|b| b.read(cx).is_dirty() && path_of(&b, cx).as_ref() == Some(bib))
+            // A shared bibliography has its own lifetime and may be cited from other files.
+            // Obtain explicit consent before the first persistent write from a DOI paste.
+            if auto {
+                if !ws.update(cx, |_, cx| source_current(cx))? {
+                    return Ok(Value::Null);
+                }
+                let detail = format!(
+                    "{}\n{}\n\n{}",
+                    row.display(),
+                    bib.display(),
+                    t(
+                        "Undo restores the pasted DOI in your document. The bibliography entry stays in the file.",
+                        "原稿で取り消すと、貼り付けた DOI に戻ります。文献ファイルには登録内容が残ります。"
+                    )
+                );
+                let answer = cx
+                    .update(|win, cx| {
+                        win.prompt(
+                            gpui::PromptLevel::Info,
+                            t(
+                                "Add this reference to the bibliography file?",
+                                "文献ファイルにこの文献を登録しますか？",
+                            ),
+                            Some(&detail),
+                            &[
+                                t("Add reference", "登録する"),
+                                t("Keep DOI as text", "DOI のままにする"),
+                            ],
+                            cx,
+                        )
+                    })?
+                    .await;
+                if !matches!(answer, Ok(0)) {
+                    return Ok(Value::Null);
+                }
+            }
+            let (current, busy) = ws.update(cx, |ws, cx| {
+                (
+                    source_current(cx),
+                    ws.project()
+                        .read(cx)
+                        .opened_buffers(cx)
+                        .into_iter()
+                        .any(|b| {
+                            b.read(cx)
+                                .file()
+                                .and_then(|f| f.as_local())
+                                .map(|f| f.abs_path(cx))
+                                .as_ref()
+                                == Some(bib)
+                                && (b.read(cx).is_dirty()
+                                    || b.read(cx).has_conflict()
+                                    || b.read(cx).read_only())
+                        }),
+                )
             })?;
-            ensure!(!dirty, "Save the bibliography first.");
+            if !current {
+                return Ok(Value::Null);
+            }
+            ensure!(
+                !busy,
+                "{}",
+                t(
+                    "Save the bibliography and resolve any conflicts first.",
+                    "文献ファイルを保存し、競合があれば解消してください。"
+                )
+            );
             let owner = lib.clone();
             let key = cx
                 .background_spawn(async move { owner.append(&owner.targets[index], &row) })

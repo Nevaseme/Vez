@@ -18,6 +18,7 @@ pub(super) struct FigureDrag {
     reset: bool,
     show_image: bool,
     pub(super) target: FigureTransform,
+    pub(super) warning: Option<&'static str>,
 }
 pub(super) struct Arrangement {
     editor: WeakEntity<Editor>,
@@ -31,9 +32,7 @@ pub(super) struct Arrangement {
     id: Arc<()>,
 }
 
-pub(super) fn layout_text(en: &'static str, ja: &'static str) -> &'static str {
-    if ui::vez_i18n::enabled() { ja } else { en }
-}
+pub(super) use ui::vez_i18n::text as layout_text;
 
 async fn measure_figures(
     options: Value,
@@ -199,6 +198,7 @@ impl Live {
                     reset: e.click_count == 2,
                     show_image: ui::vez_i18n::option("drag-contents"),
                     target: f.original,
+                    warning: None,
                 });
                 cx.notify();
                 return;
@@ -226,6 +226,27 @@ impl Live {
                 d.resize,
                 alt,
             )
+        };
+        let target = d.target.project(f.original, f.rect);
+        let [x, y, w, h] = target;
+        d.warning = if d.reset || d.target == f.original {
+            None
+        } else if x < 0. || y < 0. || x + w > f.paper.0 || y + h > f.paper.1 {
+            Some(ui::vez_i18n::Message::FigureOutside.text())
+        } else if a.frames.iter().enumerate().any(|(i, other)| {
+            i != d.index && other.page == f.page && figures::overlaps(target, other.rect)
+        }) {
+            Some(ui::vez_i18n::Message::FigureOverlap.text())
+        } else if self
+            .pages
+            .get(&f.page)
+            .filter(|page| page.revision == self.revision)
+            .and_then(|page| page.scene.as_ref()?.sheet.as_ref())
+            .is_some_and(|sheet| sheet.overlaps_text(f.rect, target))
+        {
+            Some(ui::vez_i18n::Message::TextOverlap.text())
+        } else {
+            None
         };
         cx.notify();
     }
@@ -303,15 +324,13 @@ impl Arrangement {
             if f.page != slot.index || !f.matches(paper) {
                 continue;
             }
-            let [x, y, w, h] = f.rect;
+            let [x, y, _, _] = f.rect;
             let drag = self.drag.as_ref().filter(|d| d.index == i);
             let t = drag.map_or(f.original, |d| d.target);
             let z = t.percent / f.original.percent;
-            let shift = 72. / 25.4;
-            let left = x + (t.x - f.original.x) * shift;
-            let top = y + (t.y - f.original.y) * shift;
+            let [left, top, width, height] = t.project(f.original, f.rect);
             let at = origin + point(px(left * scale), px(top * scale));
-            let bounds = Bounds::new(at, size(px(w * scale * z), px(h * scale * z)));
+            let bounds = Bounds::new(at, size(px(width * scale), px(height * scale)));
             if drag.is_some_and(|d| d.show_image) && rows > 0 {
                 // Clip the existing GPU strips. No new bitmap, file, or compiler request.
                 for strip in &page.image {
@@ -337,7 +356,13 @@ impl Arrangement {
                     .log_err();
                 }
             }
-            let color = gpui::rgba(if t.overlay { 0xe38823ff } else { 0x2582e6ff });
+            let color = gpui::rgba(if drag.is_some_and(|d| d.warning.is_some()) {
+                0xd94444ff
+            } else if t.overlay {
+                0xe38823ff
+            } else {
+                0x2582e6ff
+            });
             win.paint_quad(gpui::quad(
                 bounds,
                 px(1.),

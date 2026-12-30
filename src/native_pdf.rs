@@ -923,11 +923,7 @@ impl Live {
         };
         if !request.within_budget() || edit.try_send(request).is_err() {
             self.reading.message = Some(
-                if ui::vez_i18n::enabled() {
-                    "選択範囲を短くするか、PDFを更新してください。"
-                } else {
-                    "Select a shorter range or refresh the PDF."
-                }
+                ui::vez_i18n::Message::ShorterRange.text()
                 .into(),
             );
             self.reading.pending = None;
@@ -935,12 +931,7 @@ impl Live {
         } else {
             self.reading.saving = applying;
             self.reading.message = Some(
-                match (applying, ui::vez_i18n::enabled()) {
-                    (true, true) => "保存中…",
-                    (false, true) => "原稿を確認中…",
-                    (true, false) => "Saving…",
-                    (false, false) => "Checking source…",
-                }
+                if applying { ui::vez_i18n::Message::Saving } else { ui::vez_i18n::Message::CheckingSource }.text()
                 .into(),
             );
         }
@@ -967,11 +958,7 @@ impl Live {
             self.reading.dismiss();
             self.reading.edit = None;
             self.reading.message = Some(
-                if ui::vez_i18n::enabled() {
-                    "原稿を保存しました。PDFを更新しています…"
-                } else {
-                    "Saved. Updating the PDF…"
-                }
+                ui::vez_i18n::Message::PdfUpdating.text()
                 .into(),
             );
             cx.notify();

@@ -10,43 +10,6 @@ using System.Windows.Forms;
 
 namespace TypstTools {
     internal static class Documents {
-        internal static string Template(string kind){
-            string[] sections;
-            switch(kind){
-                case "実験レポート":sections=new[]{"目的","原理","実験方法","結果","考察","結論"};break;
-                case "卒業論文":sections=new[]{"要旨","序論","研究手法","結果","考察","結論","謝辞"};break;
-                case "Lab report":sections=new[]{"Objective","Theory","Method","Results","Discussion","Conclusion"};break;
-                case "Thesis":sections=new[]{"Abstract","Introduction","Methods","Results","Discussion","Conclusion","Acknowledgements"};break;
-                case "Slides":return "#set page(paper: \"presentation-16-9\", margin: 1cm)\n#set text(size: 26pt)\n= Title\n\n#pagebreak()\n= Results\n";
-                case "Blank":return "";
-                default:sections=new[]{"Introduction","Results","Conclusion"};break;
-            }
-            bool ja=kind=="実験レポート"||kind=="卒業論文";
-            return "#set page(paper: \"a4\", numbering: \"1\")\n#set text("+(ja?"lang: \"ja\", font: (\"Yu Mincho\", \"MS Mincho\"), ":"")+"size: 11pt)\n#set heading(numbering: \"1.1\")\n"+
-                "#align(center)[#text(size: 18pt, weight: \"bold\","+Program.Literal(kind)+")]\n\n"+
-                (sections.Length>6?"#outline()\n#pagebreak()\n":"")+"= "+String.Join("\n\n= ",sections)+"\n\n// #bibliography(\"refs.bib\")\n";
-        }
-        internal static string New(){
-            var k=Writing.Pick("New document",new[]{"Blank","実験レポート","卒業論文","Lab report","Report","Thesis","Slides","From a .typ file…"});
-            if(k==null)return null;
-            string source=Template(k);
-            if(k.StartsWith("From"))using(var pick=new OpenFileDialog{Filter="Typst|*.typ"}){
-                if(pick.ShowDialog()!=DialogResult.OK)return null;
-                source=Writing.Read(Program.LocalPath(pick.FileName));
-            }
-            using(var pick=new SaveFileDialog{Filter="Typst|*.typ",FileName="main.typ",Title="Create new document"}){
-                if(pick.ShowDialog()!=DialogResult.OK)return null;
-                string path=Program.LocalPath(pick.FileName),dir=Path.GetDirectoryName(path);
-                Program.Check(!File.Exists(path)&&Path.GetExtension(path).Equals(".typ",StringComparison.OrdinalIgnoreCase),"Choose a new .typ filename.");
-                Writing.Create(path,source);
-                if(k!="Blank"&&k!="Slides"&&!k.StartsWith("From")){
-                    string refs=Path.Combine(dir,"refs.bib");
-                    if(!File.Exists(refs))Writing.Create(refs,"");
-                    Directory.CreateDirectory(Path.Combine(dir,"images"));
-                }
-                return Writing.Open(path);
-            }
-        }
         static void Saved(Writing w){
             Program.Check(!w.dirty&&(w.dirtyFiles==null||w.dirtyFiles.Length==0),"Save your open project files before exporting or presenting.");
         }

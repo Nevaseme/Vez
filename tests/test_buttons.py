@@ -20,22 +20,26 @@ BUTTON = re.compile(
 SITES = {
     "live_render.rs": "typst-problem finish-arrange",
     "native_pdf.rs": "edit-source prev-match commit close-field",
-    "pdf_reader.rs": "pdf-dock key",
+    "pdf_reader.rs": "pdf-dock pdf-page-menu key",
     "reference_view.rs": (
         "check-library inspect-again dismiss-inspector typst-location empty-page "
         "key find-entry reference-kind reference-uses reference-insert label"
     ),
     "writing_ui.rs": "key",
     "writing_picker.rs": "input-cancel input-ok",
-    "tinymist_tools.rs": "vez-document-status restore-draft",
+    "tinymist_tools.rs": "vez-document-status",
+    "report_ui.rs": "restore-draft copy-report close-report",
 
     "typst_features.rs": (
         'id vez-edit-settings vez-ui-ja pdf-window ElementId::from(feature.marker()) '
-        'id id format!("tm-{key}-{value}") ElementId::from(key) format!("open-{ext}-{id}") '
+        'id id format!("tm-{key}-{value}") ElementId::from(key)'
+    ),
+    "project_settings.rs": (
+        'format!("open-{ext}-{id}") '
         'choose-image-dir vez-project-json toggle-project-fonts remove-project-font '
         'add-project-font project-output clear-project-output'
     ),
-    "typst_tools.rs": (
+    "preview_controls.rs": (
         "follow choose-mode id id typst-page-number out zoom in find export-pdf "
         "prev-page next-page retry dock tools"
     ),
@@ -75,7 +79,7 @@ def check_sites(test, name, source):
     for i, key in enumerate(keys):
         end = matches[i+1].start() if i+1 < len(keys) else len(source)
         body = re.sub(r"\s+", "", source[matches[i].end():end])
-        handler = ".menu(" if key in {"choose-mode", "zoom", "tools"} else ".on_click("
+        handler = ".menu(" if key in {"choose-mode", "zoom", "tools", "pdf-page-menu"} else ".on_click("
         test.assertTrue(handler in body, f"Missing handler for {name}:{key}")
         if name == "updates.rs":
             test.assertTrue(INSTALLATION[key] in body, f"Unexpected operation for {key}")
@@ -119,10 +123,10 @@ class Buttons(unittest.TestCase):
             ("pdf_reader.rs", "key, text, disabled",
              "back forward browse prev goto next out actual in width page find "
              "note copy-notes embed-notes reload window"),
-            ("typst_tools.rs", "kind, title",
-             "choose outline refs check table writing-grid writing-arrange image writing-cite writing-writing"),
-            ("typst_tools.rs", "id, icon, number", "slide-prev slide-next"),
-            ("typst_tools.rs", "id, icon, title, enabled, next", "back forward"),
+            ("preview_controls.rs", "kind, title",
+             "choose outline refs check table writing-grid writing-arrange image writing-cite writing-writing writing-research"),
+            ("preview_controls.rs", "id, icon, number", "slide-prev slide-next"),
+            ("preview_controls.rs", "id, icon, title, enabled, next", "back forward"),
             ("reference_view.rs", "key, title, action", "citations symbols"),
             ("reference_view.rs", "id, (label, kind)", "All Figures Tables Equations Headings"),
             ("reference_view.rs", "label, next", "Previous Next"),
@@ -131,6 +135,19 @@ class Buttons(unittest.TestCase):
                 rows = src(name).split(f"for ({loop}) in [", 1)[1].split("]", 1)[0]
                 self.assertCountEqual(re.findall(r'\(\s*"([^"]+)"\s*,', rows), expected.split())
 
+    def test_report_and_window_policy(self):
+        files = {p.name: p.read_text(encoding="utf8") for p in SRC.rglob("*.rs")}
+        windows = {name for name, code in files.items() if ".open_window(" in code}
+        self.assertEqual(windows, {"writing_picker.rs", "preview_controls.rs", "pdf_reader.rs"})
+        for name in windows:
+            self.assertIn("window_options(", files[name])
+            self.assertNotIn("WindowOptions::default()", files[name])
+        report = files["report_ui.rs"]
+        self.assertIn("ws.toggle_modal(", report)
+        self.assertIn("!cx.reduce_motion()", report)
+        self.assertIn("Stop recording", report)
+        self.assertIn("ws.show_notification(", report)
+
     def test_tool_windows(self):
         forms = []
         for path in (ROOT / "tools").glob("*.cs"):
@@ -138,7 +155,7 @@ class Buttons(unittest.TestCase):
                                 path.read_text(encoding="utf8"))
         self.assertCountEqual(forms, (
             "ToolForm FileList TableForm ImageForm PdfNavigation Library "
-            "Notes Reader Review Fonts Picker ChemistryForm RdkitForm ResearchForm"
+            "Notes Reader Review Picker ChemistryForm RdkitForm ResearchForm"
         ).split())
 
     def test_incomplete_coverage_fails(self):
@@ -150,8 +167,21 @@ class Buttons(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 check_sites(self, "live_render.rs", broken)
 
+    def test_core_commands_are_independent_of_the_windows_helper(self):
+        entry = src("typst_preview.rs")
+        self.assertIn('#[cfg(windows)]\n#[path = "windows_tools.rs"]\nmod windows_tools;', entry)
+        for file in (ROOT / "src").glob("*.rs"):
+            if file.name != "windows_tools.rs":
+                self.assertNotIn('helper("TypstTools")', file.read_text(encoding="utf8"), file.name)
+        for file in ("tinymist_tools.rs", "tinymist_portable.rs", "preview_actions.rs",
+                     "live_preview.rs", "native_pdf.rs", "writing_assets.rs"):
+            self.assertNotIn("windows_tools::", src(file))
+        self.assertIn("writing_native::paste_figure", src("typst_tools.rs"))
+        self.assertIn("writing_native::new_document", src("typst_tools.rs"))
+        self.assertNotIn("writing_request(", src("typst_tools.rs"))
+
     def test_flush_before_dropping_tool_pipe(self):
-        code = src("typst_tools.rs").split("input.write_all(&encoded).await?", 1)[1]
+        code = src("windows_tools.rs").split("input.write_all(&encoded).await?", 1)[1]
         self.assertIn("input.flush().await?", code.split("drop(input);", 1)[0])
         read_reply = code.index("compiler::read_limited(out,")
         self.assertLess(code.index("drop(input);"), read_reply)

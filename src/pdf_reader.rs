@@ -189,7 +189,8 @@ impl ReadingTab {
             .to_string_lossy()
             .into_owned();
         let surface = self.surface.clone();
-        let task = cx.open_window(gpui::WindowOptions::default(), move |win, cx| {
+        let options = writing_picker::window_options(false, cx);
+        let task = cx.open_window(options, move |win, cx| {
             win.set_window_title(&title);
             win.on_window_should_close(cx, move |_, cx| {
                 owner
@@ -458,6 +459,75 @@ impl PdfSurface {
         })();
         result.log_err();
     }
+    // Build the navigation controls only while the menu is open.
+    fn page_menu(&self, cx: &Context<Self>) -> gpui::AnyElement {
+        use ui::{ContextMenu, PopoverMenu, vez_i18n::text};
+        let owner = cx.weak_entity();
+        PopoverMenu::new("pdf-pages")
+            .trigger(Button::new("pdf-page-menu", ui::vez_i18n::label("Pages")).disabled(self.busy))
+            .menu(move |win, cx| {
+                let surface = owner.upgrade()?;
+                let view = surface.read(cx).view.clone();
+                let weak = owner.clone();
+                Some(ContextMenu::build(win, cx, move |menu, _, cx| {
+                    let target = weak.clone();
+                    let mut menu = menu.entry(
+                        text("Go to page", "ページを指定"),
+                        None,
+                        move |_, cx| {
+                            target.update(cx, |s, cx| s.command("goto", cx)).ok();
+                        },
+                    );
+                    if has_windows_tools() {
+                        let advanced = weak.clone();
+                        menu = menu.entry(
+                            text(
+                                "Thumbnails and bookmarks… (Windows)",
+                                "縮小表示としおり…（Windows）",
+                            ),
+                            None,
+                            move |_, cx| {
+                                advanced.update(cx, |s, cx| s.command("browse", cx)).ok();
+                            },
+                        );
+                    }
+                    for (index, note) in view.read(cx).notes().iter().enumerate() {
+                        let page = note.0 + 1;
+                        let title: String = note.3.chars().take(48).collect();
+                        let label = format!("{} · {page}  {title}", text("Page", "ページ"));
+                        let target = view.downgrade();
+                        menu = menu.entry(label.clone(), None, move |_, cx| {
+                            target.update(cx, |v, cx| v.go_to_page(page, cx)).ok();
+                        });
+                        let target = weak.clone();
+                        let snapshot = (*note).clone();
+                        let id = view.entity_id();
+                        let remove = text("Remove highlight", "ハイライトを削除");
+                        menu = menu.entry(format!("{remove} · {label}"), None, move |_, cx| {
+                            target
+                                .update(cx, |s, cx| {
+                                    if s.busy
+                                        || s.view.entity_id() != id
+                                        || s.view.read(cx).notes().get(index) != Some(&snapshot)
+                                    {
+                                        return;
+                                    }
+                                    s.view.update(cx, |v, cx| {
+                                        v.notes_mut().remove(index);
+                                        cx.notify();
+                                    });
+                                    s.save(cx);
+                                    cx.notify();
+                                })
+                                .ok();
+                        });
+                    }
+                    menu
+                }))
+            })
+            .into_any_element()
+    }
+
     fn dialog(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -507,7 +577,18 @@ impl PdfSurface {
                     .await
                     .map(|note| json!({"note":note}))
             } else {
-                writing_request(mode, payload).await
+                #[cfg(windows)]
+                {
+                    windows_tools::request(mode, payload).await
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = payload;
+                    Err(anyhow::anyhow!(
+                        "{}",
+                        ui::vez_i18n::Message::WindowsPdf.text()
+                    ))
+                }
             };
             this.update(cx, |s, cx| {
                 s.busy = false;
@@ -621,6 +702,10 @@ impl Render for PdfSurface {
                 false,
             ),
         ] {
+            if key == "browse" {
+                bar = bar.child(self.page_menu(cx));
+                continue;
+            }
             let label: SharedString = match key {
                 "goto" => format!("{page} / {total}").into(),
                 "actual" => format!("{percent}%").into(),
@@ -628,7 +713,19 @@ impl Render for PdfSurface {
             };
             bar = bar.child(
                 Button::new(key, label)
-                    .disabled(disabled)
+                    .disabled(
+                        disabled
+                            || (matches!(key, "copy-notes" | "embed-notes")
+                                && !has_windows_tools()),
+                    )
+                    .when(
+                        matches!(key, "copy-notes" | "embed-notes") && !has_windows_tools(),
+                        |button| {
+                            button.tooltip(ui::Tooltip::text(
+                                ui::vez_i18n::Message::WindowsPdf.text(),
+                            ))
+                        },
+                    )
                     .on_click(cx.listener(move |s, _, _, cx| s.command(key, cx))),
             );
         }

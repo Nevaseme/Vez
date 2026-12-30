@@ -21,6 +21,12 @@ namespace TypstTools {
             }
             return result;
         }
+        // Fold full-width ASCII only when looking up a dictionary name.
+        static string LookupKey(string input){
+            if(!input.Any(c=>c=='　'||(c>='！'&&c<='～')))return input;
+            return new string(input.Select(c=>c=='　'?' ':
+                c>='！'&&c<='～'?(char)(c-0xfee0):c).ToArray());
+        }
         internal static string[] Choices(string input){
             switch(input.Trim().ToLowerInvariant()){
                 case "キシレン":case "xylene":return new[]{"o-xylene","m-xylene","p-xylene"};
@@ -30,13 +36,13 @@ namespace TypstTools {
         }
         internal static string Resolve(string input){
             string key=input.Trim(),value;
-            if(names.TryGetValue(key,out value))return value;
+            if(names.TryGetValue(LookupKey(key),out value))return value;
             Program.Check(Choices(key)==null,"Select an isomer / 異性体を選択してください。");
             return key;
         }
         internal static string SearchName(string input){
             string value;
-            if(!names.TryGetValue(input.Trim(),out value))return input.Trim();
+            if(!names.TryGetValue(LookupKey(input.Trim()),out value))return input.Trim();
             using(var file=new StringReader(ResearchTool.Resource("Vez.ChemicalNames"))){
                 string line;
                 while((line=file.ReadLine())!=null){

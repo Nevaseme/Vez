@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Consume the same Tinymist replies as the Windows tool dialogs.
-use super::writing_portable::{ask, path_prompt, select};
+//! Shared, on-demand Tinymist controls. No external UI or document IPC.
+use super::writing_picker::{ask, path_prompt, select};
 use super::writing_ui::{citation_choices_in_editor as pick, writing_label as t};
 use super::*;
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use gpui::AsyncWindowContext as Cx;
 
-pub(super) async fn gallery(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<Value> {
+pub(super) struct TemplateTarget {
+    pub(super) spec: String,
+    pub(super) dir: PathBuf,
+    _temporary: Option<tempfile::TempDir>,
+}
+
+pub(super) async fn gallery(
+    insert: bool,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut Cx,
+) -> Result<Option<TemplateTarget>> {
     let Some(i) = pick(
         t("Typst templates", "Typstテンプレート"),
         vec![
@@ -18,7 +27,7 @@ pub(super) async fn gallery(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<V
     )
     .await?
     else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let spec = if i == 0 {
         let Some(s) = ask(
@@ -28,7 +37,7 @@ pub(super) async fn gallery(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<V
         )
         .await?
         else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         s
     } else {
@@ -70,7 +79,7 @@ pub(super) async fn gallery(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<V
         )
         .await?
         else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         entries[i].1.clone()
     };
@@ -79,70 +88,172 @@ pub(super) async fn gallery(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<V
             .is_match(&spec),
         "Invalid template name"
     );
-    let Some(dir) = select(false, true, cx).await?.into_iter().next() else {
-        return Ok(Value::Null);
+    let temporary = if insert {
+        Some(tempfile::tempdir()?)
+    } else {
+        None
     };
-    ensure!(
-        dir.is_absolute() && std::fs::read_dir(&dir)?.next().is_none(),
-        "Choose an empty folder. / 空のフォルダーを選択してください。"
-    );
-    Ok(json!({"spec":spec,"directory":dir}))
+    let dir = if let Some(tmp) = &temporary {
+        tmp.path().to_path_buf()
+    } else {
+        let Some(folder) = select(false, true, cx).await?.into_iter().next() else {
+            return Ok(None);
+        };
+        cx.background_spawn(async move {
+            ensure!(
+                folder.is_absolute() && std::fs::read_dir(&folder)?.next().is_none(),
+                "Choose an empty folder. / 空のフォルダーを選択してください。"
+            );
+            anyhow::Ok(folder)
+        })
+        .await?
+    };
+    Ok(Some(TemplateTarget {
+        spec,
+        dir,
+        _temporary: temporary,
+    }))
 }
 
-async fn export(mut data: Value, cx: &mut Cx) -> Result<Value> {
-    let file = PathBuf::from(data["file"].as_str().context("Missing file")?);
-    let ext = match data["output"]
-        .as_str()
-        .unwrap_or("")
-        .trim_start_matches("tinymist.export")
-    {
-        "Pdf" => "pdf",
-        "Text" => "txt",
-        "Markdown" => "md",
-        "TeX" => "tex",
-        "Html" => "html",
-        "Png" => "png",
-        "Svg" => "svg",
-        "Query" => "json",
-        "Bundle" => "zip",
-        _ => anyhow::bail!("Unknown export format"),
-    };
+pub(super) async fn insert_template(
+    target: TemplateTarget,
+    path: PathBuf,
+    data: Value,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut Cx,
+) -> Result<Value> {
+    let (source, extras) = cx
+        .background_spawn(async move { tinymist_data::template_source(&target.dir, &path) })
+        .await?;
+    if !extras.is_empty() {
+        let detail = extras.join("\n");
+        let confirm = ws.update_in(cx, |_, win, cx| {
+            win.prompt(
+                gpui::PromptLevel::Info,
+                t(
+                    "Insert only the source? Check relative paths to these files.",
+                    "本文だけ挿入しますか？ 付属ファイルへの相対パスを確認してください。",
+                ),
+                Some(&detail),
+                &[t("Insert", "挿入"), t("Cancel", "キャンセル")],
+                cx,
+            )
+        })?;
+        if confirm.await.ok() != Some(0) {
+            return Ok(Value::Null);
+        }
+    }
+    tinymist_data::insertion(&data, source)
+}
+
+pub(super) async fn export(mut data: Value, cx: &mut Cx) -> Result<Value> {
+    let file = PathBuf::from(
+        data["main"]
+            .as_str()
+            .or_else(|| data["file"].as_str())
+            .context("Missing file")?,
+    );
+    let ext =
+        tinymist_export::extension(data["output"].as_str().context("Missing export format")?)?;
     let Value::Array(rows) = data["rows"].take() else {
         anyhow::bail!("Missing results")
     };
     ensure!((1..=4096).contains(&rows.len()), "No export data");
     let multi = rows.len() > 1;
-    let path = if multi {
-        select(false, true, cx).await?.into_iter().next()
+    let stem = file.file_stem().context("Missing name")?.to_string_lossy();
+    let dest = if multi {
+        select(false, true, cx)
+            .await?
+            .into_iter()
+            .next()
+            .map(|dir| dir.join(format!("{stem}-{ext}")))
     } else {
         path_prompt(
             file.parent().context("Missing folder")?,
-            &format!("export.{ext}"),
+            &format!("{stem}.{ext}"),
             cx,
         )
         .await?
     };
-    let Some(path) = path else {
+    let Some(dest) = dest else {
         return Ok(Value::Null);
     };
     let output = cx
         .background_spawn(async move {
-            let dir = multi
-                .then(|| tempfile::Builder::new().prefix("export-").tempdir_in(&path))
-                .transpose()?;
-            for (i, row) in rows.into_iter().enumerate() {
-                let bytes = B64.decode(row["data"].as_str().context("Missing export data")?)?;
-                let dest = dir.as_ref().map_or_else(
-                    || path.clone(),
-                    |d| d.path().join(format!("{:04}.{ext}", i + 1)),
-                );
-                writing_files::create(&dest, &[ext], &bytes)?;
-            }
-            anyhow::Ok(dir.map_or(path, |d| d.keep()))
+            tinymist_export::save(&dest, ext, rows)?;
+            anyhow::Ok(dest)
         })
         .await?;
-    cx.update(|_, cx| cx.reveal_path(&output))?;
+    let actions = settings_ui::typst_features::export_actions();
+    let action = match ext {
+        "pdf" => actions[0],
+        "png" => actions[1],
+        "svg" => actions[2],
+        _ => "save",
+    };
+    match action {
+        "system" | "vez" if multi => cx.update(|_, cx| cx.open_with_system(&output))?,
+        "system" => cx.update(|_, cx| cx.open_with_system(&output))?,
+        "ask" if ext == "pdf" && !multi => {
+            let answer = cx.update(|win, cx| {
+                win.prompt(
+                    gpui::PromptLevel::Info,
+                    t(
+                        "Open the exported PDF in Vez?",
+                        "書き出したPDFをVezで開きますか？",
+                    ),
+                    None,
+                    &[t("Open", "開く"), t("Close", "閉じる")],
+                    cx,
+                )
+            })?;
+            if answer.await.ok() == Some(0) {
+                return Ok(json!({"pdf":output}));
+            }
+        }
+        "vez" if ext == "pdf" => return Ok(json!({"pdf":output})),
+        "vez" => return Ok(json!({"open":output})),
+        _ => {}
+    }
     Ok(Value::Null)
+}
+
+async fn choose_font(data: &Value, ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<Value> {
+    let (all, used) = tinymist_data::fonts(data);
+    ensure!(!all.is_empty(), "No fonts / フォントが見つかりません。");
+    let names = if used.is_empty() || used.len() == all.len() {
+        all
+    } else {
+        match pick(
+            t("Typst fonts", "Typst のフォント"),
+            vec![
+                t("All fonts", "すべてのフォント").into(),
+                t("Used in document", "原稿で使用中").into(),
+            ],
+            ws,
+            cx,
+        )
+        .await?
+        {
+            Some(0) => all,
+            Some(_) => used,
+            None => return Ok(Value::Null),
+        }
+    };
+    let recv = ws.update_in(cx, |ws, win, cx| {
+        writing_picker::pick_list(
+            ws,
+            win,
+            cx,
+            t("Insert font name", "フォント名を挿入"),
+            names.clone(),
+            true,
+        )
+    })?;
+    let Ok(Some(i)) = recv.recv().await else {
+        return Ok(Value::Null);
+    };
+    tinymist_data::insertion(data, json!(names[i]).to_string())
 }
 
 pub(super) async fn show(
@@ -151,97 +262,51 @@ pub(super) async fn show(
     ws: &WeakEntity<Workspace>,
     cx: &mut Cx,
 ) -> Result<Value> {
-    let edit = |value: String| json!({"start":data["start"],"end":data["end"],"text":value});
     match mode {
-        "tm-export" => export(data, cx).await,
-        "tm-font" | "tm-label" | "tm-symbol" => {
-            let symbol = mode == "tm-symbol";
-            let font = mode == "tm-font";
-            let rows = data[if font { "families" } else { "rows" }]
-                .as_array()
-                .context("No results")?;
-            let mut labels = Vec::new();
-            let mut values = Vec::new();
-            for row in rows {
-                if symbol {
-                    let (Some(id), Some(value)) = (
-                        row["id"].as_str().filter(|s| s.starts_with("sym.")),
-                        row["value"].as_str(),
-                    ) else {
-                        continue;
-                    };
-                    labels.push(format!(
-                        "{value}    {id}    {}",
-                        row["category"].as_str().unwrap_or("")
-                    ));
-                    values.push(vec![value.to_owned(), format!("#{id}"), id[4..].to_owned()]);
-                } else if let Some(name) = row["name"].as_str() {
-                    let name = name.trim_matches(['<', '>']);
-                    if name.is_empty() {
-                        continue;
-                    }
-                    labels.push(name.to_owned());
-                    let after = data["text"]
-                        .as_str()
-                        .and_then(|s| s.get(..data["start"].as_u64()? as usize))
-                        .is_some_and(|s| s.ends_with('@'));
-                    values.push(vec![if font {
-                        json!(name).to_string()
-                    } else if after {
-                        name.to_owned()
-                    } else {
-                        format!("@{name}")
-                    }]);
-                }
-            }
-            ensure!(!labels.is_empty(), "No results / 候補がありません。");
-            let Some(i) = pick(
-                t("Choose what to insert", "挿入する項目を選択"),
-                labels,
-                ws,
-                cx,
-            )
-            .await?
+        "tm-font" => choose_font(&data, ws, cx).await,
+        "tm-label" => {
+            let names = tinymist_data::labels(&data);
+            ensure!(!names.is_empty(), "No labels / ラベルが見つかりません。");
+            let Some(i) = pick(t("Document labels", "原稿のラベル"), names.clone(), ws, cx).await?
             else {
                 return Ok(Value::Null);
             };
-            let mut options = values.swap_remove(i);
-            let k = if symbol {
-                let Some(k) = pick(t("Insert as", "挿入する形式"), options.clone(), ws, cx).await?
-                else {
-                    return Ok(Value::Null);
-                };
-                k
-            } else {
-                0
-            };
-            Ok(edit(options.swap_remove(k)))
-        }
-        "tm-insert" => {
-            let folder = PathBuf::from(data["packageDir"].as_str().context("Missing folder")?);
-            let path = PathBuf::from(data["output"].as_str().context("Missing entry")?);
-            ensure!(
-                preview_root::plain(&folder, &path) && path.extension().is_some_and(|x| x == "typ"),
-                "Invalid template"
-            );
-            if pick(
-                t(
-                    "Insert only the source? Check relative paths.",
-                    "本文だけ挿入します。相対パスを確認してください。",
-                ),
-                vec![path.display().to_string()],
-                ws,
-                cx,
+            tinymist_data::insertion(
+                &data,
+                tinymist_data::reference(&names[i], data["afterAt"] == true),
             )
-            .await?
-            .is_none()
-            {
-                return Ok(Value::Null);
+        }
+        "tm-symbol" => {
+            let mut seen = std::collections::HashSet::new();
+            let mut symbols = Vec::new();
+            let mut labels = Vec::new();
+            for row in data["rows"].as_array().context("No symbols")? {
+                let (Some(id), Some(value)) = (
+                    row["id"].as_str().and_then(|s| s.strip_prefix("sym.")),
+                    row["value"].as_str(),
+                ) else {
+                    continue;
+                };
+                if !seen.insert(id) || id.is_empty() {
+                    continue;
+                }
+                labels.push(format!(
+                    "{value}    sym.{id}    {}",
+                    row["category"].as_str().unwrap_or("")
+                ));
+                symbols.push((id, value));
             }
-            Ok(edit(
-                cx.background_spawn(async move { writing_files::read(&path) })
-                    .await?,
-            ))
+            ensure!(!labels.is_empty(), "No symbols / 記号が見つかりません。");
+            let Some(i) = pick(t("Insert symbol", "記号を挿入"), labels, ws, cx).await? else {
+                return Ok(Value::Null);
+            };
+            let (id, value) = symbols[i];
+            let mut options = vec![value.to_owned(), format!("#sym.{id}"), id.to_owned()];
+            let Some(k) = pick(t("Insert as", "挿入する形式"), options.clone(), ws, cx).await?
+            else {
+                return Ok(Value::Null);
+            };
+            tinymist_data::insertion(&data, options.swap_remove(k))
         }
         "tm-package" | "tm-create-package" => {
             let base = PathBuf::from(
@@ -276,27 +341,15 @@ pub(super) async fn show(
                 }).await;
             }
             let items = cx
-                .background_spawn(async move {
-                    let mut files = vec![];
-                    for pkg in std::fs::read_dir(&root)?
-                        .take(4096)
-                        .flatten()
-                        .filter(|p| p.file_type().is_ok_and(|t| t.is_dir()))
-                    {
-                        for v in std::fs::read_dir(pkg.path())?.take(256).flatten() {
-                            let path = v.path().join("lib.typ");
-                            if preview_root::plain(&root, &path) && path.is_file() {
-                                files.push(path)
-                            }
-                        }
-                    }
-                    anyhow::Ok(files)
-                })
+                .background_spawn(async move { tinymist_data::local_packages(&base) })
                 .await?;
-            ensure!(!items.is_empty(), "No local packages");
+            ensure!(
+                !items.is_empty(),
+                "No local packages / ローカルパッケージがありません。"
+            );
             let Some(i) = pick(
                 t("Local packages", "ローカルパッケージ"),
-                items.iter().map(|v| v.display().to_string()).collect(),
+                items.iter().map(|v| v.0.clone()).collect(),
                 ws,
                 cx,
             )
@@ -304,7 +357,7 @@ pub(super) async fn show(
             else {
                 return Ok(Value::Null);
             };
-            Ok(json!({"open":items[i]}))
+            Ok(json!({"open":items[i].1}))
         }
         _ => anyhow::bail!("Unsupported Tinymist response"),
     }

@@ -93,6 +93,10 @@ namespace TypstTools {
             foreach(string text in new[]{"#read(\"paper\")","file/dir","a\nb",new string('c',121)}){
                 try{ChemicalNames.Query(text);throw new Exception("Submitted code");}catch(InvalidDataException){}
             }
+            Assert(ChemicalNames.SearchName("２－プロパノール")=="2-propanol"&&
+                ChemicalNames.Resolve("ＤＭＳＯ")==ChemicalNames.Resolve("DMSO"),"full-width dictionary names");
+            Assert(ChemicalNames.Resolve("ＣＣＯ")=="ＣＣＯ"&&
+                ChemicalNames.SearchName("辞書外の物質名")=="辞書外の物質名","no changes to unknown input");
             Assert(ChemicalNames.SearchName("エタノール")=="ethanol","local Japanese name to PubChem");
             var hits=ChemicalNames.Parse(@"{""PropertyTable"":{""Properties"":[{""CID"":702,""Title"":""Ethanol"",""SMILES"":""CCO""},{""CID"":1,""Title"":""X"",""SMILES"":""#bad ""}]}}");
             Assert(hits.Length==1&&hits[0].Label.Contains("702"),"safe PubChem results");
@@ -183,10 +187,6 @@ namespace TypstTools {
             Writing.Create(sample,revised+"\n\n"+String.Join("\n\n",new[]{@"\frac{a}{b}",@"\sqrt{x^2+y^2}",@"\int_0^1 x^2 \, dx"}.Select(t=>"$ "+Formula.Convert(t)+" $")));
             Assert(File.Exists(Manuscript.Compile(sample,root,true)),"table and math compilation");
             TestFigures(root,sample);
-            foreach(var kind in new[]{"実験レポート","卒業論文","Lab report","Report","Thesis","Slides"}){
-                string draft=Path.Combine(root,kind+".typ");Writing.Create(draft,Documents.Template(kind));
-                Assert(File.Exists(Manuscript.Compile(draft,root,true)),"template "+kind);
-            }
             foreach(var kind in new[]{"png","svg"}){
                 string dir=Path.Combine(root,kind);
                 Documents.Pages(file,root,dir,kind);
@@ -218,11 +218,6 @@ namespace TypstTools {
             bool stale=false;
             try{NativePdf.Annotate(marked,marked,"stale",owner,marks,new int[0],true);}catch(InvalidDataException){stale=true;}
             Assert(stale,"stale PDF protected");
-            var supplied=Path.Combine(root,"insertion");
-            Directory.CreateDirectory(supplied);
-            var entry=Path.Combine(supplied,"entry.typ");Writing.Create(entry,"= Example");
-            var inserted=Writing.Json.Deserialize<Dictionary<string,object>>(new Writing{file=geometry,root=root,text="日本語",start=2,end=2,packageDir=supplied,output=entry}.Execute("tm-insert"));
-            Assert((string)inserted["text"]=="= Example"&&(int)inserted["start"]==6,"insert template at UTF-8 offset");
             Console.WriteLine("PASS annotation copy, Unicode, remove, resave, backup, conflict");
             using(var layout=new NativePdf.Book(proof)){
                 Assert(layout.Outline().Any(mark=>mark.Page==2 && mark.Title=="Another page"),"PDF bookmarks");
@@ -256,7 +251,7 @@ namespace TypstTools {
             Writing.Create(w.file,w.text);Writing.Create(Path.Combine(root,"second.md"),"[[first]]");
             var links=Notes.Links(w);
             Assert(links.Count==3&&links.Keys.Any(k=>k.StartsWith("Backlink")),"links and backlinks");
-            Console.WriteLine("PASS citations, tables, edits, math, templates, PDF, PNG, SVG, ZIP, review, drafts and notes");
+            Console.WriteLine("PASS citations, tables, edits, math, PDF, PNG, SVG, ZIP, review, drafts and notes");
         }
 
         internal static void Run(string dir){

@@ -14,6 +14,11 @@ functions = {f.__name__: f for f in (sp.sin, sp.cos, sp.tan, sp.asin, sp.acos, s
 functions.update(ln=sp.log, abs=sp.Abs)
 
 
+def variable(name):
+    return (re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,31}", name)
+            and name not in {"pi", "E", "I"} and name not in functions)
+
+
 def parse(text):
     check(0 < len(text) <= 512, "Limit: 512 characters")
     tree = ast.parse(text.strip().replace("^", "**").replace("π", "pi").replace("−", "-"), mode="eval")
@@ -23,7 +28,7 @@ def parse(text):
         if isinstance(n, ast.Constant) and type(n.value) in (int, float):
             check(abs(n.value) <= 10**12 and (n.value == 0 or abs(n.value) >= 1e-16), "Number out of range")
             return sp.Rational(str(n.value))
-        if isinstance(n, ast.Name) and re.fullmatch("[a-zA-Z]|pi", n.id):
+        if isinstance(n, ast.Name) and (variable(n.id) or n.id in {"pi", "E", "I"}):
             return {"pi": sp.pi, "E": sp.E, "I": sp.I}.get(n.id, sp.Symbol(n.id))
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
             v = read(n.operand)
@@ -60,6 +65,9 @@ def typst(node):
         return "e"
     if node == sp.I:
         return "i"
+    if isinstance(node, sp.Symbol) and len(node.name) > 1:
+        # Unquoted words in Typst math look up a definition.
+        return json.dumps(node.name)
     if node.is_Integer or isinstance(node, sp.Symbol):
         return str(node)
     if node.is_Rational:
@@ -86,7 +94,7 @@ def typst(node):
 
 def run(r):
     var = r["x"] or "x"
-    check(re.fullmatch("[a-zA-DF-HJ-Z]", var), "Use one variable, for example x")
+    check(variable(var), "Enter a variable such as x or time_s (up to 32 characters)")
     x = sp.Symbol(var)
     parts = r["data"].strip().strip("$").split("=")
     mode = r["mode"]
@@ -98,7 +106,7 @@ def run(r):
         check(x in f.free_symbols, "Equation does not depend on variable")
         roots = sp.solveset(f, x, domain=sp.S.Reals)
         check(isinstance(roots, sp.FiniteSet) and len(roots)<=24, "No finite list of real roots")
-        result = ", quad ".join(var+" = "+typst(a) for a in roots)
+        result = ", quad ".join(typst(x)+" = "+typst(a) for a in roots)
         text = str(roots)
     else:
         if mode == "integrate":

@@ -2,9 +2,7 @@
 use super::*;
 use editor::{SelectionEffects, scroll::Autoscroll};
 
-fn message(en: &'static str, ja: &'static str) -> &'static str {
-    if ui::vez_i18n::enabled() { ja } else { en }
-}
+use ui::vez_i18n::text as message;
 
 struct PdfSession {
     owner: WeakEntity<Preview>,
@@ -12,6 +10,7 @@ struct PdfSession {
     path: PathBuf,
     root: PathBuf,
     stamp: String,
+    awaiting_frame: Cell<bool>,
 }
 
 impl PdfSession {
@@ -42,7 +41,6 @@ impl PdfSession {
         let Some(server) = server else {
             return Ok(None);
         };
-        let starting = port.is_none();
         let port = if let Some(port) = port {
             port
         } else {
@@ -79,10 +77,13 @@ impl PdfSession {
                     "プレビューが変わりました。本文を選び直してください。"
                 ))
             }
+            self.awaiting_frame.set(true);
             port
         };
         let mut socket = live_preview::connect(port).await?;
-        if starting {
+        // Keep waiting on retry if the previous socket timed out before its
+        // first frame. Having a port alone doesn't imply compiled content.
+        if self.awaiting_frame.get() {
             // A new data-plane socket can accept src-point before the
             // compiler has a document. Tinymist drops that request silently.
             // Only a cold Edit PDF launch needs this initial frame.
@@ -109,6 +110,7 @@ impl PdfSession {
                 _ = smol::Timer::after(Duration::from_secs(5)).fuse() =>
                     anyhow::bail!(message("Tinymist is still preparing the document. Select the text again.", "Tinymistが原稿を読み込んでいます。少し待ってから本文を選び直してください。"))
             }
+            self.awaiting_frame.set(false);
         }
         let (tx, rx) = smol::channel::bounded(1);
         // Zed handles window/showDocument in the active pane. Activate the
@@ -419,6 +421,7 @@ impl Preview {
                 path,
                 root,
                 stamp,
+                awaiting_frame: Cell::new(false),
             };
             let mut checked = None;
             let mut anchor = None;

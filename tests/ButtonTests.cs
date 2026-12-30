@@ -27,7 +27,7 @@ namespace TypstTools {
     }
     internal class OpenFileDialog:IDisposable {
         public string InitialDirectory,FileName,Filter,Title,DefaultExt;
-        public bool RestoreDirectory,OverwritePrompt;
+        public bool RestoreDirectory;
         public static string Next;
         public DialogResult ShowDialog(IWin32Window owner=null){
             if(Next==null)throw new Exception("Unexpected file picker: "+Filter);
@@ -163,11 +163,11 @@ namespace TypstTools {
             File.WriteAllText(csv,"x,y\n0,1\n1,3\n2,5\n");
             foreach(bool ja in new[]{false,true}){
                 var sample=new Writing{file=w.file,root=w.root,text="x^2",end=3,japanese=ja};
-                bool installed=false;
+                bool installed=false;int checks=0;
                 string run=ja?"実行":"Run",picture=ja?"図を挿入":"Insert figure",table=ja?"表を挿入":"Insert table";
                 string formula=ja?"数式を挿入":"Insert math",close=ja?"閉じる":"Close",browse=ja?"ファイルを開く…":"Open file…";
                 Func<ResearchForm> make=()=>new ResearchForm(sample){
-                    Installed=k=>installed,Present=k=>installed,
+                    Installed=k=>{checks++;return installed;},Present=k=>installed,
                     Install=(k,report,token)=>{report(k.Id);installed=true;},Uninstall=k=>installed=false,
                     Execute=(k,r,t)=>new ResearchKit.Result{
                         svg="<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",math=k.Id=="algebra"?"$ 2 x $":null,
@@ -175,11 +175,13 @@ namespace TypstTools {
                 };
                 using(var f=make()){
                     Open(f);
-                    Check(f.Tool.SelectedIndex==2,"Selected equation");
+                    Check(checks==1&&f.Tool.SelectedIndex==2,"Initial research tool check");
                     for(int i=0;i<ResearchKit.All.Length;i++){
+                        int before=checks;
                         f.Tool.SelectedIndex=i;
                         Check(f.ActionBox.Items.Count==ResearchKit.All[i].Modes.Length,"Operation count");
                         for(int j=0;j<f.ActionBox.Items.Count;j++)f.ActionBox.SelectedIndex=j;
+                        Check(checks==before+1,"Check installation once per tool, not per operation");
                     }
                     f.Tool.SelectedIndex=2;
                     Press(f,ja?"追加…":"Install…");
@@ -189,7 +191,28 @@ namespace TypstTools {
                     Press(f,formula);
                     Check(f.Result.Contains("2 x"),"Insert calculation");
                 }
+                // Explicit catalog choices override inference from a selection.
+                foreach(var kit in ResearchKit.All){
+                    sample.feature=kit.Id;
+                    using(var f=make()){
+                        Check(f.Tool.SelectedIndex==Array.IndexOf(ResearchKit.All,kit),"Catalog route "+kit.Id);
+                    }
+                }
+                sample.feature=null;
                 sample.research=ResearchKit.All.ToDictionary(k=>k.Id,k=>true);
+                sample.keepInputs=true;
+                sample.inputs=new ResearchKit.Request{mode="linear",data="x,y,sd\n1,2,1\n2,4,2",sigma="sd",x="x",y="y"};
+                using(var f=make()){
+                    Open(f);
+                    Check(f.Tool.SelectedIndex==1&&f.ActionBox.SelectedIndex==0,"Restore regression");
+                    Check(All<TextBox>(f).Any(b=>b.Text=="sd"),"Restore uncertainty column");
+                    Check(!All<Button>(f).Single(b=>b.Text==table).Enabled,"Restoring inputs must not execute");
+                    Press(f,run);wait(table,()=>All<Button>(f).Single(b=>b.Text==table).Enabled);
+                    Press(f,table);
+                    var restored=Writing.Json.Deserialize<Writing>(f.Result);
+                    Check(restored.inputs.sigma=="sd"&&restored.inputs.mode=="linear"&&restored.end==3,"Keep calculation");
+                }
+                sample.keepInputs=false;sample.inputs=null;
                 foreach(string action in new[]{picture,table}){
                     using(var f=make()){
                         Open(f);f.Tool.SelectedIndex=0;
@@ -203,7 +226,7 @@ namespace TypstTools {
                     }
                 }
                 using(var f=make()){
-                    Open(f);var on=All<CheckBox>(f).Single();on.Checked=false;
+                    Open(f);var on=All<CheckBox>(f).Single(b=>b.Text==(ja?"有効":"Enabled"));on.Checked=false;
                     Check(installed&&!All<Button>(f).Single(b=>b.Text==run).Enabled,"Off keeps libraries");
                     on.Checked=true;Press(f,ja?"ファイルを削除…":"Remove files…");
                     wait("Remove",()=>!on.Checked&&on.Enabled);
@@ -272,17 +295,22 @@ namespace TypstTools {
                 using(var f=advanced()){
                     Open(f);Press(f,ja?"RDKit を追加…":"Install RDKit…");
                     wait(()=>source.rdkit&&((Button)f.AcceptButton).Enabled);
-                    var check=All<CheckBox>(f).Single();check.Checked=false;
+                    var check=All<CheckBox>(f).Single(b=>b.Text==(ja?"RDKit を使用":"Use RDKit"));check.Checked=false;
                     Check(installed&&!source.rdkit&&!((Button)f.AcceptButton).Enabled,"Disable keeps packages");
                     check.Checked=true;
                     Check(((Button)f.AcceptButton).Enabled,"calculate after enabling");
                     Press(f,run);wait(()=>All<Button>(f).Any(b=>b.Text==picture&&b.Enabled));
                     Press(f,picture);Check(f.Result.Contains("structure-"),"RDKit SVG");
                 }
+                bool previouslyKept=source.keepInputs;
+                source.keepInputs=true;
                 using(var f=advanced()){
                     Open(f);Check(((Button)f.AcceptButton).Enabled,"calculate on reopen. installed "+installed+" enabled "+source.rdkit+" name "+item.Input);Press(f,run);wait(()=>All<Button>(f).Any(b=>b.Text==table&&b.Enabled));
+                    All<CheckBox>(f).Single(b=>b.Text==(ja?"入力を原稿のコメントに残す":"Include input as source comments")).Checked=true;
                     Press(f,table);Check(f.Result.Contains("C2H6O"),"RDKit table");
+                    Check(f.Result.Contains("\"mode\":\"rdkit\"")&&f.Result.Contains("\"data\":\"CCO\""),"RDKit retained input");
                 }
+                source.keepInputs=previouslyKept;
                 using(var f=advanced()){
                     Open(f);Press(f,ja?"追加ファイルを削除…":"Remove files…");
                     wait(()=>!source.rdkit);Check(!installed,"RDKit removal");
@@ -312,9 +340,6 @@ namespace TypstTools {
             using(var f=new Writing.Picker("Writing tools",new[]{"Check spelling"})){Open(f);Cancel(f);}
             Form.Next="OK";Check(Writing.Ask("Prompt","test")=="test","Accept prompt");
             Form.Next="Cancel";Check(Writing.Ask("Prompt","test")==null,"Cancel prompt");
-            w.families=new object[]{new Dictionary<string,object>{{"name","Arial"}}};
-            using(var f=Nested(typeof(Tinymist),"Fonts",w)){Open(f);Press(f,"Insert font name");Check(f.Result.Contains("Arial"),"Insert font");}
-            using(var f=Nested(typeof(Tinymist),"Fonts",w)){Open(f);Cancel(f);}
             using(var f=Nested(typeof(Documents),"FileList",w)){
                 Open(f);var target=Path.Combine(w.root,"paper.zip");SaveFileDialog.Next=target;
                 Press(f,"Select all","Save ZIP…");Check(File.Exists(target),"Save ZIP");

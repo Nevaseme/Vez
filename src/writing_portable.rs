@@ -6,29 +6,7 @@ use gpui::AsyncWindowContext as Cx;
 use std::path::Path;
 type Ws = WeakEntity<Workspace>;
 
-pub(super) async fn path_prompt(dir: &Path, name: &str, cx: &mut Cx) -> Result<Option<PathBuf>> {
-    Ok(cx
-        .update(|_, cx| cx.prompt_for_new_path(dir, Some(name)))?
-        .await??)
-}
-pub(super) async fn select(multiple: bool, folder: bool, cx: &mut Cx) -> Result<Vec<PathBuf>> {
-    Ok(cx
-        .update(|_, cx| {
-            cx.prompt_for_paths(gpui::PathPromptOptions {
-                files: !folder,
-                directories: folder,
-                multiple,
-                prompt: None,
-            })
-        })?
-        .await??
-        .unwrap_or_default())
-}
-pub(super) async fn ask(label: &'static str, initial: &str, cx: &mut Cx) -> Result<Option<String>> {
-    writing_picker::Input::Prompt(label)
-        .ask(initial.to_owned(), cx)
-        .await
-}
+use super::writing_picker::{ask, path_prompt, select};
 fn field<'a>(input: &'a Value, key: &str) -> Result<&'a str> {
     input[key].as_str().context("Missing input")
 }
@@ -42,100 +20,6 @@ async fn local(data: Value, cx: &mut Cx) -> Result<Value> {
             &data,
         )
         .await
-    })
-    .await
-}
-
-pub(super) async fn image(file: &Path, root: &Path, cx: &mut Cx) -> Result<String> {
-    let Some(path) = choose_file(cx).await? else {
-        return Ok(String::new());
-    };
-    ensure!(
-        preview_root::plain(root, &path)
-            && path.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| matches!(
-                    e.to_ascii_lowercase().as_str(),
-                    "png" | "jpg" | "jpeg" | "svg" | "gif" | "webp" | "pdf"
-                )),
-        "Choose an image in the project."
-    );
-    let name = if let Ok(rel) = path.strip_prefix(file.parent().context("Missing document folder")?)
-    {
-        rel.display().to_string()
-    } else {
-        format!("/{}", path.strip_prefix(root)?.display())
-    };
-    let Some(caption) = ask(
-        t("Figure caption (optional)", "図のキャプション（任意）"),
-        "",
-        cx,
-    )
-    .await?
-    else {
-        return Ok(String::new());
-    };
-    let caption = if caption.is_empty() {
-        String::new()
-    } else {
-        format!(", caption: {}", json!(caption))
-    };
-    Ok(format!(
-        "#figure(image({}, width: 80%){caption})",
-        json!(name)
-    ))
-}
-
-async fn new_document(ws: &Ws, cx: &mut Cx) -> Result<Value> {
-    let names = [
-        "Blank",
-        "実験レポート",
-        "卒業論文",
-        "Lab report",
-        "Report",
-        "Thesis",
-        "Slides",
-        t("From a .typ file", "既存の.typから"),
-    ];
-    let Some(i) = pick(
-        t("New document", "新規作成"),
-        names.iter().map(|x| x.to_string()).collect(),
-        ws,
-        cx,
-    )
-    .await?
-    else {
-        return Ok(Value::Null);
-    };
-    let content=match i{
-        0=>String::new(),
-        6=>"#set page(paper: \"presentation-16-9\", margin: 1cm)\n#set text(size: 26pt)\n= Title\n\n#pagebreak()\n= Results\n".into(),
-        7=>{
-            let Some(file)=choose_file(cx).await? else{return Ok(Value::Null)};
-            ensure!(file.extension().is_some_and(|x|x=="typ"),"Choose a .typ file.");
-            cx.background_spawn(async move{writing_files::read(&file)}).await?
-        }
-        _=>{
-            let headings=match i{
-                1=>"目的 原理 実験方法 結果 考察 結論",
-                2=>"要旨 序論 研究手法 結果 考察 結論 謝辞",
-                3=>"Objective Theory Method Results Discussion Conclusion",
-                5=>"Abstract Introduction Methods Results Discussion Conclusion Acknowledgements",
-                _=>"Introduction Results Conclusion"
-            };
-            let lang=if i<3{"ja"}else{"en"};
-            format!("#set page(paper: \"a4\", numbering: \"1\")\n#set text(lang: \"{lang}\", size: 11pt)\n#set heading(numbering: \"1.1\")\n#align(center)[#text(size: 18pt, weight: \"bold\")[{}]]\n\n{}= {}\n",names[i],if i==2||i==5{"#outline()\n#pagebreak()\n"}else{""},headings.replace(' ',"\n\n= "))
-        }
-    };
-    let home = PathBuf::from(std::env::var_os("HOME").context("Missing home directory")?);
-    let Some(file) = path_prompt(&home, "main.typ", cx).await? else {
-        return Ok(Value::Null);
-    };
-    cx.background_spawn(async move {
-        writing_files::create(&file, &["typ"], content.as_bytes())?;
-        Ok(json!({"open":file}))
     })
     .await
 }
@@ -281,7 +165,9 @@ async fn export(input: Value, file: PathBuf, root: PathBuf, ws: &Ws, cx: &mut Cx
         .await;
     }
     ensure!(
-        file.extension().is_some_and(|e| e == "typ") && preview_root::plain(&root, &file),
+        file.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("typ"))
+            && preview_root::plain(&root, &file),
         "Select a local Typst document."
     );
     let Some(parent) = select(false, true, cx).await?.into_iter().next() else {
@@ -315,9 +201,14 @@ async fn export(input: Value, file: PathBuf, root: PathBuf, ws: &Ws, cx: &mut Cx
 }
 
 async fn external(file: PathBuf, ws: &Ws, cx: &mut Cx) -> Result<Value> {
-    let quarto = file.extension().is_some_and(|x| x == "qmd");
+    let quarto = file
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("qmd"));
     ensure!(
-        quarto || file.extension().is_some_and(|x| x == "tex"),
+        quarto
+            || file
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("tex")),
         "Choose a .tex or .qmd file."
     );
     let bins = if quarto {
@@ -345,10 +236,17 @@ async fn external(file: PathBuf, ws: &Ws, cx: &mut Cx) -> Result<Value> {
         "Install Quarto or a LaTeX distribution first."
     );
     let Some(i) = pick(
-        t(
-            "Run only if you trust this project",
-            "信頼できるプロジェクトでのみ実行してください",
-        ),
+        if quarto {
+            t(
+                "Quarto may run code and project hooks. Run only trusted projects.",
+                "Quarto はコードやフックを実行できます。信頼するプロジェクトのみ実行してください。",
+            )
+        } else {
+            t(
+                "Choose a LaTeX engine for this trusted document",
+                "信頼できる原稿の LaTeX エンジンを選択",
+            )
+        },
         candidates.iter().map(|v| v.display().to_string()).collect(),
         ws,
         cx,
@@ -393,9 +291,6 @@ pub(super) async fn show(
     ws: &Ws,
     cx: &mut Cx,
 ) -> Result<Value> {
-    if mode == "new" {
-        return new_document(ws, cx).await;
-    }
     let root = PathBuf::from(field(&data, "root")?);
     let file = PathBuf::from(field(&data, "file")?);
     data["mode"] = json!(mode);
@@ -448,7 +343,11 @@ pub(super) async fn show(
         "notes" | "links" => {
             ensure!(
                 file.extension()
-                    .is_some_and(|x| x == "md" || x == "markdown"),
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| matches!(
+                        x.to_ascii_lowercase().as_str(),
+                        "md" | "markdown" | "mdx" | "mdc" | "mdwn"
+                    )),
                 "Open a Markdown document."
             );
             if mode == "notes" {

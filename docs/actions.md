@@ -47,9 +47,9 @@ This `keymap.json` example adds a one-time jump.
 
 | Command ID | Palette name | Keys | Use | Where / when |
 | --- | --- | --- | --- | --- |
-| `vez::Chemistry` | `vez: chemistry` | — | Insert or edit a molecular diagram, formula, molar mass, reaction or grid. | In a local Typst file, choose Writing tools → Chemistry (SMILES). Select a name or SMILES, or put the cursor in an existing call. |
-| `vez::ResearchTools` | `vez: research tools` | — | Plot data, fit curves, calculate expressions, draw diagrams or visualize crystals, XRD and spectra. | In a saved local Typst file, choose Writing tools → [Research tools](features.md#research). Select text to preload it. |
-| `vez::WritingTools` | `vez: writing tools` | — | Choose a writing tool. | Local file. File → Typst or preview → … → Writing tools. |
+| `vez::Chemistry` | `vez: chemistry` | — | Insert or edit a molecular diagram, formula, molar mass, reaction or grid. | In a local Typst file, choose Research tools → Structures and reactions (SMILES). Select a name or SMILES, or put the cursor in an existing call. |
+| `vez::ResearchTools` | `vez: research tools` | — | Access plots, curve fitting, math, diagrams, crystals, XRD, spectra, chemistry and RDKit. | In a saved local Typst file, choose File → Typst → [Research tools](features.md#research). Select text to preload it. |
+| `vez::WritingTools` | `vez: writing tools` | — | Search writing and research tools for the current file type. | Local file. File → Typst or preview → … → Writing tools. |
 | `vez::NewDocument` | `vez: new document` | — | Create a new document from a built-in template or file. | Choose a destination. Also available under Writing tools. |
 | `vez::Cite` | `vez: cite` | — | Search a bibliography and insert citations. | Writing tools → Citations and bibliography or … → Citations. |
 | `vez::OpenReferencePdf` | `vez: open reference pdf` | — | Open the PDF associated with a citation. | Place the cursor on a citation. Writing tools → Open cited PDF. |
@@ -61,7 +61,7 @@ This `keymap.json` example adds a one-time jump.
 | `vez::EditTable` | `vez: edit table` | — | Create or reopen an editable table. | … → Edit table. Put the cursor inside a table made by this tool or pasted from a spreadsheet. |
 | `vez::PasteFigure` | `vez: paste figure` | `ctrl-alt-v` | Save a clipboard image and insert a figure. | Copy an image, then use Paste image as figure. |
 | `vez::Review` | `vez: review` | — | Attach a comment or propose a replacement. | Select a passage. Writing tools → Review comments and suggestions. |
-| `vez::SpellCheck` | `vez: spell check` | — | Check spelling in a supported language. | Writing tools → Check spelling. Requires a Windows dictionary. |
+| `vez::SpellCheck` | `vez: spell check` | — | Check spelling in a supported language. | Writing tools → Check spelling. Uses a Windows dictionary or Hunspell on macOS and Linux. |
 | `vez::ExportDocument` | `vez: export document` | — | Export PNG or SVG pages or a ZIP of selected files. | Save first. Writing tools → Export pages or source archive. |
 | `vez::Present` | `vez: present` | — | Present a saved document full screen. | Save first. Writing tools → Present saved document. |
 | `vez::PreviewSavedDocument` | `vez: preview saved document` | `f8` | Render a saved LaTeX or Quarto file. | Trusted .tex or .qmd file with the corresponding tools installed. |
@@ -74,7 +74,7 @@ This `keymap.json` example adds a one-time jump.
 
 | Command ID | Palette name | Keys | Use | Where / when |
 | --- | --- | --- | --- | --- |
-| `vez::DocumentSummary` | `vez: document summary` | — | Inspect counts, fonts and the latest available timing. | Typst → Document summary. |
+| `vez::DocumentSummary` | `vez: document summary` | — | Inspect counts, fonts and the latest compile notification interval. | Typst → Document summary. |
 | `vez::FontBrowser` | `vez: font browser` | — | Search fonts and insert a family name. | Typst → Font browser. |
 | `vez::AddFontDirectory` | `vez: add font directory` | — | Add a folder to the user font search path. | Typst → Add font folder. Choose a directory. |
 | `vez::InsertSymbol` | `vez: insert symbol` | — | Insert a glyph, a symbol reference or its math name. | Typst → Insert symbol. Choose the form for your context. |
@@ -97,7 +97,7 @@ This `keymap.json` example adds a one-time jump.
 | `vez::CopyAnsiHighlight` | `vez: copy ansi highlight` | — | Copy highlighted source with ANSI escapes. | Copy ANSI highlight. With no selection, copies the file. |
 | `vez::DebugTypst` | `vez: debug typst` | — | Start a Tinymist debugging session. | Save changes, then Debug Typst. |
 | `vez::ProfileDocument` | `vez: profile document` | — | Measure compilation time and inspect expensive steps. | Enable timing. Save first, then Profile document. |
-| `vez::ProfileServer` | `vez: profile server` | — | Record server requests while you edit. | Profile language server. Close the recording window to see the results. |
+| `vez::ProfileServer` | `vez: profile server` | — | Record server requests while you edit. | Profile language server. Click Stop recording in the notification to see the results. |
 | `vez::ServerStatistics` | `vez: server statistics` | — | Inspect the project root, font paths and server metrics. | Server statistics. Requires Tinymist. |
 | `vez::FileCoverage` | `vez: file coverage` | — | Run Tinymist coverage on the document. | Save the file, then File coverage. |
 | `vez::TestCoverage` | `vez: test coverage` | — | Run Typst tests and show coverage. | Save a test document, then Test coverage. |

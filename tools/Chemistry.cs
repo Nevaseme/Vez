@@ -127,6 +127,9 @@ namespace TypstTools {
         }
         internal static Molecule At(Writing w,out bool image){
             image=false;
+            if(w.inputs!=null&&w.inputs.mode=="rdkit"){
+                return new Molecule{Input=w.inputs.data,Colors=w.inputs.option=="color"};
+            }
             // Inspect one bounded line. Ignore parentheses inside SMILES strings.
             int a=w.start,b=w.end;
             while(a>0&&w.text[a-1]!='\n'&&w.start-a<8192)a--;
@@ -162,7 +165,7 @@ namespace TypstTools {
         internal static string Run(Writing w){
             bool svg;
             var initial=At(w,out svg);
-            using(var f=new ChemistryForm(w,initial,svg)){
+            using(var f=w.feature=="rdkit"?(ToolForm)new RdkitForm(w,initial):new ChemistryForm(w,initial,svg)){
                 bool enabled=w.rdkit;
                 string result=f.ShowDialog()==DialogResult.OK?f.Result:null;
                 if(enabled==w.rdkit)return result;

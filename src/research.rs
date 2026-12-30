@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Stdio,
 };
 
@@ -106,12 +106,29 @@ pub async fn worker(
 
 const DICT: &str = include_str!("chemical_names.tsv");
 pub fn names(input: &str) -> Option<(&'static str, &'static str)> {
+    // Fold full-width ASCII for dictionary lookup only. SMILES and unknown
+    // names are case-sensitive user data and must survive a miss unchanged.
+    let key = input.trim();
+    let folded;
+    let key = if key.contains('\u{3000}') || key.chars().any(|c| ('！'..='～').contains(&c)) {
+        folded = key
+            .chars()
+            .map(|c| match c {
+                '！'..='～' => (c as u32 - 0xfee0) as u8 as char,
+                '\u{3000}' => ' ',
+                _ => c,
+            })
+            .collect::<String>();
+        &folded
+    } else {
+        key
+    };
     DICT.lines().find_map(|line| {
         let mut fields = line.split('\t');
         let smiles = fields.next()?;
         let en = fields.clone().nth(1)?;
         fields
-            .any(|s| s.eq_ignore_ascii_case(input.trim()))
+            .any(|s| s.eq_ignore_ascii_case(key))
             .then_some((smiles, en))
     })
 }
@@ -231,20 +248,7 @@ pub fn save_svg(
         root.is_absolute() && preview_root::plain(root, parent) && parent.is_dir(),
         "Invalid project folder"
     );
-    let mut dest = if at_root { root } else { parent }.to_owned();
-    for part in Path::new(folder).components() {
-        let Component::Normal(name) = part else {
-            bail!("Invalid image folder")
-        };
-        dest.push(name);
-        if !dest.try_exists()? {
-            fs::create_dir(&dest)?;
-        }
-        ensure!(
-            preview_root::plain(root, &dest) && dest.is_dir(),
-            "Invalid image folder"
-        );
-    }
+    let mut dest = super::writing_assets::image_dir(if at_root { root } else { parent }, folder)?;
     ensure!(svg.len() <= 8 << 20 && svg.contains("<svg"), "Invalid SVG");
     dest.push(format!(
         "figure-{:.20}.svg",
@@ -283,6 +287,18 @@ mod tests {
     #[test]
     fn names_and_reactions() -> Result<()> {
         assert_eq!(query("エタノール")?, "ethanol");
+        assert_eq!(query("２－プロパノール")?, "2-propanol");
+        assert_eq!(smiles("ＤＭＳＯ")?, smiles("DMSO")?);
+        assert_eq!(query("辞書外の物質名")?, "辞書外の物質名");
+        assert!(smiles("ＣＣＯ").is_err());
+        let mut seen = std::collections::HashSet::new();
+        for row in DICT.lines() {
+            let fields: Vec<_> = row.split('\t').collect();
+            for alias in &fields[1..] {
+                assert!(seen.insert(alias.to_ascii_lowercase()), "{alias}");
+                assert_eq!(names(alias), Some((fields[0], fields[2])));
+            }
+        }
         assert_eq!(smiles("エタノール")?, smiles("ETHANOL")?);
         assert!(query("some/path").is_err());
         assert!(molecule("reaction", "CCO>>CC=O", "equilibrium", false)?.contains("rxn-arrow"));

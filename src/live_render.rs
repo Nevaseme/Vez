@@ -128,7 +128,8 @@ impl Render for Live {
             let status = if let Some(d) = &a.drag {
                 let t = d.target;
                 format!(
-                    "{}   X {:+.2} mm    Y {:+.2} mm    {:.1}%",
+                    "{}  {}   X {:+.2} mm    Y {:+.2} mm    {:.1}%",
+                    d.warning.unwrap_or(""),
                     if t.overlay { "place" } else { "move" },
                     t.x,
                     t.y,

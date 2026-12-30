@@ -1,15 +1,78 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One native, searchable list for commands and document navigation.
+use super::tool_catalog;
+use gpui::AsyncWindowContext as Cx;
 use gpui::{App, Context, DismissEvent, Focusable, Task, Window};
 use picker::{Picker, PickerDelegate};
 use smol::channel::{Receiver, Sender};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ui::prelude::*;
 use workspace::Workspace;
 
+// Only short text prompts and explicitly detached documents need OS
+// windows. Cap both on small displays, including taskbar/dock insets.
+pub(super) fn window_options(input: bool, cx: &App) -> gpui::WindowOptions {
+    let display = cx.active_display().or_else(|| cx.primary_display());
+    let visible = display
+        .as_ref()
+        .map(|d| d.visible_bounds())
+        .unwrap_or_else(|| gpui::Bounds::centered(None, gpui::size(px(960.), px(700.)), cx));
+    let (w, h) = super::tool_layout::window_size(
+        input,
+        visible.size.width.into(),
+        visible.size.height.into(),
+    );
+    gpui::WindowOptions {
+        display_id: display.map(|d| d.id()),
+        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered_at(
+            visible.center(),
+            gpui::size(px(w), px(h)),
+        ))),
+        ..Default::default()
+    }
+}
+
+pub(super) async fn path_prompt(
+    dir: &Path,
+    name: &str,
+    cx: &mut Cx,
+) -> anyhow::Result<Option<PathBuf>> {
+    Ok(cx
+        .update(|_, cx| cx.prompt_for_new_path(dir, Some(name)))?
+        .await??)
+}
+pub(super) async fn select(
+    multiple: bool,
+    folder: bool,
+    cx: &mut Cx,
+) -> anyhow::Result<Vec<PathBuf>> {
+    Ok(cx
+        .update(|_, cx| {
+            cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: !folder,
+                directories: folder,
+                multiple,
+                prompt: None,
+            })
+        })?
+        .await??
+        .unwrap_or_default())
+}
+pub(super) async fn ask(
+    label: &'static str,
+    initial: &str,
+    cx: &mut Cx,
+) -> anyhow::Result<Option<String>> {
+    Input::Prompt(label).ask(initial.to_owned(), cx).await
+}
+
 struct Choices {
     title: Arc<str>,
     labels: Vec<(SharedString, String)>,
+    tools: Vec<&'static tool_catalog::Tool>,
+    research_only: bool,
+    font_samples: bool,
     matches: Vec<usize>,
     selected: usize,
     result: Sender<Option<usize>>,
@@ -39,13 +102,18 @@ impl PickerDelegate for Choices {
         _: &mut Context<Picker<Self>>,
     ) -> Task<()> {
         let query = query.trim().to_lowercase();
+        let tools = &self.tools;
+        let research_only = self.research_only;
         self.matches.clear();
-        self.matches.extend(
-            self.labels
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (_, key))| key.contains(&query).then_some(i)),
-        );
+        self.matches
+            .extend(self.labels.iter().enumerate().filter_map(|(i, (_, key))| {
+                let matched = if let Some(tool) = tools.get(i) {
+                    tool_catalog::matches(tool, key, &query, research_only)
+                } else {
+                    key.contains(&query)
+                };
+                matched.then_some(i)
+            }));
         self.selected = 0;
         Task::ready(())
     }
@@ -56,14 +124,32 @@ impl PickerDelegate for Choices {
         _: &mut Window,
         _: &mut Context<Picker<Self>>,
     ) -> Option<Self::ListItem> {
-        let label = self.labels.get(*self.matches.get(ix)?)?.0.clone();
+        let index = *self.matches.get(ix)?;
+        let label = self.labels.get(index)?.0.clone();
         Some(
             ui::ListItem::new(ix)
                 .inset(true)
                 .toggle_state(selected)
                 .aria_role(gpui::Role::ListItem)
                 .aria_label(label.clone())
-                .child(Label::new(label)),
+                .child(Label::new(label.clone()))
+                .when_some(self.tools.get(index), |item, tool| {
+                    let (en, ja) = tool.group.labels();
+                    item.end_slot(
+                        Label::new(ui::vez_i18n::text(en, ja))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                })
+                .when(self.font_samples, |item| {
+                    // Picker::uniform_list builds samples only for the visible rows.
+                    item.child(
+                        div()
+                            .ml_2()
+                            .font_family(label)
+                            .child("Aa 0123 αβ ∑∫ 日本語"),
+                    )
+                }),
         )
     }
     fn confirm(&mut self, _: bool, _: &mut Window, cx: &mut Context<Picker<Self>>) {
@@ -84,8 +170,22 @@ pub(super) fn pick(
     title: &'static str,
     labels: Vec<String>,
 ) -> Receiver<Option<usize>> {
+    pick_list(ws, win, cx, title, labels, false)
+}
+
+pub(super) fn pick_list(
+    ws: &mut Workspace,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+    title: &'static str,
+    labels: Vec<String>,
+    font_samples: bool,
+) -> Receiver<Option<usize>> {
     let (send, recv) = smol::channel::bounded(1);
     let list = Choices {
+        font_samples,
+        tools: Vec::new(),
+        research_only: false,
         title: title.into(),
         matches: (0..labels.len()).collect(),
         selected: 0,
@@ -102,59 +202,63 @@ pub(super) fn pick(
     recv
 }
 
-pub(super) fn tools(typst: bool, ja: bool) -> (Vec<&'static str>, Vec<String>) {
-    [
-        ("cite", "Citations and bibliography", "引用と参考文献"),
-        ("reference", "Open cited PDF", "引用した文献のPDFを開く"),
-        ("spell", "Check spelling", "スペルチェック"),
-        ("fix", "Fix at cursor", "カーソル位置の修正候補"),
-        (
-            "math",
-            "Convert LaTeX math selection",
-            "選択したLaTeX数式を変換",
-        ),
-        ("grid", "Insert or edit table", "表を挿入・編集"),
-        ("paste", "Paste image as figure", "画像を図として貼り付け"),
-        (
-            "review",
-            "Review comments and suggestions",
-            "コメントと修正案を確認",
-        ),
-        ("recovery", "Save or recover draft", "下書きの保存・復元"),
-        (
-            "export",
-            "Export pages or source archive",
-            "ページや原稿一式を書き出す",
-        ),
-        (
-            "present",
-            "Present saved document",
-            "保存した原稿で発表する",
-        ),
-        ("notes", "Markdown notes", "Markdownノート"),
-        ("links", "Links and backlinks", "リンクと参照元"),
-        ("new", "New from template", "テンプレートから作成"),
-        (
-            "external",
-            "Preview saved LaTeX or Quarto",
-            "保存したLaTeX・Quarto原稿をプレビュー",
-        ),
-        (
-            "chemistry",
-            "Chemistry (SMILES)",
-            "化学構造式・反応図（SMILES）",
-        ),
-        ("research", "Research tools", "研究ツール"),
-    ]
-    .into_iter()
-    .filter(|(mode, _, _)| typst || !matches!(*mode, "chemistry" | "research"))
-    .map(|(mode, en, jp)| (mode, if ja { jp } else { en }.to_owned()))
-    .unzip()
+pub(super) fn open_catalog(
+    ws: &mut Workspace,
+    editor: Option<gpui::Entity<editor::Editor>>,
+    research_only: bool,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    use ui::vez_i18n::text as tr;
+    let ext = editor
+        .as_ref()
+        .and_then(|ed| {
+            let buf = ed.read(cx).buffer().read(cx).as_singleton()?;
+            let path = buf.read(cx).file()?.as_local()?.abs_path(cx);
+            Some(path.extension()?.to_str()?.to_ascii_lowercase())
+        })
+        .unwrap_or_default();
+    let tools: Vec<_> = tool_catalog::visible(&ext, research_only).collect();
+    let title = if research_only {
+        tr("Research tools", "研究ツール")
+    } else {
+        tr("Writing and research tools", "執筆・研究ツール")
+    };
+    let (send, recv) = smol::channel::bounded(1);
+    let commands: Vec<_> = tools.iter().map(|t| t.id).collect();
+    let list = Choices {
+        title: title.into(),
+        matches: tools
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| tool_catalog::matches(t, "", "", research_only).then_some(i))
+            .collect(),
+        labels: tools
+            .iter()
+            .map(|t| (tr(t.en, t.ja).into(), t.search_key()))
+            .collect(),
+        tools,
+        research_only,
+        font_samples: false,
+        selected: 0,
+        result: send,
+    };
+    ws.toggle_modal(win, cx, move |win, cx| Picker::uniform_list(list, win, cx));
+    cx.spawn_in(win, async move |ws, cx| {
+        if let Ok(Some(index)) = recv.recv().await
+            && let Some(&kind) = commands.get(index)
+        {
+            ws.update_in(cx, |ws, win, cx| {
+                super::writing_command(ws, editor, kind, win, cx)
+            })
+            .ok();
+        }
+    })
+    .detach();
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Input {
-    #[cfg(unix)]
     Prompt(&'static str),
     Find,
     Folder,
@@ -172,7 +276,6 @@ pub(super) enum Input {
 impl Input {
     fn label(self, ja: bool) -> &'static str {
         match (self, ja) {
-            #[cfg(unix)]
             (Self::Prompt(title), _) => title,
             (Self::Caption, true) => "表題（空欄で削除）",
             (Self::Caption, false) => "Table caption. Leave blank to remove.",
@@ -209,30 +312,23 @@ impl Input {
     ) -> anyhow::Result<Option<String>> {
         let (result, receive) = smol::channel::bounded(1);
         let ja = ui::vez_i18n::enabled();
-        let bounds =
-            cx.update(|cx| gpui::Bounds::centered(None, gpui::size(px(560.), px(190.)), cx));
-        cx.open_window(
-            gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |win, cx| {
-                win.set_window_title(self.label(ja));
-                let field = cx.new(|cx| {
-                    let mut editor = editor::Editor::single_line(win, cx);
-                    editor.set_text(initial, win, cx);
-                    editor
-                });
-                win.focus(&field.focus_handle(cx), cx);
-                cx.new(|_| TextInput {
-                    kind: self,
-                    field,
-                    result,
-                    ja,
-                    error: None,
-                })
-            },
-        )
+        let options = cx.update(|cx| window_options(true, cx));
+        cx.open_window(options, move |win, cx| {
+            win.set_window_title(self.label(ja));
+            let field = cx.new(|cx| {
+                let mut editor = editor::Editor::single_line(win, cx);
+                editor.set_text(initial, win, cx);
+                editor
+            });
+            win.focus(&field.focus_handle(cx), cx);
+            cx.new(|_| TextInput {
+                kind: self,
+                field,
+                result,
+                ja,
+                error: None,
+            })
+        })
         .await?;
         Ok(receive.recv().await.ok())
     }

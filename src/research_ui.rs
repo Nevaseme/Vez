@@ -4,57 +4,7 @@ use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use gpui::AsyncWindowContext as Cx;
 
-const TOOLS: &[(&str, &str, &str)] = &[
-    ("plots", "Plot data", "グラフを作成"),
-    ("regression", "Fit a curve", "回帰分析・曲線近似"),
-    ("algebra", "Symbolic math", "数式処理"),
-    ("diagrams", "Diagrams", "模式図"),
-    (
-        "crystals",
-        "Crystal structures and XRD",
-        "結晶構造とX線回折",
-    ),
-    ("spectra", "Spectra", "スペクトル"),
-];
-fn modes(feature: &str) -> &'static [(&'static str, &'static str, &'static str)] {
-    match feature {
-        "plots" => &[
-            ("line", "Line", "折れ線"),
-            ("scatter", "Scatter", "散布図"),
-            ("points", "Connected points", "点と線"),
-            ("bars", "Bars", "棒グラフ"),
-        ],
-        "regression" => &[
-            ("linear", "Linear", "直線"),
-            ("quadratic", "Quadratic", "二次式"),
-            ("cubic", "Cubic", "三次式"),
-            ("exponential", "Exponential", "指数関数"),
-            ("gaussian", "Gaussian", "ガウス関数"),
-        ],
-        "algebra" => &[
-            ("differentiate", "Differentiate", "微分"),
-            ("integrate", "Integrate", "積分"),
-            ("solve", "Solve", "方程式を解く"),
-            ("simplify", "Simplify", "式を簡単にする"),
-            ("expand", "Expand", "展開"),
-            ("factor", "Factor", "因数分解"),
-        ],
-        "diagrams" => &[
-            ("mermaid", "Mermaid", "Mermaid"),
-            ("dot", "Graphviz DOT", "Graphviz DOT"),
-        ],
-        "crystals" => &[
-            ("cell", "Unit cell", "単位格子"),
-            ("xrd", "Powder XRD", "粉末X線回折"),
-        ],
-        "spectra" => &[
-            ("ir", "IR", "赤外"),
-            ("raman", "Raman", "ラマン"),
-            ("nmr", "NMR", "NMR"),
-        ],
-        _ => &[("rdkit", "RDKit", "RDKit")],
-    }
-}
+use super::tool_catalog::modes;
 
 async fn execute(
     feature: &'static str,
@@ -305,6 +255,15 @@ async fn options(
             ),
         ]);
     }
+    if feature == "regression" {
+        fields.push((
+            "sigma",
+            t(
+                "Y standard deviation column (optional)",
+                "Y の標準偏差列（任意）",
+            ),
+        ));
+    }
     if matches!(feature, "plots" | "regression" | "spectra") {
         fields.extend([
             ("xlabel", t("X axis label", "横軸の名前")),
@@ -325,13 +284,13 @@ async fn options(
     }
     data["mode"] = json!(mode);
     for key in [
-        "x", "y", "xlabel", "ylabel", "sheet", "option", "data", "ext", "file",
+        "x", "y", "sigma", "xlabel", "ylabel", "sheet", "option", "data", "ext", "file",
     ] {
         if data[key].is_null() {
             data[key] = json!("");
         }
     }
-    while !fields.is_empty() {
+    loop {
         let mut labels = vec![t("Run", "実行").to_owned()];
         labels.extend(
             fields
@@ -358,6 +317,7 @@ async fn options(
 
 async fn result(
     mut output: Value,
+    inputs: Option<Value>,
     request: &Value,
     ws: &WeakEntity<Workspace>,
     cx: &mut Cx,
@@ -413,7 +373,35 @@ async fn result(
     let Some(i) = pick(t("Results", "計算結果"), labels, ws, cx).await? else {
         return Ok(Value::Null);
     };
-    let code = match actions.get(i).map(|a| a.0) {
+    let action = actions.get(i).map(|a| a.0);
+    if !matches!(action, Some("svg" | "math" | "rows")) {
+        return Ok(json!({"clipboard":summary}));
+    }
+    // A cancelled prompt must not leave an unused SVG in the project.
+    let mut reply = json!({"start":request["start"],"end":request["end"]});
+    if let Some(inputs) = inputs {
+        let mut labels = vec![
+            t("Insert result only", "結果だけを挿入").to_owned(),
+            t(
+                "Include input as source comments",
+                "入力を原稿のコメントに残す",
+            )
+            .to_owned(),
+        ];
+        let restoring = request["restoring"] == true;
+        if restoring {
+            labels.reverse();
+        }
+        let Some(choice) = pick(t("Insert into manuscript", "原稿に挿入"), labels, ws, cx).await?
+        else {
+            return Ok(Value::Null);
+        };
+        if choice == usize::from(!restoring) {
+            research_inputs::validate(&inputs)?;
+            reply["inputs"] = inputs;
+        }
+    }
+    let code = match action {
         Some("svg") => {
             let root = PathBuf::from(request["root"].as_str().context("Missing project")?);
             let file = PathBuf::from(request["file"].as_str().context("Missing source")?);
@@ -453,9 +441,10 @@ async fn result(
                 .collect();
             writing_table::Table::new(rows).source()?
         }
-        _ => return Ok(json!({"clipboard":summary})),
+        _ => unreachable!(),
     };
-    Ok(json!({"start":request["start"],"end":request["end"],"text":code}))
+    reply["text"] = Value::String(code);
+    Ok(reply)
 }
 
 pub(super) async fn show(
@@ -471,7 +460,28 @@ pub(super) async fn show(
         .as_str()
         .and_then(|s| s.get(a..b))
         .context("Invalid selection")?;
-    let (feature, data) = if kind == "chemistry" {
+    request["restoring"] = json!(request["inputs"].is_object());
+    let (feature, data) = if kind == "chemistry" && request["inputs"]["mode"] == "rdkit" {
+        if !prepare("rdkit", request["rdkit"] == true, ws, cx).await? {
+            return Ok(Value::Null);
+        }
+        let initial = request["inputs"]["data"]
+            .as_str()
+            .context("Missing SMILES")?;
+        let Some(input) = writing_picker::Input::Prompt(t(
+            "Review SMILES before calculating",
+            "計算する SMILES を確認",
+        ))
+        .ask(initial.to_owned(), cx)
+        .await?
+        else {
+            return Ok(Value::Null);
+        };
+        (
+            "rdkit",
+            json!({"smiles":research::smiles(&input)?, "colors":request["inputs"]["option"]=="color"}),
+        )
+    } else if kind == "chemistry" {
         let choices = [
             ("smiles", t("Structure", "構造式")),
             ("mol-formula", t("Molecular formula", "分子式")),
@@ -480,17 +490,21 @@ pub(super) async fn show(
             ("molecule-grid", t("Molecule grid", "分子の一覧")),
             ("rdkit", t("Analyze with RDKit", "RDKitで解析")),
         ];
-        let Some(i) = pick(
-            t("Chemistry", "化学"),
-            choices.iter().map(|c| c.1.to_string()).collect(),
-            ws,
-            cx,
-        )
-        .await?
-        else {
-            return Ok(Value::Null);
+        let func = if request["feature"] == "rdkit" {
+            "rdkit"
+        } else {
+            let Some(i) = pick(
+                t("Chemistry", "化学"),
+                choices.iter().map(|c| c.1.to_string()).collect(),
+                ws,
+                cx,
+            )
+            .await?
+            else {
+                return Ok(Value::Null);
+            };
+            choices[i].0
         };
-        let func = choices[i].0;
         if func == "rdkit" && !prepare("rdkit", request["rdkit"] == true, ws, cx).await? {
             return Ok(Value::Null);
         }
@@ -540,21 +554,25 @@ pub(super) async fn show(
             "rdkit",
             json!({"smiles":research::smiles(&input)?,"colors":color}),
         )
-    } else {
-        let Some(i) = pick(
-            t("Research tools", "研究ツール"),
-            TOOLS
-                .iter()
-                .map(|&(_, en, ja)| t(en, ja).to_owned())
-                .collect(),
-            ws,
-            cx,
-        )
-        .await?
-        else {
+    } else if request["inputs"].is_object() {
+        let inputs = request["inputs"].take();
+        let mode = inputs["mode"]
+            .as_str()
+            .context("Missing operation")?
+            .to_owned();
+        let feature =
+            tool_catalog::feature_for_operation(&mode).context("Unknown research operation")?;
+        if !prepare(feature, request["research"][feature] == true, ws, cx).await? {
+            return Ok(Value::Null);
+        }
+        let Some(data) = options(feature, &mode, inputs, ws, cx).await? else {
             return Ok(Value::Null);
         };
-        let feature = TOOLS[i].0;
+        (feature, data)
+    } else {
+        let feature = tool_catalog::research_features()
+            .find(|&id| request["feature"] == id)
+            .context("Unknown research tool")?;
         if !prepare(feature, request["research"][feature] == true, ws, cx).await? {
             return Ok(Value::Null);
         }
@@ -573,17 +591,31 @@ pub(super) async fn show(
             return Ok(Value::Null);
         };
         let mode = modes[i].0;
-        let mut labels = vec![
-            t("Open data file", "データファイルを開く").to_owned(),
-            t("Paste from clipboard", "クリップボードから貼り付け").to_owned(),
-            t("Enter an expression", "式を入力").to_owned(),
-        ];
+        let mut sources = vec![];
         if !selected.is_empty() {
-            labels.push(t("Use selection", "選択範囲を使う").to_owned());
+            sources.push((3, t("Use selection", "選択範囲を使う")));
         }
-        let Some(i) = pick(t("Input data", "入力データ"), labels, ws, cx).await? else {
+        let enter = if feature == "algebra" {
+            t("Enter an expression", "式を入力")
+        } else {
+            t("Enter text", "テキストを入力")
+        };
+        sources.extend([
+            (0, t("Open data file", "データファイルを開く")),
+            (1, t("Paste from clipboard", "クリップボードから貼り付け")),
+            (2, enter),
+        ]);
+        let Some(index) = pick(
+            t("Input data", "入力データ"),
+            sources.iter().map(|(_, s)| s.to_string()).collect(),
+            ws,
+            cx,
+        )
+        .await?
+        else {
             return Ok(Value::Null);
         };
+        let i = sources[index].0;
         let data = match i {
             0 => {
                 let Some(file) = writing_ui::choose_file(cx).await? else {
@@ -596,7 +628,7 @@ pub(super) async fn show(
                 json!({"data":cx.update(|_,cx|cx.read_from_clipboard().and_then(|v|v.text()))?.context("Copy data first.")?})
             }
             2 => {
-                let Some(expr) = writing_picker::Input::Prompt(t("Expression", "式"))
+                let Some(expr) = writing_picker::Input::Prompt(enter)
                     .ask(String::new(), cx)
                     .await?
                 else {
@@ -615,6 +647,16 @@ pub(super) async fn show(
         };
         (feature, data)
     };
+    let inputs = if request["keepInputs"] != true {
+        None
+    } else if feature == "rdkit" {
+        Some(json!({"data":data["smiles"], "mode":"rdkit",
+            "option":if data["colors"] == true { "color" } else { "mono" }}))
+    } else {
+        (data["file"].as_str() == Some("")
+            && data["data"].as_str().is_some_and(|s| s.len() <= 65536))
+        .then(|| data.clone())
+    };
     let out = execute(feature, "run", data, cx).await?;
-    result(out, &request, ws, cx).await
+    result(out, inputs, &request, ws, cx).await
 }

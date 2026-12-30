@@ -4,6 +4,15 @@
 
 [Preview](#preview) · [Reading PDFs](#reader) · [Images, tables and lists](#writing) · [PDF export](#export) · [Writing tools](#tools) · [Fonts, templates and Tinymist](#typst) · [Installation and updates](#install) · [Restore Zed](#restore)
 
+Start with a `.typ` file and press **F8** for a preview. The defaults work without further setup.
+
+| Task | Requirements |
+|---|---|
+| Preview Typst, export PDF or attach a reference PDF | Included with Vez |
+| Look up a new DOI or search PubChem | A network request. Keep sensitive identifiers and names private. |
+| Run research tools or RDKit | Optional local packages for the features you use |
+| Preview `.tex` or `.qmd` | Install LaTeX or Quarto separately. Quarto can run code and project hooks. Allow it only for trusted documents and folders. |
+
 <a id="preview"></a>
 ## Preview
 
@@ -95,7 +104,7 @@ To hide Draft or Low RAM, open **Ctrl+, → General → Vez**.
 
 **Edit PDF (Preview)** is off by default. Enable it in **Ctrl+, → General → Vez**, then select it from the menu at the top left of the preview.
 
-Select text and review the proposed change. **Apply and save** writes the change to **your Typst source**. Undo in the editor with **Ctrl+Z** and save. A selection can wrap on the page if it occupies one source line. For a numbered equation, edit the expression between the dollar signs. Use **Edit in source** for generated or ambiguous text.
+Save the source and wait for the preview to refresh. Select text and review the proposed change. **Apply and save** writes the change to **your Typst source**. Undo in the editor with **Ctrl+Z** and save. A selection can wrap on the page if it occupies one source line. For a numbered equation, edit the expression between the dollar signs. Use **Edit in source** for generated or ambiguous text.
 
 <a id="reader"></a>
 ## Reading PDFs
@@ -111,11 +120,11 @@ Set the default under **Ctrl+, → General → Vez → PDF reader**. The **File*
 
 Drag a PDF onto the window to open it. The reader remembers your position for the local file. If you replace it on disk, use **Reload**. A changed file can have different page positions and notes. Keep an annotated copy before replacing it.
 
-1. Click **Pages**, pick a bookmark or page, then inspect its thumbnail. **Check layout** flags possible text overlap, text beyond page edges, images or table rules near an edge and headings left at the bottom. Check the page visually. These are estimates.
-2. Drag over text, then click **Highlight**. Leave the note empty for a highlight alone. To remove it, select the note in **Pages** and choose **Remove highlight**. Scans without a text layer cannot be selected or searched as text.
+1. Choose **Pages → Go to page** or jump to a listed note. The Windows helper also provides **Thumbnails and bookmarks… (Windows)**. **Check layout** flags possible text overlap, text beyond page edges, images or table rules near an edge and headings left at the bottom. Check the page visually. These are estimates.
+2. Drag over text, then click **Highlight**. Leave the note empty for a highlight alone. To remove it, choose the matching **Remove highlight** entry in **Pages**. Scans without a text layer cannot be selected or searched as text.
 3. To give someone your notes, choose **Save annotated copy…** and enter a new filename. Local notes alone do not travel with the PDF. Saving directly to the original can be refused if the file changed, is read-only or is protected.
 
-**Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
+Writing annotations into PDFs is available on Windows. **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
 
 **Ctrl+F** searches, **Ctrl+G** jumps to a page and **Ctrl+0** resets zoom. The arrows at the start of the toolbar retrace jumps. **‹** and **›** move one page. Use **Fit width**, **Fit page**, **Ctrl** with **+** or **−** to change magnification. Drag the scrollbar thumb for fine movement. Click the track for an immediate jump.
 
@@ -125,11 +134,11 @@ Drag a PDF onto the window to open it. The reader remembers your position for th
 - In **Ctrl+, → General → Vez**, choose which counts to show in the status bar, where to save pasted images and whether Enter continues comments and lists.
 - **Typst → Insert template…** inserts the template source at the cursor. Use **Template gallery…** to create a project with the supporting files.
 
-Press **Enter** after a `//` comment or a list item to continue it. Switch either behavior off in [Writing settings](settings.md#writing). Paste an image directly for `#image` or use **Ctrl+Alt+V** to insert a figure.
+Press **Enter** after a `//` comment or a list item to continue it. Switch either behavior off in [Writing settings](settings.md#writing). Paste an image to save it in the configured folder and insert `#image`. Use **Ctrl+Alt+V** for a figure with a caption and optional label. Use one cursor and an image up to 64 MiB.
 
 Drag up to 32 files from the same project onto a writable Typst editor. PNG, JPEG, GIF, WebP and SVG insert image calls. A BibTeX file inserts `#bibliography`. CSV, JSON, YAML and TOML insert matching data calls. Unsupported or mixed drops go to the regular file opener.
 
-Choose **… → Insert table**. Click **Paste cells** to use a range copied from a spreadsheet or **CSV / TSV** to open a file. Select a cell, edit its contents and click **Apply table**. To change it later, place the cursor inside the table and choose **… → Edit table**. You can change the header, alignment, rules, fill, merged cells, caption and label. To use the previous grid view, choose **Windows table editor**. **… → Insert image** inserts an optimized copy and leaves the original in place.
+Choose **… → Insert table**. Click **Paste cells** to use a range copied from a spreadsheet or **CSV / TSV** to open a file. Select a cell, edit its contents and click **Apply table**. To change it later, place the cursor inside the table and choose **… → Edit table**. You can change the header, alignment, rules, fill, merged cells, caption and label. To use the previous grid view, choose **Windows table editor**. **… → Insert image** references an existing project file. If the Windows helper is installed, choose **Use an image in the project** or **Optimize a copy (Windows)**.
 
 <a id="arrange"></a>
 ### Paste cells and arrange figures
@@ -138,7 +147,7 @@ Choose **… → Insert table**. Click **Paste cells** to use a range copied fro
 2. To correct a value, edit the quoted text in `#text("12.3")`. To add rows or columns, put the cursor in the table and choose **… → Edit table** in the preview. After adding styles, reopen the table in that dialog for further changes. Edit cells containing custom expressions directly in the source.
 3. Open the main document with **F8**. In Live, choose **… → Arrange figures and tables…**. Drag inside a frame to move it, or drag the bottom right handle to resize proportionally. Release to update the source. Choose **Done** to resume normal clicks.
 
-Moving a figure uses `move` and keeps its place in the text. Hold **Alt** as you release to switch to `place`, which reserves no space. Repeat to switch back. Check for overlaps after either operation. Double-click a figure in layout mode to remove the transform Vez added. To undo just the last change, press **Ctrl+Z** in the source.
+Moving a figure uses `move` and keeps its place in the text. Hold **Alt** as you release to switch to `place`, which reserves no space. Repeat to switch back. A red outline warns that the figure may extend off the page or overlap detected text or other figures. Text bounds are approximate and typesetting may move content. Check the result after releasing. Double-click a figure in layout mode to remove the transform Vez added. To undo just the last change, press **Ctrl+Z** in the source.
 
 Charts paste as `#image` when the clipboard includes a supported image. To change data, edit the spreadsheet and paste again or use [Research tools](#research) to regenerate the chart. If Vez cannot recognize a spreadsheet range, choose **… → Edit table → 貼り付け**.
 
@@ -150,6 +159,8 @@ Layout mode works with single-page `#figure`, `#table` and `#image` calls in the
 
 Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or **… → Writing tools…** in the Typst preview. To start from a template, run **vez: new document**.
 
+The list groups commands by task and shows those for the current file type. In Typst, **Research tools…** brings together data analysis, diagrams and chemistry. Search directly from Writing tools with a term such as **XRD**, **RDKit**, **DOI** or **微分**. English and Japanese search terms work in either interface language. Separate terms with spaces to require all of them.
+
 | Task | Steps |
 | --- | --- |
 | Cite a paper | Search project BibTeX files in **Citations and bibliography**. For a chapter, preview the full document with **F8** first. Use **Open cited PDF** to read a linked paper. |
@@ -160,14 +171,14 @@ Open a document saved on disk and use **Ctrl+Shift+P → vez: writing tools** or
 | Present or submit | Save first, then choose **Present saved document** for full screen or **Export pages or source archive** for PNG, SVG or a ZIP of selected files. |
 | Navigate Markdown notes | Use **Markdown notes** to edit with styled headings and emphasis. **Links and backlinks** shows incoming links and missing targets. |
 
-**DOI / arXiv** sends the identifier you enter to doi.org. **Zotero** requires the local API in Zotero running on this PC. Spelling suggestions require a supported Windows dictionary.
+**DOI / arXiv** sends the identifier you enter to doi.org. **Zotero** requires the local API in Zotero running on this PC. Spelling suggestions require a system dictionary on Windows or Hunspell and a dictionary on macOS and Linux.
 
 For `.tex` and `.qmd`, save and press **F8**. Install LaTeX or Quarto separately. Only allow trusted projects to render, as Quarto can run code from the document.
 
 <a id="chemistry"></a>
 ### Draw a structure from a name or SMILES
 
-In a saved `.typ` file, choose **… → Writing tools → Chemistry (SMILES)**. Enter `ethanol`, `エタノール` or `CCO`. Once the structure appears, choose **Insert**. You can also select a name or SMILES in the document before opening the dialog.
+In a saved `.typ` file, choose **… → Research tools → Structures and reactions (SMILES)**. Enter `ethanol`, `エタノール` or `CCO`. Once the structure appears, choose **Insert**. You can also select a name or SMILES in the document before opening the dialog.
 
 To type a structure directly, enter `#smi` in the body and choose the `smiles` completion. In trusted local documents Vez adds the required imports. If you use a custom function or the import is missing, check the names against this example.
 
@@ -195,7 +206,7 @@ The first drawing needs internet access to download [typed-smiles](https://typst
 Type `#ethanol` and choose the completion to insert `#smiles("CCO")`. Names are an input shortcut. The `#smiles` function takes SMILES. In the reaction dialog, try `acetic acid.ethanol>>ethyl acetate.water`.
 
 - The built-in dictionary accepts common English and Japanese names. For `xylene`, choose **Isomer** to specify the structure. Vez does not infer a structure from a molecular formula.
-- Choose **PubChem** to look up one compound. Vez shows the English name for entries in the local dictionary. For other compounds, enter an English name. Confirm to send just the displayed query to [PubChem](https://pubchem.ncbi.nlm.nih.gov/). Check the name, formula and CID before choosing a result. Use SMILES directly for confidential compounds.
+- Choose **PubChem** to look up one compound. Vez recognizes full-width Latin letters and digits in local names such as `２－プロパノール` and shows the English name. Other names are sent as entered. Try an English name if a Japanese search has no matches. Confirm to send just the displayed query to [PubChem](https://pubchem.ncbi.nlm.nih.gov/). Check the name, formula and CID before choosing a result. Use SMILES directly for confidential compounds.
 
 <a id="rdkit"></a>
 #### Calculate properties with RDKit
@@ -209,11 +220,17 @@ Calculations run locally and the process exits after each request. Turn off **Us
 <a id="research"></a>
 ### Insert a figure or calculation
 
-In a saved `.typ` file, choose **… → Writing tools → Research tools** in the preview or run **vez: research tools**. Selected text fills the input. **Inserting a result replaces the selection.** To keep the source, clear the selection before opening the tool and paste your data.
+In a saved `.typ` file, choose **… → Research tools…** in the preview, **File → Typst → Research tools…** or run **vez: research tools**. Choose plots, regression, symbolic math, diagrams, crystals and XRD, spectra, chemical structures and reactions, or molecular properties (RDKit). You can use selected text as input. **Inserting a result replaces the selection.** To leave the original data in place, start on a separate blank line and enter your data.
 
-1. Choose a tool in the upper left. Select **Install** and check the components and download size. The tools share a private copy of Python and common libraries.
+1. Browsing the list does not launch Python. If the tool needs extra packages, check the components and download size before choosing **Install**. Basic structure and reaction drawings work without RDKit.
 2. Paste data or choose **Open file**. Pick an operation in the next menu and select **Run**. Processing runs locally.
 3. Review the result. Insert a figure, table or equation. Figures are SVG files in your [image folder](settings.md#writing). Tables and equations are editable Typst. Run the tool again if the source changes. Include the SVG when sharing a document.
+
+**Keep inputs and run a calculation again**
+
+Start on a blank line or select whole lines and choose **Include input as source comments** to store the data and options alongside the result. This works with text up to 64 KiB and 4,096 lines. Binary files such as Excel and MAT are excluded. Anyone with access to the source can read the inputs.
+
+Edit the data after `//|` and select one entire block from the `// vez-research-v1` line through the `// vez-end` line. Open **Research tools** to restore the saved operation and inputs, including RDKit. Check the options, run the calculation and insert the result. This replaces the entire selection, including any manual changes to the output. Opening, saving and typesetting never rerun calculations.
 
 Clear **Enabled** to keep the files for later. You can also change this in **Vez → Research tools** under `Ctrl+,` or in [settings.json](settings.md#writing). **Remove files** removes only components no other tool needs. Existing figures, tables and equations still compile.
 
@@ -233,12 +250,12 @@ time,signal
 
 - Open CSV, TSV, Excel (`.xlsx`, `.xls`, `.xlsb`), ODS or MATLAB `.mat`. The first row can contain headers. Select columns by name or number starting at 1. The defaults are 1 and 2. Excel uses the first sheet unless you enter another name. For MAT, specify a real matrix name or select equal-length numeric vectors by variable name. The tool does not run macros or MATLAB scripts.
 - Lines, scatter plots and lines with markers accept up to four Y columns, for example `2,3`. Bars and fitting use one Y column. Long traces retain local extrema while reducing the number of drawn points. Calculations use all rows. The limit is 200,000 points, or 4,000 markers for scatter and marked lines.
-- Choose linear, quadratic, cubic, exponential or Gaussian fitting. Exponential fitting needs positive Y values. Exponential and Gaussian fitting need at least five distinct X values. **Insert table** includes the unweighted least-squares coefficients, R² and root mean square error (RMSE).
+- Choose linear, quadratic, cubic, exponential or Gaussian fitting. Exponential fitting needs positive Y values. Exponential and Gaussian fitting need at least five distinct X values. **Insert table** includes the fitted coefficients, R² and root mean square error (RMSE). The default fit is unweighted. Specify a column of positive Y standard deviations σ to fit with weights 1/σ² and report χ² and degrees of freedom. R² and RMSE remain unweighted.
 
 <a id="research-other"></a>
 #### Equations, diagrams, crystals and spectra
 
-- **Symbolic math** differentiates `x^2` to `2 x`. For a definite integral enter `0,1` in Bounds. Solve `x^2 = 4` for a finite set of real roots. You can also simplify, expand and factor expressions. Use single-letter variables, `*` for multiplication and `^` for powers. Try `sin(x)`, `exp(x)`, `sqrt(x)` or `pi`. Arbitrary Python and Typst code are not evaluated.
+- **Symbolic math** differentiates `x^2` to `2 x`. For a definite integral enter `0,1` in Bounds. Solve `x^2 = 4` for a finite set of real roots. You can also simplify, expand and factor expressions. Variable names such as `time_s` start with an ASCII letter and allow up to 32 ASCII letters, digits or underscores. Function and constant names are reserved. Use `*` for multiplication and `^` for powers. Try `sin(x)`, `exp(x)`, `sqrt(x)` or `pi`. Arbitrary Python and Typst code are not evaluated.
 - **Diagrams** accepts Mermaid such as `flowchart LR` followed by `A --> B` on the next line, or Graphviz DOT such as `digraph G { A -> B; }`. Syntax support depends on the local renderer. External images, links and scripts are disabled.
 - **Crystals and XRD** accepts a single CIF structure with a space group and fractional coordinates. Choose `3D`, `ab`, `ac` or `bc` for the unit cell. Enter a wavelength in Å for powder XRD (default 1.5406 Å). Theoretical peaks between 5° and 90° in 2θ are scaled to 100 with a cutoff of 0.1. The table lists the strongest 20 peaks. Instrumental broadening, preferred orientation and absorption corrections are excluded.
 - **Spectra** accepts a single 1D JCAMP-DX (`.jdx`, `.dx`) spectrum or two numeric columns. IR and NMR use descending X axes. Raman uses an ascending axis. Labels do not convert units. Export proprietary or multidimensional data as two columns first.
@@ -246,7 +263,7 @@ time,signal
 <a id="citations"></a>
 ### Cite a source
 
-Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Use **Windows citation manager** to manage attachments.
+Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Choose **Open or attach a PDF** and select a reference. If it has no PDF, pick one to copy beside the bibliography. Existing files are preserved.
 
 <a id="doi"></a>
 #### Paste a DOI
@@ -259,7 +276,7 @@ Open **Ctrl+, → General → Vez → Paste a DOI**. In a local Typst file, past
 
 **New bibliography style** offers IEEE, APA, Chicago (author-date), and MLA. To change an existing bibliography, edit its style in the source, for example `#bibliography("refs.bib", style: "apa")`.
 
-Conversion sends new DOIs to doi.org and saves the metadata in the document’s `.bib` file (initially `refs.bib`). A failed lookup leaves the pasted text intact. If there are multiple bibliographies, use **Citations** to select one. Undoing a source edit leaves the entry in the library.
+Conversion sends new DOIs to doi.org and asks you to confirm the entry and destination before saving metadata in the document’s `.bib` file (initially `refs.bib`). Canceling the prompt or a failed lookup leaves the pasted text intact. If there are multiple bibliographies, use **Citations** to select one. Undoing a source edit leaves the entry in the library.
 
 <a id="review"></a>
 ### Review a change or recover a draft
@@ -280,17 +297,21 @@ Open **File → Typst** for fonts, symbols, references, templates, exports and d
 <a id="templates"></a>
 ### Templates, fonts and symbols
 
-Use **Template gallery** to browse Typst Universe or enter a package name. Select a destination for the new project. Retrieving a template may require a network connection. **Packages** creates or opens a local package for reusable definitions. For a built-in report, thesis or slides, use **vez: new document**.
+Use **Template gallery** to browse Typst Universe or enter a package name. Select a destination for the new project. Retrieving a template may require a network connection. **Packages** creates or opens a local package for reusable definitions. For a built-in report, thesis or slides, use **vez: new document**. Report and thesis templates also create `images` and `refs.bib` if missing. Inserting just the template source into an existing document leaves accompanying files behind.
 
-**Document summary** shows the character count for the typeset document, including spaces and line breaks. If you selected text in the editor, the second count includes the Typst markup in your selection. Word counts are approximate. Errors and warnings refer to the active file. The report also lists the fonts used and flags missing fonts when that check is on. Press **Ctrl+A**, then **Ctrl+C** to copy the report.
+**Document summary** opens from the bottom of the editor and shows the character count for the typeset document, including spaces and line breaks. If you selected text in the editor, the second count includes the Typst markup in your selection. Word counts are approximate. Errors and warnings refer to the active file. The report also lists the fonts used and flags missing fonts when that check is on. Use **Copy all** to copy the report. Press **Esc** or click outside to return to the document.
 
-**Font browser** lets you filter to fonts used in the document, inspect sample text and insert a name. **Add font folder** adds a user search path. In project settings you can pause, re-enable or remove a path. Use **Insert symbol** to choose a character, its `#sym` reference or its math name. Use **Insert label reference** to select a known label.
+**Last compile notification interval** measures the time between Vez handling the start and completion notifications for the same Live document. Notifications can arrive together, so **<1 ms** is possible even for a slower compilation. The interval is omitted if either notification is missing.
+
+**Font browser** lets you filter to fonts used in the document, compare a fixed sample and insert a name. Font fallback in the sample may differ from the typeset output. **Add font folder** adds a user search path. In project settings you can pause, re-enable or remove a path. Use **Insert symbol** to choose a character, its `#sym` reference or its math name. Use **Insert label reference** to select a known label.
+
+For a multi-page Tinymist image export, select a parent folder. For example, PNG files for `main.typ` start at `main-png/0001.png`. The folder appears once all pages are ready. Existing folders are left intact.
 
 <a id="troubleshooting"></a>
 ### Inspect a slow or failing document
 
 1. Open the main document and choose **File → Typst → Tinymist → Pin main file** if the compiler keeps switching documents. **Unpin main file** releases it.
-2. Save changes and run **Profile document** to inspect timings. For the language server, choose **Profile language server**, edit the document, then close the recording window to see the results. **Server statistics** shows the root, font paths and available statistics.
+2. Save changes and run **Profile document** to see the elapsed time including Tinymist startup and a breakdown by operation inside the editor. To measure requests, choose **Profile language server**, edit the document, then click **Stop recording** in the notification. **Server statistics** shows the root, font paths and available statistics.
 3. For unexpected syntax, select the expression and choose **View syntax tree**. **Copy ANSI highlight** copies color escapes for a terminal. Without a selection both actions use the whole file.
 4. **Debug Typst** starts a debugging session for a saved source. **File coverage** and **Test coverage** run Tinymist on saved files. They require suitable source or tests. When a tool fails, check **Language server logs**. Try **Clear Tinymist cache** and **Restart Tinymist**, then refresh Live.
 
