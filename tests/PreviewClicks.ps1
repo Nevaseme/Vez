@@ -235,10 +235,10 @@ Invoke-VezFixture desktop {
         Wait-PreviewReady -Source
         $cases=[ordered]@{
             'Insert table'='表を挿入'
-            'Writing tools…'='Writing tools'
+            'Writing tools…'='Citations and bibliography'
             'Citations…'='Citations'
             'Edit table…'='Edit table'
-            'Outline'='原稿の見出し'
+            'Outline'='Paper.+main\.typ:'
             'Insert image'='画像の最適化'
         }
         if($allTests -or $Only -contains 'Tools'){$Only=@($cases.Keys)}
@@ -248,7 +248,18 @@ Invoke-VezFixture desktop {
             Write-Host "Testing preview > $name"
             $entry=Get-PreviewMenuEntry $name
             $app.Click($entry.X,$entry.Y)
-            Close-TestDialog $cases[$name]
+            if($name -in 'Outline','Writing tools…'){
+                $label=$cases[$name]
+                Wait-PreviewControl "$name picker" {
+                    Get-PreviewElements | Where-Object { $_.Name -match $label } | Select-Object -First 1
+                } 25 | Out-Null
+                $app.Key(27)
+                Wait-PreviewControl "close $name picker" {
+                    -not (Get-PreviewElements | Where-Object { $_.Name -match $label })
+                } | Out-Null
+            }else{
+                Close-TestDialog $cases[$name]
+            }
             $app.CheckAlive($name)
             # Closing a writing tool can put focus back in the source.
             Expand-PreviewPane

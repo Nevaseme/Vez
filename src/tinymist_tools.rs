@@ -203,6 +203,7 @@ impl Render for DocumentStatus {
 struct ToolReport {
     editor: Entity<Editor>,
     hint: &'static str,
+    restore: Option<smol::channel::Sender<()>>,
 }
 
 impl Render for ToolReport {
@@ -211,6 +212,19 @@ impl Render for ToolReport {
             .size_full()
             .bg(cx.theme().colors().editor_background)
             .child(div().flex_1().min_h_0().w_full().child(self.editor.clone()))
+            .when_some(self.restore.clone(), |view, send| {
+                let label = if ui::vez_i18n::enabled() {
+                    "エディタに復元"
+                } else {
+                    "Restore to editor"
+                };
+                view.child(
+                    Button::new("restore-draft", label).on_click(move |_, win, _| {
+                        let _ = send.try_send(());
+                        win.remove_window();
+                    }),
+                )
+            })
             .child(
                 div().px_3().py_2().child(
                     Label::new(self.hint)
@@ -222,8 +236,18 @@ impl Render for ToolReport {
 }
 
 async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext) -> Result<()> {
+    report_window(mode, text, None, cx).await
+}
+
+async fn report_window(
+    mode: &str,
+    text: String,
+    restore: Option<smol::channel::Sender<()>>,
+    cx: &mut gpui::AsyncWindowContext,
+) -> Result<()> {
     let ja = ui::vez_i18n::enabled();
     let (en, jp) = match mode {
+        "draft" => ("Review draft", "下書きの変更を確認"),
         "tm-summary" => ("Document summary", "原稿の統計"),
         "tm-ast" => ("Typst syntax tree", "Typst の構文木"),
         "tm-server" => ("Tinymist server statistics", "Tinymist サーバーの統計"),
@@ -246,7 +270,41 @@ async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext
         }
         let editor = cx.new(|cx| {
             let mut e = Editor::multi_line(win, cx);
+            let changes = restore.is_some().then(|| {
+                let mut rows = [0u32; 2];
+                for line in text.lines().skip(1) {
+                    if line.starts_with("- ") {
+                        rows[0] += 1;
+                    }
+                    if line.starts_with("+ ") {
+                        rows[1] += 1;
+                    }
+                }
+                rows
+            });
             e.set_text(text, win, cx);
+            if let Some([removed, added]) = changes {
+                struct Original;
+                struct Replacement;
+                let snapshot = e.buffer().read(cx).snapshot(cx);
+                let at = |row| snapshot.anchor_before(language::Point::new(row, 0));
+                if removed > 0 {
+                    e.highlight_rows::<Original>(
+                        at(1)..at(1 + removed),
+                        |cx| cx.theme().status().deleted_background,
+                        editor::RowHighlightOptions::default(),
+                        cx,
+                    );
+                }
+                if added > 0 {
+                    e.highlight_rows::<Replacement>(
+                        at(1 + removed)..at(1 + removed + added),
+                        |cx| cx.theme().status().created_background,
+                        editor::RowHighlightOptions::default(),
+                        cx,
+                    );
+                }
+            }
             e.set_show_gutter(false, cx);
             e.set_show_indent_guides(false, cx);
             e.set_soft_wrap_mode(language::language_settings::SoftWrap::EditorWidth, cx);
@@ -262,7 +320,18 @@ async fn show_report(mode: &str, text: String, cx: &mut gpui::AsyncWindowContext
             (true, _, _) => "Ctrl+A で全文を選択し、Ctrl+C でコピーできます。",
             (false, _, _) => "Press Ctrl+A to select the entire report, then Ctrl+C to copy it.",
         };
-        cx.new(|_| ToolReport { editor, hint })
+        let hint = if restore.is_none() {
+            hint
+        } else if ja {
+            "保存するまでディスク上の原稿は変わりません。"
+        } else {
+            "Your file won’t change until you save it."
+        };
+        cx.new(|_| ToolReport {
+            editor,
+            hint,
+            restore,
+        })
     })
     .await?;
     if recording {
@@ -275,15 +344,16 @@ async fn tinymist_tool(
     mode: &'static str,
     mut data: Value,
     server: Option<Arc<LanguageServer>>,
+    workspace: &WeakEntity<Workspace>,
     cx: &mut gpui::AsyncWindowContext,
 ) -> Result<Value> {
     if matches!(mode, "tm-profile" | "tm-cov" | "tm-test") {
-        let report = cx
-            .background_executor()
-            .spawn(async move {
-                compile_report::run(&preview_platform::tinymist()?, mode, &data).await
-            })
-            .await?;
+        let report =
+            cx.background_executor()
+                .spawn(async move {
+                    compile_report::run(&preview_platform::tinymist()?, mode, &data).await
+                })
+                .await?;
         show_report(mode, report, cx).await?;
         return Ok(Value::Null);
     }
@@ -385,27 +455,64 @@ async fn tinymist_tool(
             let (command_name, opts) = if mode == "tm-show" {
                 ("tinymist.exportPdf", json!({}))
             } else {
-                let choice = writing_request("tm-format", json!({})).await?;
-                let name = match choice["format"].as_str() {
-                    None => return Ok(Value::Null),
-                    Some("PDF") => "tinymist.exportPdf",
-                    Some("SVG") => "tinymist.exportSvg",
-                    Some("PNG") => "tinymist.exportPng",
-                    Some("HTML") => "tinymist.exportHtml",
-                    Some("Markdown") => "tinymist.exportMarkdown",
-                    Some("LaTeX") => "tinymist.exportTeX",
-                    Some("Text") => "tinymist.exportText",
-                    Some("Query") => "tinymist.exportQuery",
-                    _ => anyhow::bail!("Unsupported export format"),
+                use writing_picker::Input;
+                let formats = [
+                    ("PDF", "tinymist.exportPdf"),
+                    ("PNG", "tinymist.exportPng"),
+                    ("SVG", "tinymist.exportSvg"),
+                    ("Text", "tinymist.exportText"),
+                    ("HTML", "tinymist.exportHtml"),
+                    ("Markdown", "tinymist.exportMarkdown"),
+                    ("LaTeX", "tinymist.exportTeX"),
+                    ("Query", "tinymist.exportQuery"),
+                ];
+                let title = if ui::vez_i18n::enabled() {
+                    "書き出す形式を選択"
+                } else {
+                    "Choose an export format"
                 };
-                (name, choice["options"].clone())
+                let labels = formats.iter().map(|(name, _)| name.to_string()).collect();
+                let choice = workspace.update_in(cx, |ws, win, cx| {
+                    writing_picker::pick(ws, win, cx, title, labels)
+                })?;
+                let Ok(Some(index)) = choice.recv().await else {
+                    return Ok(Value::Null);
+                };
+                let (name, command) = formats[index];
+                let options = match name {
+                    "PNG" => {
+                        let Some(value) = Input::Resolution.ask("144".into(), cx).await? else {
+                            return Ok(Value::Null);
+                        };
+                        json!({"ppi":value.parse::<u32>()?})
+                    }
+                    "Query" => {
+                        let Some(value) = Input::Selector
+                            .ask("heading".into(), cx)
+                            .await?
+                            .filter(|s| !s.is_empty())
+                        else {
+                            return Ok(Value::Null);
+                        };
+                        json!({"selector":value,"format":"json","pretty":true})
+                    }
+                    _ => json!({}),
+                };
+                (command, options)
             };
             let mut result = run!(command_name, doc, opts, json!({"write":false}));
             // A server can return the old output path alongside fresh in-memory bytes.
             // Only the bytes represent this request, including dirty chapters.
             if mode == "tm-show" {
-                data["rows"] = Value::Array(vec![result]);
-                return writing_request("tm-snapshot", data).await;
+                let Value::String(encoded) = result["data"].take() else {
+                    anyhow::bail!("No compiled PDF")
+                };
+                let pdf = cx
+                    .background_spawn(
+                        async move { writing_files::snapshot(&writing_data()?, &encoded) },
+                    )
+                    .await?;
+                return Ok(json!({"pdf":pdf}));
             }
             data["output"] = json!(command_name);
             data["rows"] = if result["items"].is_array() {

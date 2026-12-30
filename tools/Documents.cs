@@ -52,7 +52,7 @@ namespace TypstTools {
         }
         internal static void Present(Writing w){
             Saved(w);
-            string file=Manuscript.Compile(w.main??w.file,w.root,false,false);
+            string file=Manuscript.Compile(w.main??w.file,w.root,false);
             using(var view=new Reader(file,true))view.ShowDialog();
         }
         internal static void Compile(string exe,string args,string dir){

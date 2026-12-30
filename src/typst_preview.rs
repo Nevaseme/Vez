@@ -45,6 +45,12 @@ mod preview_platform;
 mod compiler;
 #[path = "saved_preview.rs"]
 mod saved_preview;
+#[path = "document_files.rs"]
+mod document_files;
+#[path = "writing_files.rs"]
+mod writing_files;
+#[path = "writing_picker.rs"]
+mod writing_picker;
 #[path = "server_activity.rs"]
 mod server_activity;
 #[path = "typst_dap.rs"]
@@ -155,14 +161,8 @@ pub fn init(cx: &mut App) {
     cx.set_global(DocumentPins::default());
     cx.set_global(project_panel::VezExport(export_saved_file));
     cx.set_global(settings_ui::typst_features::FolderPrompt(|text, cx| {
-        cx.spawn(async move |_| {
-            let reply = writing_request(
-                "folder-rule",
-                json!({"text":text,"japanese":ui::vez_i18n::enabled()}),
-            )
-            .await
-            .ok()?;
-            reply["folder"].as_str().map(str::to_owned)
+        cx.spawn(async move |cx| {
+            writing_picker::Input::Folder.ask(text, cx).await.log_err().flatten()
         })
     }));
     init_chemistry(cx);

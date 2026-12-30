@@ -454,12 +454,11 @@ impl Preview {
                         .map(|a| a.query.clone())
                         .unwrap_or_default();
                     cx.spawn(async move |owner, cx| {
-                        if let Ok(reply) = writing_request(
-                            "find-entry",
-                            json!({"text":query,"japanese":ui::vez_i18n::enabled()}),
-                        )
-                        .await
-                            && let Some(value) = reply["query"].as_str()
+                        if let Some(value) = writing_picker::Input::Find
+                            .ask(query, cx)
+                            .await
+                            .log_err()
+                            .flatten()
                         {
                             owner
                                 .update(cx, |p, cx| {

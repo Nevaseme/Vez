@@ -103,7 +103,6 @@ namespace TypstTools {
             Done(w.Edit(at,at+x.quote.Length,after.Text));
         }
         internal static string Start(Writing w,string mode){
-            if(mode=="recovery")return History.Show(w);
             if(mode=="spell")return Spelling(w);
             using(var f=new Review(w))return f.ShowDialog()==DialogResult.OK?f.Result:null;
         }
@@ -120,67 +119,6 @@ namespace TypstTools {
             var win=new W.Window{Content=panel,Title="Spelling · "+lang+" — Vez",Width=850,Height=600,WindowStartupLocation=W.WindowStartupLocation.CenterScreen};
             apply.Click+=(s,e)=>win.DialogResult=true;
             return win.ShowDialog()==true?w.Edit(a,b,editor.Text):null;
-        }
-    }
-
-    internal static class History {
-        internal static string DirectoryFor(string file){
-            return Path.Combine(Path.GetDirectoryName(Program.Cache),"writing-drafts",Program.Hash(file.ToUpperInvariant()));
-        }
-        internal static void Save(string file,string text){
-            var folder=Directory.CreateDirectory(DirectoryFor(file));
-            var all=folder.GetFiles("*.txt").OrderByDescending(x=>x.Name).ToList();
-            if(all.Count>0&&Writing.Read(all[0].FullName)==text)return;
-            Writing.Create(Path.Combine(folder.FullName,DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+".txt"),text);
-            long bytes=Program.Utf8.GetByteCount(text);
-            for(int i=0;i<all.Count;i++){
-                bytes+=all[i].Length;
-                if(i>=7||bytes>16777216)all[i].Delete();
-            }
-        }
-        internal static string Diff(string old,string next){
-            var left=old.Split('\n');var right=next.Split('\n');int a=0,b=0;
-            while(a<left.Length&&a<right.Length&&left[a]==right[a])a++;
-            while(b<left.Length-a&&b<right.Length-a&&left[left.Length-1-b]==right[right.Length-1-b])b++;
-            if(a==left.Length&&a==right.Length)return "No changes.";
-            var s=new StringBuilder("From line "+(a+1)+"\n");
-            foreach(var line in left.Skip(a).Take(left.Length-a-b))s.Append("- ").AppendLine(line);
-            foreach(var line in right.Skip(a).Take(right.Length-a-b))s.Append("+ ").AppendLine(line);
-            return s.ToString();
-        }
-        internal static string Show(Writing w){
-            var folder=Directory.CreateDirectory(DirectoryFor(w.file));
-            var candidates=folder.GetFiles("*.txt").OrderByDescending(x=>x.Name).ToArray();
-            var list=new List<string>{"Save a local snapshot","Compare with saved file","Auto-snapshot this session (every 60 s)","Stop auto-snapshots"};
-            list.AddRange(candidates.Select((x,i)=>"Restore "+x.LastWriteTime.ToString("yyyy-MM-dd  HH:mm:ss")+"   #"+(i+1)));
-            var pick=Writing.Pick("Local drafts",list);
-            if(pick==null)return null;
-            int index=list.IndexOf(pick);
-            if(index==0){Save(w.file,w.text);return null;}
-            if(index==2||index==3){
-                if(index==2)Save(w.file,w.text);
-                return Writing.Json.Serialize(new{autosave=index==2});
-            }
-            string next=Writing.Read(index==1?w.file:candidates[index-4].FullName);
-            if(next==w.text){Writing.Info("No differences.");return null;}
-            using(var dlg=new Compare(Diff(w.text,next))){
-                if(dlg.ShowDialog()!=DialogResult.OK)return null;
-            }
-            Save(w.file,w.text);return w.Edit(0,w.text.Length,next);
-        }
-        sealed class Compare:ToolForm {
-            public Compare(string diff):base("Review draft"){
-                var box=new RichTextBox{Dock=DockStyle.Fill,ReadOnly=true,BackColor=Color.White,DetectUrls=false,WordWrap=false,Font=new Font("Consolas",11)};
-                Body.Controls.Add(box);
-                box.Text=diff;
-                if(diff.Length<200000){
-                    foreach(System.Text.RegularExpressions.Match line in System.Text.RegularExpressions.Regex.Matches(box.Text,@"(?m)^[+-] .*")){
-                        box.Select(line.Index,line.Length);box.SelectionColor=line.Value.StartsWith("-")?Color.Firebrick:Color.DarkGreen;
-                    }
-                }
-                box.Select(0,0);box.ScrollToCaret();Add(Footer,"Restore to editor",()=>Done("restore"),true);
-                Status.Text="The file on disk will not change until you save.";
-            }
         }
     }
 }

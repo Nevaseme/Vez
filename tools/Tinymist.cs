@@ -19,28 +19,6 @@ namespace TypstTools {
             return obj!=null&&obj.TryGetValue(key,out value)?value:null;
         }
         static string Str(object row,string key){return Convert.ToString(Get(row,key),CultureInfo.InvariantCulture)??"";}
-        internal static string AddFonts(){
-            using(var d=new FolderBrowserDialog{Description="Additional Typst fonts"}){
-                return d.ShowDialog()==DialogResult.OK?Writing.Json.Serialize(new{directory=Program.LocalPath(d.SelectedPath)}):null;
-            }
-        }
-        internal static string Format(){
-            string format=Writing.Pick("Export with Tinymist",new[]{"PDF","PNG","SVG","Text","HTML","Markdown","LaTeX","Query"});
-            if(format==null)return null;
-            var options=new Dictionary<string,object>();
-            if(format=="Query"){
-                string selector=Writing.Ask("Typst selector","heading");
-                if(String.IsNullOrEmpty(selector))return null;
-                options["selector"]=selector;options["format"]="json";options["pretty"]=true;
-            }
-            if(format=="PNG"){
-                int ppi;string requested=Writing.Ask("Pixels per inch","144");
-                if(requested==null)return null;
-                Program.Check(Int32.TryParse(requested,out ppi)&&ppi>=24&&ppi<=1200,"Use 24–1200 ppi.");
-                options["ppi"]=ppi;
-            }
-            return Writing.Json.Serialize(new{format,options});
-        }
         internal static string Run(Writing w,string mode){
             var rows=w.rows??new object[0];
             switch(mode){
@@ -70,7 +48,6 @@ namespace TypstTools {
                     return w.Insert(body);
                 }
                 case "tm-export":return SaveOutputs(w);
-                case "tm-snapshot":return Snapshot(w);
             }
             return null;
         }
@@ -127,28 +104,6 @@ namespace TypstTools {
                 }
                 return AfterExport(ext,dest,true);
             }
-        }
-        internal static string Snapshot(Writing w){
-            Program.Check(w.rows!=null&&w.rows.Length==1,"No compiled PDF.");
-            string dir=Directory.CreateDirectory(Path.Combine(Program.Cache,"view")).FullName;
-            string bytes=Str(w.rows[0],"data");
-            Program.Check(bytes.StartsWith("JVBERi0",StringComparison.Ordinal),"The current PDF is unavailable.");
-            byte[] decoded=Convert.FromBase64String(bytes);
-            string name;
-            using(var hash=System.Security.Cryptography.SHA256.Create())
-                name=BitConverter.ToString(hash.ComputeHash(decoded)).Replace("-","")+".pdf";
-            string target=Path.Combine(dir,name);
-            if(!File.Exists(target)){
-                string tmp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
-                try{
-                    using(var stream=new FileStream(tmp,FileMode.CreateNew))stream.Write(decoded,0,decoded.Length);
-                    try{File.Move(tmp,target);}catch(IOException){if(!File.Exists(target))throw;}
-                }finally{if(File.Exists(tmp))File.Delete(tmp);}
-            }
-            foreach(var old in new DirectoryInfo(dir).EnumerateFiles("*.pdf").Where(f=>f.Name!=name&&Regex.IsMatch(f.Name,@"^[a-fA-F0-9]{64}\.pdf$")&&f.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-7)).Take(12)){
-                try{old.Delete();}catch(IOException){}catch(UnauthorizedAccessException){}
-            }
-            return Writing.Json.Serialize(new{pdf=target});
         }
         static void WriteBytes(object row,string path){
             var raw=Str(row,"data");

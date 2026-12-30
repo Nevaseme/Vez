@@ -2,13 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 
 namespace TypstTools {
     internal sealed class Heading {
@@ -17,7 +14,7 @@ namespace TypstTools {
         public override string ToString(){return Label+"     ·     "+Path.GetFileName(FileName)+"  "+(Line+1);}
     }
     internal sealed class Manuscript {
-        internal enum Purpose { Document, Outline, Draft }
+        internal enum Purpose { Document, Outline }
         readonly Purpose purpose;
         readonly Citations citations;
         // Optional collector for the CLI. Reuse the same include walk and
@@ -38,20 +35,16 @@ namespace TypstTools {
             }
         }
         readonly string source;
-        readonly Dictionary<string,string> sources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> sources=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> assets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly List<Heading> Headings=new List<Heading>();
         readonly StringBuilder stamp=new StringBuilder("zt-pdf-2");
-        readonly Dictionary<string,int> references=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string,int> placeholders=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
         readonly string root;
         long sourceSize;
         bool safeCache=true;
         static readonly Regex HeadingLine=new Regex(@"^\s*(=+)\s+(.+?)\s*$");
         static readonly Regex Include=new Regex(@"(?:^|[#;{(\s])(?:include|import)\s*$");
         static readonly Regex Dependency=new Regex(@"(?:include|import)\s+(?![\s""])|\b(?:read|csv|json|yaml|xml|bibliography|image)\s*\(\s*(?![\s""])|\b(?:datetime\.today|sys\.inputs)\b");
-        static readonly Regex Dimensions=new Regex(@"(?:^|,)\s*(width|height)\s*:\s*(\d+(?:\.\d+)?)(%|pt|mm|cm|in|em)\s*(?=,|\))");
-        static readonly Regex Figure=new Regex(@"\G(?<![\w.-])(?<kind>image|cetz\.canvas|fletcher\.diagram|canvas|diagram)\s*\(");
         static string Parent(string path){return Path.GetDirectoryName(path);}
         internal Manuscript(string file,string root,Purpose purpose=Purpose.Document,Citations citations=null){
             this.citations=citations;
@@ -59,20 +52,6 @@ namespace TypstTools {
             this.source=file;
             this.purpose=purpose;
             Scan(file,0);
-        }
-        string Fingerprint(){return Program.Hash(stamp.ToString());}
-        internal string SourceIndex(){
-            return new JavaScriptSerializer().Serialize(new object[]{Fingerprint(),sources.Keys.ToArray()});
-        }
-        internal static string EditablePdf(string file,string root,bool force){
-            // Compile from the same dependency scan we use for the initial
-            // fingerprint. Re-read after compilation, including cache hits.
-            var doc=new Manuscript(file,root);
-            var before=doc.Fingerprint();
-            var pdf=doc.Compile(force);
-            Program.Check(before==new Manuscript(file,root).Fingerprint(),
-                "コンパイル中に原稿が変わりました。再読み込みしてください。");
-            return new JavaScriptSerializer().Serialize(new object[]{pdf,before});
         }
         // Ignore quoted strings, comments and raw examples when walking delimiters.
         static int Skip(string text,int i){
@@ -116,15 +95,12 @@ namespace TypstTools {
             return path;
         }
         void Scan(string file,int depth){
-            if(sources.ContainsKey(file))return;
-            Program.Check(depth<96&&sources.Count<1500,"参照ファイルが多すぎます。");
+            if(!sources.Add(file))return;
+            Program.Check(depth<96&&sources.Count<=1500,"参照ファイルが多すぎます。");
             Program.CheckPath(root,file);
             sourceSize+=new FileInfo(file).Length;
             Program.Check(sourceSize<32*1024*1024,"原稿の合計サイズが 32 MiB を超えています。");
             string raw=File.ReadAllText(file,Program.Utf8);
-            // Only Draft rewrites source text. Other modes need the paths
-            // for include cycles and navigation, not all the file contents.
-            sources.Add(file,purpose==Purpose.Draft?raw:null);
             bool outline=purpose==Purpose.Outline;
             if(!outline){
                 stamp.Append('\n').Append(file).Append(':').Append(Program.Hash(raw));
@@ -164,111 +140,12 @@ namespace TypstTools {
                 if(module&&!literal.StartsWith("@"))safeCache=false;
                 return;
             }
-            if(purpose==Purpose.Draft)Increment(references,path);
             if(module&&String.Equals(Path.GetExtension(path),".typ",StringComparison.OrdinalIgnoreCase)){
                 Scan(path,depth+1);
             }else if(purpose!=Purpose.Outline&&assets.Add(path)){
                 var info=new FileInfo(path);
                 stamp.Append('\n').Append(path).Append(':').Append(info.Length).Append(':').Append(info.LastWriteTimeUtc.Ticks);
             }
-        }
-
-        static void Increment(Dictionary<string,int> counts,string key){
-            int count;
-            counts.TryGetValue(key,out count);
-            counts[key]=count+1;
-        }
-        static int Big16(BinaryReader b){return b.ReadByte()*256+b.ReadByte();}
-        static int Big32(BinaryReader b){return Big16(b)*65536+Big16(b);}
-        // Inspect only the header. A draft should not decode a full camera image.
-        internal static double Aspect(string path){
-            try{
-                using(var stream=File.OpenRead(path))
-                using(var b=new BinaryReader(stream)){
-                    int magic=Big16(b),w=0,h=0;
-                    if(magic==0x8950){
-                        stream.Position=16;w=Big32(b);h=Big32(b);
-                    }else if(magic==0x4749){
-                        stream.Position=6;w=b.ReadUInt16();h=b.ReadUInt16();
-                    }else if(magic==0x424d){
-                        stream.Position=18;w=b.ReadInt32();h=b.ReadInt32();
-                    }else if(magic==0xffd8){
-                        while(stream.Position<Math.Min(stream.Length,1024*1024)){
-                            if(b.ReadByte()!=255)break;
-                            int tag;
-                            do{tag=b.ReadByte();}while(tag==255&&stream.Position<1024*1024);
-                            if(tag==0xda||tag==0xd9)break;
-                            int length=Big16(b);
-                            if(length<2)break;
-                            if(tag>=0xc0&&tag<=0xcf&&tag!=0xc4&&tag!=0xc8&&tag!=0xcc){
-                                b.ReadByte();h=Big16(b);w=Big16(b);break;
-                            }
-                            stream.Position+=length-2;
-                        }
-                    }
-                    return w>0&&h>0&&(double)h/w<100?(double)h/w:0;
-                }
-            }catch(IOException){return 0;}catch(UnauthorizedAccessException){return 0;}
-        }
-
-        static int EndOfCall(string text,int open){
-            int level=1;
-            for(int i=open+1;i<text.Length;i++){
-                int last=Skip(text,i);if(last>i){i=last-1;continue;}
-                if(text[i]=='(')level++;
-                else if(text[i]==')'&&--level==0)return i+1;
-            }
-            return -1;
-        }
-        internal string Rewrite(string file,string raw){
-            var result=new StringBuilder();
-            bool cetz=raw.Contains("@preview/cetz:"),fletcher=raw.Contains("@preview/fletcher:");
-            int copied=0;
-            for(int i=0;i<raw.Length;){
-                int skip=Skip(raw,i);
-                if(skip>i){i=skip;continue;}
-                char c=raw[i];
-                if(c!='i'&&c!='c'&&c!='d'&&c!='f'){i++;continue;}
-                var m=Figure.Match(raw,i);
-                if(!m.Success){i++;continue;}
-                if(m.Index!=i){i++;continue;}
-                string kind=m.Groups["kind"].Value;
-                int open=i+m.Length-1;
-                int prev=i-1;
-                while(prev>=0&&Char.IsWhiteSpace(raw[prev]))prev--;
-                if(prev<0||"#(,:={".IndexOf(raw[prev])<0||(kind=="canvas"&&!cetz)||(kind=="diagram"&&!fletcher)){
-                    i=open+1;continue;
-                }
-                int end=EndOfCall(raw,open);
-                if(end<0)break;
-                string call=raw.Substring(open+1,end-open-1).TrimStart();
-                string asset=null;
-                if(kind=="image"){
-                    if(!call.StartsWith("\"")){i=end;continue;}
-                    int last=Skip(call,0);
-                    if(last<2||(asset=Resolve(file,call.Substring(1,last-2)))==null){i=end;continue;}
-                }
-                string width=null,height=null;
-                foreach(Match dim in Dimensions.Matches(call)){
-                    string length=dim.Groups[2].Value+dim.Groups[3].Value;
-                    if(dim.Groups[1].Value=="width")width=length;else height=length;
-                }
-                if(asset!=null&&height==null&&width!=null&&Regex.IsMatch(asset,@"\.(png|jpe?g|bmp|gif)$",RegexOptions.IgnoreCase)){
-                    double aspect=Aspect(asset);
-                    if(aspect>0){
-                        string ratio=aspect.ToString("0.########",CultureInfo.InvariantCulture);
-                        height=width.EndsWith("%")?"size.width * "+width+" * "+ratio:width+" * "+ratio;
-                    }
-                }
-                if(asset!=null)Increment(placeholders,asset);
-                string label=asset==null?kind:Path.GetFileName(asset);
-                string placeholder="block(width: "+(width??"100%")+", height: "+(height??"30mm")+
-                    ", fill: rgb(\"#e4eeec\"), clip: true, align(center + horizon, text(size: 8pt, fill: rgb(\"#295850\"), "+Program.Literal(label)+")))";
-                if(height!=null&&height.StartsWith("size."))placeholder="layout(size => "+placeholder+")";
-                result.Append(raw,copied,i-copied).Append(placeholder);
-                copied=end;i=end;
-            }
-            return result.Append(raw,copied,raw.Length-copied).ToString();
         }
 
         static void Cleanup(string directory){
@@ -283,38 +160,17 @@ namespace TypstTools {
                 try{f.Delete();}catch(IOException){}catch(UnauthorizedAccessException){}
             }
         }
-        string Mirror(string source,string directory){
-            string path=Path.GetFullPath(Path.Combine(directory,source.Substring(Program.Prefix(root).Length)));
-            Program.CheckPath(directory,path);
-            Directory.CreateDirectory(Parent(path));
-            return path;
-        }
-        void WriteDraft(string directory){
-            placeholders.Clear();
-            foreach(var entry in sources){
-                var text=Rewrite(entry.Key,entry.Value);
-                File.WriteAllText(Mirror(entry.Key,directory),text,Program.Utf8);
-            }
-            long size=0;
-            foreach(var path in assets){
-                if(sources.ContainsKey(path)||(placeholders.ContainsKey(path)&&placeholders[path]>=references[path]))continue;
-                size+=new FileInfo(path).Length;
-                Program.Check(size<=512L*1024*1024,"下書きの補助ファイルが多すぎます。PDF 表示に切り替えてください。");
-                File.Copy(path,Mirror(path,directory));
-            }
-        }
         internal static string Runtime {get{return Path.GetFullPath(Path.Combine(Program.ToolDir,@"..\runtime\tinymist.exe"));}}
-        internal static string Compile(string file,string root,bool draft,bool force){
-            return new Manuscript(file,root,draft?Purpose.Draft:Purpose.Document).Compile(force);
+        internal static string Compile(string file,string root,bool force){
+            return new Manuscript(file,root).Compile(force);
         }
         string Compile(bool force){
             string file=source,root=this.root;
-            bool draft=purpose==Purpose.Draft;
             string runtime=Runtime;
             Program.Check(File.Exists(runtime),"同梱の Tinymist が見つかりません。");
             string version=new FileInfo(runtime).LastWriteTimeUtc.Ticks.ToString();
             string options=Compilation.Arguments(root);
-            string prefix=Program.Hash(options+"\n"+root+"\n"+file+"\n"+version+"\n"+draft+"\n0\n"+stamp)+"-";
+            string prefix=Program.Hash(options+"\n"+root+"\n"+file+"\n"+version+"\nFalse\n0\n"+stamp)+"-";
             string store=Directory.CreateDirectory(Program.Cache).FullName;
             try{Cleanup(store);}catch(IOException){}catch(UnauthorizedAccessException){}
             if(!force&&safeCache){
@@ -323,14 +179,9 @@ namespace TypstTools {
                 if(cached!=null)return cached.FullName;
             }
             string nonce=Guid.NewGuid().ToString("N");
-            string work=Path.Combine(store,"draft-"+nonce),part=Path.Combine(store,"pending-"+nonce+".pdf");
+            string part=Path.Combine(store,"pending-"+nonce+".pdf");
             string output=Path.Combine(store,prefix+nonce+".pdf");
             try{
-                if(draft){
-                    Directory.CreateDirectory(work);
-                    WriteDraft(work);
-                    root=work;file=Mirror(file,work);
-                }
                 var cmd=new ProcessStartInfo(runtime,"compile"+options+" --root "+Program.QuoteArg(root)+" "+Program.QuoteArg(file)+" "+Program.QuoteArg(part)){
                     WorkingDirectory=Path.GetDirectoryName(runtime),UseShellExecute=false,CreateNoWindow=true,
                     RedirectStandardError=true,RedirectStandardOutput=true,StandardErrorEncoding=Encoding.UTF8};
@@ -341,7 +192,7 @@ namespace TypstTools {
                         child.Kill();throw new TimeoutException("PDF の生成がタイムアウトしました。");
                     }
                     stdout.GetAwaiter().GetResult();
-                    string message=error.GetAwaiter().GetResult().Replace(work,this.root).Trim();
+                    string message=error.GetAwaiter().GetResult().Trim();
                     Program.Check(child.ExitCode==0&&File.Exists(part)&&new FileInfo(part).Length>0,
                         message.Length==0?"PDF の生成に失敗しました。":message.Substring(0,Math.Min(2048,message.Length)));
                 }
@@ -349,9 +200,7 @@ namespace TypstTools {
                 return output;
             }finally{
                 if(File.Exists(part))File.Delete(part);
-                if(draft&&Directory.Exists(work)){
-                    try{Directory.Delete(work,true);}catch(IOException){}catch(UnauthorizedAccessException){}
-                }
+
             }
         }
     }

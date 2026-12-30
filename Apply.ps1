@@ -102,6 +102,7 @@ $manifest = Read-Original 'crates/zed/Cargo.toml'
 # for the desktop editor without changing the upstream feature definitions.
 $deps = @'
 [target.'cfg(any(windows, unix))'.dependencies]
+sha2.workspace = true
 lsp.workspace = true
 dap.workspace = true
 task.workspace = true

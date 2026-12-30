@@ -326,11 +326,11 @@ impl PdfSurface {
         use std::hash::{Hash, Hasher};
         let mut hash = std::hash::DefaultHasher::new();
         path.hash(&mut hash);
-        #[cfg(windows)]
-        let data = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("ZedTypst");
-        #[cfg(not(windows))]
-        let data = paths::data_dir().join("vez");
-        Some(data.join("reading").join(format!("{:016x}.json", hash.finish())))
+        let data = writing_data().ok()?;
+        Some(
+            data.join("reading")
+                .join(format!("{:016x}.json", hash.finish())),
+        )
     }
     fn stamp(path: &std::path::Path) -> Option<(u64, u128)> {
         let m = path.metadata().ok()?;
@@ -457,33 +457,45 @@ impl PdfSurface {
             });
             return;
         }
-        let pages: Vec<_> = v.notes().iter().map(|n| n.0 + 1).collect();
-        let notes: Vec<_> = v
-            .notes()
-            .iter()
-            .map(|n| format!("{}  ·  {}", n.0 + 1, n.3))
-            .collect();
-        let mut payload = json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()});
-        if matches!(mode, "pdf-copy" | "pdf-embed") {
-            if v.notes().is_empty() && self.embedded_pages.is_empty() {
-                self.view.update(cx, |v, cx| {
-                    v.message(ui::vez_i18n::label("Add a highlight first").into(), cx)
-                });
-                return;
+        let payload = if mode == "pdf-note" {
+            Value::Null
+        } else {
+            let pages: Vec<_> = v.notes().iter().map(|n| n.0 + 1).collect();
+            let notes: Vec<_> = v
+                .notes()
+                .iter()
+                .map(|n| format!("{}  ·  {}", n.0 + 1, n.3))
+                .collect();
+            let mut payload = json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()});
+            if matches!(mode, "pdf-copy" | "pdf-embed") {
+                if v.notes().is_empty() && self.embedded_pages.is_empty() {
+                    self.view.update(cx, |v, cx| {
+                        v.message(ui::vez_i18n::label("Add a highlight first").into(), cx)
+                    });
+                    return;
+                }
+                payload["marks"] = Value::Array(
+                    v.notes()
+                        .iter()
+                        .map(|(p, a, b, text)| json!({"page":p,"from":a,"to":b,"note":text}))
+                        .collect(),
+                );
+                payload["fileStamp"] = json!(Self::file_stamp(self.stamp));
+                payload["owner"] = json!(self.owner_id);
+                payload["previous"] = json!(self.embedded_pages);
             }
-            payload["marks"] = Value::Array(
-                v.notes()
-                    .iter()
-                    .map(|(p, a, b, text)| json!({"page":p,"from":a,"to":b,"note":text}))
-                    .collect(),
-            );
-            payload["fileStamp"] = json!(Self::file_stamp(self.stamp));
-            payload["owner"] = json!(self.owner_id);
-            payload["previous"] = json!(self.embedded_pages);
-        }
+            payload
+        };
         self.busy = true;
         cx.spawn(async move |this, cx| {
-            let reply = writing_request(mode, payload).await;
+            let reply = if mode == "pdf-note" {
+                writing_picker::Input::Note
+                    .ask(String::new(), cx)
+                    .await
+                    .map(|note| json!({"note":note}))
+            } else {
+                writing_request(mode, payload).await
+            };
             this.update(cx, |s, cx| {
                 s.busy = false;
                 if let Ok(r) = &reply

@@ -85,28 +85,19 @@ namespace TypstTools {
                 if(args.Length==2 && args[0]=="writing"){
                     return Writing.Run(args[1]);
                 }
-                Check(args.Length==4,"Open from the Vez preview.");
+                Check(args.Length==3,"Open from the Vez preview.");
                 string mode=args[0],file=LocalPath(args[1]),root=LocalPath(args[2]);
                 CheckPath(root,file);
                 Check(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase),"Typst source required");
                 string result;
-                if(mode=="draft"){
-                    result=Manuscript.Compile(file,root,true,args[3]=="refresh");
-                }else if(mode=="edit-pdf"){
-                    result=Manuscript.EditablePdf(file,root,args[3]=="refresh");
-                }else if(mode=="pdf-sources"){
-                    result=new Manuscript(file,root).SourceIndex();
-                }else{
-                    interactive=true;
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
-                    ToolForm form;
-                    if(mode=="table")form=new TableForm(Path.GetDirectoryName(file));
-                    else if(mode=="image")form=new ImageForm(file,root);
-                    else if(mode=="outline")form=new OutlineForm(file,root);
-                    else throw new ArgumentException("Unknown tool");
-                    using(form){if(form.ShowDialog()!=DialogResult.OK)return 0;result=form.Result;}
-                }
+                interactive=true;
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                ToolForm form;
+                if(mode=="table")form=new TableForm(Path.GetDirectoryName(file));
+                else if(mode=="image")form=new ImageForm(file,root);
+                else throw new ArgumentException("Unknown tool");
+                using(form){if(form.ShowDialog()!=DialogResult.OK)return 0;result=form.Result;}
                 using(var output=new StreamWriter(Console.OpenStandardOutput(),Utf8))output.Write(result);
                 return 0;
             }catch(Exception ex){

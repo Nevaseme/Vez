@@ -1006,8 +1006,8 @@ impl Live {
                 revision: self.revision,
             })
     }
-    pub(super) fn with_output(mut self, output: Option<Arc<saved_preview::Output>>) -> Self {
-        self.output = output;
+    pub(super) fn with_output(mut self, output: Arc<saved_preview::Output>) -> Self {
+        self.output = Some(output);
         self
     }
     pub(super) fn use_saved_source(&mut self, base: Option<(PathBuf, Value)>) {

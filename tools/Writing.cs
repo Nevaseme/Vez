@@ -183,60 +183,18 @@ namespace TypstTools {
             if(!result.ContainsKey(file))result[file]=text;
             return result;
         }
-        static readonly Dictionary<string,string> Menu=new Dictionary<string,string>{
-            {"Citations and bibliography","cite"},{"Open cited PDF","reference"},
-            {"Check spelling","spell"},{"Fix at cursor","fix"},{"Convert LaTeX math selection","math"},
-            {"Insert or edit table","grid"},{"Paste image as figure","paste"},
-            {"Review comments and suggestions","review"},{"Save or recover draft","recovery"},
-            {"Export pages or source archive","export"},{"Present saved document","present"},
-            {"Markdown notes","notes"},{"Links and backlinks","links"},{"New from template","new"},
-            {"Preview saved LaTeX or Quarto","external"}
-        };
         internal string Execute(string mode){
             if(compiler!=null)Compilation.Current=compiler;
-            if(mode=="writing"){
-                string label=japanese?"化学構造式・反応図 (SMILES)":"Chemistry (SMILES)";
-                var items=Menu.Keys.ToList();
-                string science=japanese?"研究ツール":"Research tools";
-                if(String.Equals(Path.GetExtension(file),".typ",StringComparison.OrdinalIgnoreCase)){
-                    items.Insert(2,label);items.Insert(3,science);
-                }
-                var selected=Pick(japanese?"執筆ツール":"Writing tools",items,japanese);
-                if(selected==null)return null;
-                mode=selected==label?"chemistry":selected==science?"research":Menu[selected];
-            }
-            if(mode=="font-dir")return Tinymist.AddFonts();
-            if(mode=="find-entry"){
-                string q=Ask(japanese?"見出し・ラベルを検索（空欄で解除）":"Find heading or label (empty to clear)",text??"");
-                return q==null?null:Json.Serialize(new{query=q});
-            }
-            if(mode=="folder-rule"){
-                string value=Ask(japanese?"相対フォルダー（例　図/画像、空欄で直下）":"Relative folder (e.g. figures/images, blank for root)",text??"");
-                if(value==null)return null;
-                value=value.Replace('\\','/');
-                Program.Check(value.Length<256&&(value==""||value.Split('/').All(s=>s!=""&&s.Trim()==s&&!s.EndsWith(".")&&!s.Contains("$")&&s.IndexOfAny(Path.GetInvalidFileNameChars())<0)),"Invalid folder");
-                return Json.Serialize(new{folder=value});
-            }
-            if(mode=="tm-format")return Tinymist.Format();
             if(mode=="pdf-copy"||mode=="pdf-embed")return NativePdf.SaveAnnotations(this,mode=="pdf-embed");
             if(mode=="pdf-navigate")return PdfNavigation.Run(this);
-            if(mode=="pdf-note"){
-                string note=Ask(japanese?"ハイライトにメモを追加":"Highlight note", "");
-                return note==null?null:Json.Serialize(new{note=note});
-            }
             if(mode=="new")return Documents.New();
-            if(mode=="reader"){
-                using(var dlg=new OpenFileDialog{Filter="PDF|*.pdf",RestoreDirectory=true}){
-                    return dlg.ShowDialog()==DialogResult.OK?Json.Serialize(new{pdf=Program.LocalPath(dlg.FileName)}):null;
-                }
-            }
             file=Program.LocalPath(file);root=Program.LocalPath(root);Program.CheckPath(root,file);
             if(main!=null){main=Program.LocalPath(main);Program.CheckPath(root,main);}
             if(dirtyFiles!=null)dirtyFiles=dirtyFiles.Select(Program.LocalPath).ToArray();
             Program.Check(Regex.IsMatch(Extension,@"^\.(typ|tex|md|markdown|qmd|mdx|mdwn|mdc)$"),"Open a Typst, Markdown, TeX or Quarto document.");
             if(mode=="external")return Documents.External(this);
             if(mode=="notes"||mode=="links")return Notes.ShowFor(this,mode);
-            if(mode=="review"||mode=="recovery"||mode=="spell")return Review.Start(this,mode);
+            if(mode=="review"||mode=="spell")return Review.Start(this,mode);
             if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
@@ -257,7 +215,6 @@ namespace TypstTools {
                 string input;using(var r=new StreamReader(Console.OpenStandardInput(),Program.Utf8))input=r.ReadToEnd();
                 Program.Check(!String.IsNullOrWhiteSpace(input),"No request was received from the editor.");
                 var w=Json.Deserialize<Writing>(input)??new Writing();
-                if(mode=="snapshot"){History.Save(Program.LocalPath(w.file),w.text);return 0;}
                 string result=w.Execute(mode);
                 if(result!=null)using(var output=new StreamWriter(Console.OpenStandardOutput(),Program.Utf8))output.Write(result);
             }catch(Exception e){

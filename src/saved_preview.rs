@@ -86,10 +86,10 @@ impl PageCache {
         {
             return Ok(hit.clone());
         }
-        let mut result = compile(binary, root, file, options, Some(index)).await?;
+        let mut result = compile(binary, root, file, root, options, Some(index)).await?;
         if result.is_none() && index > 1 {
             // The document may have shrunk since the last save.
-            result = compile(binary, root, file, options, Some(1)).await?;
+            result = compile(binary, root, file, root, options, Some(1)).await?;
         }
         let output = Arc::new(result.context("Page not found")?);
         if key.is_some() && key == revision(root, file, options) {
@@ -109,7 +109,21 @@ pub(super) async fn pdf(
     options: &Value,
 ) -> Result<Arc<Output>> {
     Ok(Arc::new(
-        compile(binary, root, file, options, None)
+        compile(binary, root, file, root, options, None)
+            .await?
+            .context("Missing PDF")?,
+    ))
+}
+
+pub(super) async fn draft_pdf(
+    binary: &Path,
+    dir: &Path,
+    file: &Path,
+    original: &Path,
+    options: &Value,
+) -> Result<Arc<Output>> {
+    Ok(Arc::new(
+        compile(binary, dir, file, original, options, None)
             .await?
             .context("Missing PDF")?,
     ))
@@ -119,6 +133,7 @@ async fn compile(
     binary: &Path,
     root: &Path,
     file: &Path,
+    font_root: &Path,
     options: &Value,
     page: Option<u32>,
 ) -> Result<Option<Output>> {
@@ -139,7 +154,7 @@ async fn compile(
     });
     let mut cmd = compiler::command(binary);
     cmd.arg("compile");
-    compiler::options(&mut cmd, root, options)?;
+    compiler::options(&mut cmd, font_root, options)?;
     if let Some(number) = page {
         cmd.args(["--ppi", "132", "--pages"])
             .arg(number.to_string());

@@ -60,37 +60,42 @@ fn has_unsaved_files(
     except: Option<&Entity<Buffer>>,
     cx: &App,
 ) -> bool {
-    project.read(cx).opened_buffers(cx).into_iter().any(|buffer| {
-        Some(&buffer) != except && buffer.read(cx).is_dirty()
-            && path_of(&buffer, cx).is_some_and(|path| path.starts_with(root))
-    })
+    project
+        .read(cx)
+        .opened_buffers(cx)
+        .into_iter()
+        .any(|buffer| {
+            Some(&buffer) != except
+                && buffer.read(cx).is_dirty()
+                && path_of(&buffer, cx).is_some_and(|path| path.starts_with(root))
+        })
 }
 
 fn writing_helper() -> Result<util::command::Command> {
     use util::command::Stdio;
     let exe = preview_platform::helper("TypstTools")?;
-    ensure!(exe.is_file(), "Writing tools are unavailable in this installation.");
+    ensure!(
+        exe.is_file(),
+        "Writing tools are unavailable in this installation."
+    );
     let mut child = util::command::new_command(&exe);
-    child.current_dir(exe.parent().context("Missing app directory")?)
+    child
+        .current_dir(exe.parent().context("Missing app directory")?)
         .kill_on_drop(true)
         .stdout(Stdio::piped());
     Ok(child)
 }
 
-async fn run_configured(
+async fn insert_dialog(
     kind: &str,
     file: &std::path::Path,
     root: &std::path::Path,
-    force: bool,
-    compiler: &Value,
 ) -> Result<String> {
     use util::command::Stdio;
     let mut child = writing_helper()?
-        .env("VEZ_COMPILE_OPTIONS", compiler.to_string())
         .arg(kind)
         .arg(file)
         .arg(root)
-        .arg(if force { "refresh" } else { "cached" })
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -99,8 +104,13 @@ async fn run_configured(
     let (data, log) = smol::future::try_zip(
         compiler::read_limited(out, 64 << 20),
         compiler::read_limited(err, 8 << 20),
-    ).await?;
-    ensure!(child.status().await?.success(), "{}", String::from_utf8_lossy(&log).trim());
+    )
+    .await?;
+    ensure!(
+        child.status().await?.success(),
+        "{}",
+        String::from_utf8_lossy(&log).trim()
+    );
     let mut text = String::from_utf8(data)?;
     if text.starts_with('\u{feff}') {
         text.remove(0);
@@ -143,26 +153,41 @@ fn run_editor_tool(
     let selection = editor.read(cx).selections.newest_anchor().clone();
     let version = buffer.read(cx).version();
     let editor = editor.downgrade();
-    let compiler = compiler_options(ws.project(), &path, cx);
     cx.spawn_in(window, async move |ws, cx| {
-        let result = run_configured(kind, &path, &root, false, &compiler).await;
-        let text = match result {
-            Err(err) => {
-                ws.update(cx, |ws, cx| ws.show_error(err, cx)).ok();
-                return Ok(());
-            }
-            Ok(t) if t.is_empty() => return Ok(()),
-            Ok(t) => t,
-        };
         if kind == "outline" {
-            let (name, line): (PathBuf, u32) = serde_json::from_str(&text)?;
-            ensure!(
-                name.starts_with(&root)
-                    && name
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("typ")),
-                "Unexpected outline target"
-            );
+            let rows = cx
+                .background_spawn(async move { document_files::headings(&root, &path) })
+                .await;
+            let rows = match rows {
+                Ok(rows) => rows,
+                Err(e) => {
+                    ws.update(cx, |ws, cx| ws.show_error(e, cx))?;
+                    return Ok(());
+                }
+            };
+            let labels = rows
+                .iter()
+                .map(|(title, file, line)| {
+                    format!(
+                        "{}  ·  {}:{}",
+                        title,
+                        file.file_name().unwrap_or_default().to_string_lossy(),
+                        line + 1
+                    )
+                })
+                .collect();
+            let title = if ui::vez_i18n::enabled() {
+                "保存済みの原稿から見出しを検索"
+            } else {
+                "Find a heading in the saved document"
+            };
+            let pick = ws.update_in(cx, |ws, win, cx| {
+                writing_picker::pick(ws, win, cx, title, labels)
+            })?;
+            let Ok(Some(index)) = pick.recv().await else {
+                return Ok(());
+            };
+            let (_, name, line) = rows.into_iter().nth(index).context("Missing heading")?;
             let item = ws
                 .update_in(cx, |ws, win, cx| {
                     ws.open_abs_path(name, Default::default(), win, cx)
@@ -187,6 +212,14 @@ fn run_editor_tool(
             })?;
             return Ok(());
         }
+        let text = match insert_dialog(kind, &path, &root).await {
+            Ok(text) if text.is_empty() => return Ok(()),
+            Ok(text) => text,
+            Err(err) => {
+                ws.update(cx, |ws, cx| ws.show_error(err, cx))?;
+                return Ok(());
+            }
+        };
         ws.update_in(cx, |ws, win, cx| {
             if let Some(ed) = editor.upgrade()
                 && source(&ed, cx).as_ref() == Some(&buffer)
@@ -527,6 +560,69 @@ fn writing_command(
     win: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    if mode == "writing" {
+        let ja = ui::vez_i18n::enabled();
+        let typst = ed.as_ref().is_some_and(|ed| source(ed, cx).is_some());
+        let (commands, labels) = writing_picker::tools(typst, ja);
+        let title = if ja {
+            "執筆ツール"
+        } else {
+            "Writing tools"
+        };
+        let pick = writing_picker::pick(ws, win, cx, title, labels);
+        cx.spawn_in(win, async move |ws, cx| {
+            if let Ok(Some(index)) = pick.recv().await
+                && let Some(&mode) = commands.get(index)
+            {
+                ws.update_in(cx, |ws, win, cx| writing_command(ws, ed, mode, win, cx))
+                    .ok();
+            }
+        })
+        .detach();
+        return;
+    }
+    if matches!(mode, "reader" | "reader-alternate" | "font-dir") {
+        let font = mode == "font-dir";
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: !font,
+            directories: font,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(win, async move |ws, cx| {
+            let result: Result<()> = async {
+                let Some(path) = prompt.await??.and_then(|list| list.into_iter().next()) else {
+                    return Ok(());
+                };
+                ensure!(path.is_absolute(), "Choose a local file or folder.");
+                if font {
+                    let dir = path.to_str().context("Invalid font directory")?.to_owned();
+                    ws.update(cx, |_, cx| {
+                        settings_ui::typst_features::add_font_directory(dir, cx)
+                    })?;
+                } else {
+                    ensure!(
+                        path.extension()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("pdf")),
+                        "Choose a PDF file."
+                    );
+                    ws.update_in(cx, |ws, win, cx| {
+                        let separate = cx
+                            .global::<Features>()
+                            .pdf_in_window(mode == "reader-alternate");
+                        ReadingTab::open(ws, path, separate, win, cx);
+                    })?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(err) = result {
+                ws.update(cx, |ws, cx| ws.show_error(err, cx)).ok();
+            }
+        })
+        .detach();
+        return;
+    }
     if mode == "arrange" {
         let result = (|| -> Result<()> {
             let preview = ws
@@ -618,7 +714,7 @@ fn run_writing(
     ];
     let mut discovery = None;
     let mut preferred = None;
-    let detached = matches!(mode, "new" | "reader" | "reader-alternate" | "font-dir");
+    let detached = mode == "new";
     let mut payload = Value::Null;
     let mut guard = None;
     let mut language_server = None;
@@ -665,18 +761,15 @@ fn run_writing(
         let version = buffer.read(cx).version();
         let dirty = buffer.read(cx).is_dirty();
         payload = json!({"file":path,"root":root,"dirty":dirty,"japanese":ui::vez_i18n::enabled()});
-        if matches!(
-            mode,
-            "doi-cite" | "doi-only" | "writing" | "cite" | "uncited"
-        ) {
+        if matches!(mode, "doi-cite" | "doi-only" | "cite" | "uncited") {
             payload["bibliographyStyle"] = json!(cx.global::<Features>().bibliography_style);
         }
-        if matches!(mode, "writing" | "research") {
+        if mode == "research" {
             for key in RESEARCH {
                 payload["research"][key] = json!(ui::vez_i18n::option(key));
             }
         }
-        if matches!(mode, "writing" | "chemistry" | "research") {
+        if matches!(mode, "chemistry" | "research") {
             payload["rdkit"] = json!(ui::vez_i18n::option("rdkit"));
             payload["chemistryFolder"] = json!(ui::vez_i18n::image_folder());
             payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
@@ -788,7 +881,7 @@ fn run_writing(
                 .collect();
             payload["dirtyFiles"] = json!(dirty_files);
         }
-        if matches!(mode, "export" | "present" | "writing") {
+        if matches!(mode, "export" | "present") {
             payload["compiler"] =
                 compiler_options(ws.project(), main.as_deref().unwrap_or(&path), cx);
         }
@@ -892,18 +985,12 @@ fn run_writing(
             };
             payload["compiler"] = options;
         }
-        let res = if mode.starts_with("tm-") {
-            tinymist_tool(mode, payload, language_server, cx).await
+        let res = if mode == "recovery" {
+            recover_draft(payload, &ws, cx).await
+        } else if mode.starts_with("tm-") {
+            tinymist_tool(mode, payload, language_server, &ws, cx).await
         } else {
-            writing_request(
-                if mode == "reader-alternate" {
-                    "reader"
-                } else {
-                    mode
-                },
-                payload,
-            )
-            .await
+            writing_request(mode, payload).await
         };
         let result: Result<()> = async {
             let reply = res?;
@@ -931,7 +1018,7 @@ fn run_writing(
             if reply.is_null() {
                 return anyhow::Ok(());
             }
-            if matches!(mode, "research" | "writing") && reply["research"].is_object() {
+            if mode == "research" && reply["research"].is_object() {
                 let changes = RESEARCH
                     .into_iter()
                     .filter_map(|key| reply["research"][key].as_bool().map(|v| (key, v)))
@@ -942,7 +1029,7 @@ fn run_writing(
                     })?;
                 }
             }
-            if matches!(mode, "chemistry" | "writing")
+            if mode == "chemistry"
                 && let Some(enabled) = reply["rdkit"].as_bool()
             {
                 ws.update(cx, |_, cx| {
@@ -971,9 +1058,7 @@ fn run_writing(
                     "Invalid PDF"
                 );
                 ws.update_in(cx, |ws, win, cx| {
-                    let separate = cx
-                        .global::<Features>()
-                        .pdf_in_window(mode == "reader-alternate");
+                    let separate = cx.global::<Features>().pdf_window;
                     ReadingTab::open(ws, file, separate, win, cx)
                 })?;
             } else if let Some(target) = reply["open"].as_str() {
@@ -1130,7 +1215,7 @@ fn tools_init(cx: &mut App) {
 }
 
 enum PrintedOutput {
-    Pdf(PathBuf, String, Option<Arc<saved_preview::Output>>),
+    Pdf(Arc<saved_preview::Output>, String),
     Page(Arc<saved_preview::Output>, u32, u32),
 }
 
@@ -1146,27 +1231,34 @@ impl PrintedOutput {
     ) -> Result<Self> {
         match mode {
             Mode::Page => {
-                let output = cache.get_or_insert_with(Default::default)
-                    .page(&preview_platform::tinymist()?, root, path, options, page, force).await?;
+                let output = cache
+                    .get_or_insert_with(Default::default)
+                    .page(
+                        &preview_platform::tinymist()?,
+                        root,
+                        path,
+                        options,
+                        page,
+                        force,
+                    )
+                    .await?;
                 let (number, total) = output.page.context("Missing page number")?;
                 Ok(Self::Page(output, number, total))
             }
-            Mode::Pdf => {
-                let output = saved_preview::pdf(&preview_platform::tinymist()?, root, path, options).await?;
-                Ok(Self::Pdf(output.path.clone(), String::new(), Some(output)))
-            }
-            Mode::Draft | Mode::Edit => {
-                // Draft rewrites images. Edit also checks the dependency
-                // fingerprint when mapping a PDF selection back to source.
-                let kind = if mode == Mode::Edit { "edit-pdf" } else { "draft" };
-                let result = run_configured(kind, path, root, force, options).await?;
-                let (file, stamp): (PathBuf, String) = if mode == Mode::Edit {
-                    serde_json::from_str(&result)?
-                } else {
-                    (PathBuf::from(result.trim()), String::new())
+            Mode::Pdf | Mode::Draft | Mode::Edit => {
+                let binary = preview_platform::tinymist()?;
+                let (file, stamp) = match mode {
+                    Mode::Edit => document_files::editable(&binary, root, path, options).await?,
+                    Mode::Draft => (
+                        document_files::draft(&binary, root, path, options).await?,
+                        String::new(),
+                    ),
+                    _ => (
+                        saved_preview::pdf(&binary, root, path, options).await?,
+                        String::new(),
+                    ),
                 };
-                ensure!(file.is_absolute() && file.extension().is_some_and(|t| t == "pdf"), "Invalid PDF output");
-                Ok(Self::Pdf(file, stamp, None))
+                Ok(Self::Pdf(file, stamp))
             }
             Mode::Live => anyhow::bail!("Live preview uses the language server"),
         }
@@ -1236,7 +1328,13 @@ impl Preview {
                 .ok();
         }
     }
-    fn mount_page(&mut self, file: Arc<saved_preview::Output>, index: u32, total: u32, cx: &mut Context<Self>) {
+    fn mount_page(
+        &mut self,
+        file: Arc<saved_preview::Output>,
+        index: u32,
+        total: u32,
+        cx: &mut Context<Self>,
+    ) {
         self.page = index;
         self.pages = total;
         let page = cx.new(|_| PrintedPage(file));
@@ -1525,7 +1623,11 @@ impl Preview {
                 );
             }
             if mode == Mode::Live {
-                row = row.child(follow_button(cx.weak_entity(), self.follow, self.preferences.always_follow));
+                row = row.child(follow_button(
+                    cx.weak_entity(),
+                    self.follow,
+                    self.preferences.always_follow,
+                ));
             }
             row = row.child(
                 IconButton::new("find", IconName::MagnifyingGlass)
@@ -1901,14 +2003,13 @@ impl Preview {
         };
         let mode = self.mode;
         let page = self.page;
-        let mut cache = self.page_cache.take();
+        let mut cache = self.page_cache.take().filter(|_| mode == Mode::Page);
         self.pdf_note = Some("Compiling saved files…".into());
         let owner = Window::window_handle(win);
         let options = compiler_options(&self.project, &path, cx);
         let job = cx.background_executor().spawn(async move {
-            let result = PrintedOutput::render(
-                mode, &path, &root, &options, force, page, &mut cache,
-            ).await;
+            let result =
+                PrintedOutput::render(mode, &path, &root, &options, force, page, &mut cache).await;
             (path, root, result, cache)
         });
         self.pdf_job = Some(cx.spawn_in(win, async move |this, cx| {
@@ -1935,7 +2036,8 @@ impl Preview {
                         p.pdf_note =
                             Some("Low RAM · save to update · Live restores Tinymist".into());
                     }
-                    Ok(PrintedOutput::Pdf(file, stamp, artifact)) => {
+                    Ok(PrintedOutput::Pdf(artifact, stamp)) => {
+                        let file = artifact.path.clone();
                         p.failed = false;
                         let (tx, rx) = smol::channel::bounded(2);
                         let origin = (cx.weak_entity(), owner);
@@ -1949,7 +2051,8 @@ impl Preview {
                                 Some(origin),
                                 (mode == Mode::Edit).then_some(tx),
                                 cx,
-                            ).with_output(artifact)
+                            )
+                            .with_output(artifact)
                         });
                         if let Some(pos) = p.position(cx) {
                             view.update(cx, |v, _| v.restore(pos));
@@ -2041,12 +2144,12 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
                 break;
             };
             if let Some(text) = text {
-                let mut data = json!({"file":file});
+                let path = file.clone();
                 let result = cx
                     .background_executor()
                     .spawn(async move {
-                        data["text"] = Value::String(text.to_string());
-                        writing_request("snapshot", data).await
+                        let dir = writing_files::history_dir(&writing_data()?, &path);
+                        writing_files::save(&dir, &text.to_string())
                     })
                     .await;
                 match result {
@@ -2060,4 +2163,124 @@ fn draft_timer(enabled: bool, buffer: Entity<Buffer>, path: PathBuf, cx: &mut Co
         }
     });
     cx.global_mut::<DraftTimers>().0.insert(path, task);
+}
+
+fn writing_data() -> Result<PathBuf> {
+    #[cfg(windows)]
+    let data =
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Missing user data directory")?)
+            .join("ZedTypst");
+    #[cfg(not(windows))]
+    let data = paths::data_dir().join("vez");
+    Ok(data)
+}
+
+async fn recover_draft(
+    mut data: Value,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+) -> Result<Value> {
+    let ja = ui::vez_i18n::enabled();
+    let file = PathBuf::from(data["file"].as_str().context("Missing document")?);
+    let Value::String(text) = data["text"].take() else {
+        anyhow::bail!("Missing text")
+    };
+    let dir = writing_files::history_dir(&writing_data()?, &file);
+    let folder = dir.clone();
+    let (paths, labels) = cx
+        .background_spawn(async move {
+            let paths = writing_files::drafts(&folder)?;
+            let mut labels: Vec<String> = if ja {
+                [
+                    "下書きを保存",
+                    "保存済みの原稿と比較",
+                    "このセッション中は60秒ごとに下書きを保存",
+                    "下書きの自動保存を停止",
+                ]
+            } else {
+                [
+                    "Save a local draft",
+                    "Compare with the saved file",
+                    "Save a draft every 60 seconds for this session",
+                    "Stop saving drafts automatically",
+                ]
+            }
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            for (i, path) in paths.iter().enumerate() {
+                let time: chrono::DateTime<chrono::Utc> = path.metadata()?.modified()?.into();
+                labels.push(format!(
+                    "{}  {} UTC  #{}",
+                    if ja { "復元" } else { "Restore" },
+                    time.format("%Y-%m-%d %H:%M:%S"),
+                    i + 1
+                ));
+            }
+            anyhow::Ok((paths, labels))
+        })
+        .await?;
+    let title = if ja {
+        "このPCの下書き"
+    } else {
+        "Local drafts"
+    };
+    let answer = ws.update_in(cx, |ws, win, cx| {
+        writing_picker::pick(ws, win, cx, title, labels)
+    })?;
+    let Ok(Some(index)) = answer.recv().await else {
+        return Ok(Value::Null);
+    };
+    match index {
+        0 | 2 => {
+            cx.background_spawn(async move { writing_files::save(&dir, &text) })
+                .await?;
+            return Ok(if index == 0 {
+                Value::Null
+            } else {
+                json!({"autosave":true})
+            });
+        }
+        3 => return Ok(json!({"autosave":false})),
+        _ => {}
+    }
+    let next = if index == 1 {
+        file
+    } else {
+        paths[index - 4].clone()
+    };
+    let (current, next, changes) = cx
+        .background_spawn(async move {
+            let other = writing_files::read(&next)?;
+            let changes = (text != other).then(|| writing_files::diff(&text, &other, ja));
+            anyhow::Ok((text, other, changes))
+        })
+        .await?;
+    let Some(changes) = changes else {
+        cx.update(|win, cx| {
+            drop(win.prompt(
+                gpui::PromptLevel::Info,
+                if ja {
+                    "原稿に差分はありません。"
+                } else {
+                    "No differences."
+                },
+                None,
+                &["OK"],
+                cx,
+            ));
+        })?;
+        return Ok(Value::Null);
+    };
+    let (confirm, decision) = smol::channel::bounded(1);
+    report_window("draft", changes, Some(confirm), cx).await?;
+    if decision.recv().await.is_err() {
+        return Ok(Value::Null);
+    }
+    let end = current.len();
+    cx.background_spawn(async move { writing_files::save(&dir, &current) })
+        .await?;
+    let mut reply = json!({"start":0,"end":end});
+    reply["text"] = Value::String(next);
+    Ok(reply)
 }

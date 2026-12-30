@@ -180,11 +180,11 @@ namespace TypstTools {
             Assert(rejected,"manual table edits");
             var sample=Path.Combine(root,"generated.typ");
             Writing.Create(sample,revised+"\n\n"+String.Join("\n\n",new[]{@"\frac{a}{b}",@"\sqrt{x^2+y^2}",@"\int_0^1 x^2 \, dx"}.Select(t=>"$ "+Formula.Convert(t)+" $")));
-            Assert(File.Exists(Manuscript.Compile(sample,root,false,true)),"table and math compilation");
+            Assert(File.Exists(Manuscript.Compile(sample,root,true)),"table and math compilation");
             TestFigures(root,sample);
             foreach(var kind in new[]{"実験レポート","卒業論文","Lab report","Report","Thesis","Slides"}){
                 string draft=Path.Combine(root,kind+".typ");Writing.Create(draft,Documents.Template(kind));
-                Assert(File.Exists(Manuscript.Compile(draft,root,false,true)),"template "+kind);
+                Assert(File.Exists(Manuscript.Compile(draft,root,true)),"template "+kind);
             }
             foreach(var kind in new[]{"png","svg"}){
                 string dir=Path.Combine(root,kind);
@@ -193,13 +193,13 @@ namespace TypstTools {
             }
             var geometry=Path.Combine(root,"layout-test.typ");
             Writing.Create(geometry,"= A useful heading\n#place(top+left,dy:25pt)[First line]\n#place(top+left,dy:30pt)[Two lines overlap]\n#pagebreak()\n= Another page\nA regular paragraph.");
-            string proof=Manuscript.Compile(geometry,root,false,true);
+            string proof=Manuscript.Compile(geometry,root,true);
             string param=Path.Combine(root,"compiler-input.typ");
             Writing.Create(param,"#sys.inputs.at(\"project\")");
             Compilation.Current=new Compilation{inputs=new Dictionary<string,string>{{"project","A"}}};
-            var firstPdf=Manuscript.Compile(param,root,false,false);
+            var firstPdf=Manuscript.Compile(param,root,false);
             Compilation.Current=new Compilation{inputs=new Dictionary<string,string>{{"project","B"}}};
-            var secondPdf=Manuscript.Compile(param,root,false,false);
+            var secondPdf=Manuscript.Compile(param,root,false);
             Assert(firstPdf!=secondPdf&&File.Exists(firstPdf)&&File.Exists(secondPdf),"project inputs participate in cache key");
             Compilation.Current=null;
             var marked=Path.Combine(root,"copy-annotated.pdf");
@@ -208,9 +208,6 @@ namespace TypstTools {
             var marks=new[]{new NativePdf.Mark{page=0,from=0,to=4,note="Review 日本語"},new NativePdf.Mark{page=1,from=2,to=7,note=""}};
             NativePdf.Annotate(proof,marked,NativePdf.Stamp(proof),owner,marks,new int[0],false);
             Assert(sourceBytes.SequenceEqual(File.ReadAllBytes(proof)),"source intact");
-            var snapInput=new Writing{rows=new object[]{new Dictionary<string,object>{{"data",Convert.ToBase64String(sourceBytes)},{"path","obsolete.pdf"}}}};
-            var snap=Writing.Json.Deserialize<Dictionary<string,string>>(Tinymist.Snapshot(snapInput));
-            Assert(File.ReadAllBytes(snap["pdf"]).SequenceEqual(sourceBytes),"preview uses in-memory bytes");
             bool blockedOutput=false;
             try{NativePdf.Annotate(proof,proof,NativePdf.Stamp(proof),owner,marks,new int[0],true);}catch(InvalidDataException){blockedOutput=true;}
             Assert(blockedOutput&&File.ReadAllBytes(proof).SequenceEqual(sourceBytes),"generated original protected");
@@ -254,9 +251,6 @@ namespace TypstTools {
             var repeated="first value, next value";
             var anchored=new Remark{quote="value",at=6,document=Program.Hash(repeated),context=Remark.ContextAt(repeated,6,5)};
             Assert(anchored.Locate(repeated)==6&&anchored.Locate("next value")<0,"review does not switch occurrences");
-            History.Save(file,"one");History.Save(file,"one");
-            Assert(Directory.GetFiles(History.DirectoryFor(file)).Length==1,"deduplicate draft");
-            Assert(History.Diff("x\nold","x\nnew").Contains("+ new"),"draft compare");
             w.text="[[second]] [[absent]]";w.file=Path.Combine(root,"first.md");
             Writing.Create(w.file,w.text);Writing.Create(Path.Combine(root,"second.md"),"[[first]]");
             var links=Notes.Links(w);
@@ -283,7 +277,6 @@ namespace TypstTools {
                     byte[] data=ImageForm.Encode(bitmap,320,jpeg,80);
                     var copy=Path.Combine(root,jpeg?"photo.jpg":"photo.png");
                     File.WriteAllBytes(copy,data);
-                    Assert(Manuscript.Aspect(copy)==0.5,"Header dimensions");
                     using(var stream=new MemoryStream(data))
                     using(var scaled=Image.FromStream(stream))Assert(scaled.Width==320&&scaled.Height==160,"Image scaling");
                 }
@@ -294,34 +287,18 @@ namespace TypstTools {
             File.WriteAllText(chapter,source,Program.Utf8);
             var headings=new Manuscript(file,root,Manuscript.Purpose.Outline).Headings;
             Assert(headings.Count==2&&headings[1].FileName==chapter&&headings[1].Line==0,"Included chapter");
-            var doc=new Manuscript(file,root,Manuscript.Purpose.Draft);
-            Assert(doc.Headings.Count==0&&new Manuscript(file,root).Headings.Count==0,"Unneeded outline scan");
-            var placeholder=doc.Rewrite(chapter,source);
-            Assert(placeholder.Contains("size.width")&&!placeholder.Contains("#image("),"Image placeholder");
-            string literal="// #image(\"sample.png\")\n#let v=\"image(x)\"\n";
-            Assert(doc.Rewrite(chapter,literal)==literal,"Literal text");
-            var diagram=doc.Rewrite(chapter,"#cetz.canvas({let p=(1,2)})\n#fletcher.diagram(node((0,0)))");
-            Assert(!diagram.Contains("node(")&&!diagram.Contains("let p="),"Figure placeholders");
-            var pdf=Manuscript.Compile(file,root,false,false);
+            var pdf=Manuscript.Compile(file,root,false);
             Assert(File.Exists(pdf)&&File.ReadAllBytes(pdf).Take(4).SequenceEqual(new byte[]{37,80,68,70}),"PDF");
-            Assert(Manuscript.Compile(file,root,false,false)==pdf,"Cache miss");
+            Assert(Manuscript.Compile(file,root,false)==pdf,"Cache miss");
             ButtonTests.Run(root,pdf,image);
             WritingCases(root,file,pdf);
-            var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
-            var edit=serializer.Deserialize<string[]>(Manuscript.EditablePdf(file,root,false));
-            var saved=new Manuscript(file,root).SourceIndex();
-            Assert(edit[0]==pdf && saved.Contains(edit[1]) && saved.Contains(Path.GetFileName(chapter)),"Editable PDF source index");
-            var draft=Manuscript.Compile(file,root,true,false);
-            Assert(File.Exists(draft)&&draft!=pdf,"Draft output");
-            Assert(!Directory.GetDirectories(Program.Cache,"draft-*").Any(),"Draft cleanup");
             Assert(File.ReadAllText(file)==main&&File.ReadAllText(chapter)==source,"Original changed");
             File.AppendAllText(chapter,"\nChanged\n");
-            Assert(!new Manuscript(file,root).SourceIndex().Contains(edit[1]),"Stale editable PDF");
-            Assert(Manuscript.Compile(file,root,false,false)!=pdf,"Stale chapter");
+            Assert(Manuscript.Compile(file,root,false)!=pdf,"Stale chapter");
             File.AppendAllText(chapter,"\n#panic(\"invalid\")\n");
-            bool failed=false;try{Manuscript.Compile(file,root,false,false);}catch(InvalidDataException){failed=true;}
+            bool failed=false;try{Manuscript.Compile(file,root,false);}catch(InvalidDataException){failed=true;}
             Assert(failed&&File.Exists(pdf),"Retain last successful PDF");
-            Console.WriteLine("PASS tables, escaping, PNG/JPEG scaling, outline, PDF, draft, cache, error retention");
+            Console.WriteLine("PASS tables, escaping, PNG/JPEG scaling, outline, PDF, cache, error retention");
         }
     }
 }

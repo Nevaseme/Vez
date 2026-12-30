@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "Apply.ps1"
+      - "builder/core.py"
       - "builder/Runtime.ps1"
       - "tests/portable/**"
       - ".github/workflows/portable.yml"
@@ -23,7 +25,11 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os != 'Windows'
-        run: cargo test --locked --manifest-path tests/portable/Cargo.toml
+        run: |
+          python3 tests/portable/tinymist.py
+          export VEZ_TEST_TINYMIST="$RUNNER_TEMP/tinymist"
+          "$VEZ_TEST_TINYMIST" --version
+          cargo test --locked --manifest-path tests/portable/Cargo.toml -- --include-ignored
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -31,3 +37,53 @@ jobs:
           Get-Tinymist $env:RUNNER_TEMP
           $env:VEZ_TEST_TINYMIST = Join-Path $env:RUNNER_TEMP 'tinymist.exe'
           cargo test --locked --manifest-path tests/portable/Cargo.toml -- --include-ignored
+  linux-editor:
+    name: Linux editor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    concurrency:
+      group: linux-editor-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out stable Zed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=$(gh api repos/zed-industries/zed/releases/latest --jq 'select(.draft==false and .prerelease==false) | .tag_name')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(gh api "repos/zed-industries/zed/commits/$tag" --jq .sha)
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          git clone --quiet --depth 1 --single-branch --branch "$tag" https://github.com/zed-industries/zed.git .build/zed
+          test "$(git -C .build/zed rev-parse HEAD)" = "$commit"
+          echo "ZED_COMMIT_SHA=$commit" >> "$GITHUB_ENV"
+      - name: Apply the editor changes
+        shell: pwsh
+        run: ./Apply.ps1 -Source .build/zed
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libfontconfig-dev libgit2-dev libglib2.0-dev libssl-dev \
+            libva-dev libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
+            libzstd-dev libsqlite3-dev libstdc++-14-dev clang lld cmake gettext-base elfutils
+      - name: Compile and link Vez and the PDF worker
+        working-directory: .build/zed
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          CARGO_NET_RETRY: "5"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          RUSTFLAGS: "--cfg tokio_unstable -C symbol-mangling-version=v0 -C link-arg=-fuse-ld=lld"
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo build --release -j 3 -p zed --bin zed -p cli --bin cli --bin vez-pdf
+          test -x target/release/vez-pdf
+          test -x target/release/cli
+          timeout 30s target/release/zed --version

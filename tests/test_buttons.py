@@ -25,7 +25,8 @@ SITES = {
         "check-library inspect-again dismiss-inspector typst-location empty-page "
         "key find-entry reference-kind reference-uses reference-insert label"
     ),
-    "tinymist_tools.rs": "vez-document-status",
+    "writing_picker.rs": "input-cancel input-ok",
+    "tinymist_tools.rs": "vez-document-status restore-draft",
     "toolbar.rs.inc": "typst-preview",
     "typst_features.rs": (
         'id vez-edit-settings vez-ui-ja pdf-window ElementId::from(feature.marker()) '
@@ -128,8 +129,8 @@ class Buttons(unittest.TestCase):
             forms += re.findall(r"\bclass\s+(\w+)\s*:\s*(?:ToolForm|Form)\b",
                                 path.read_text(encoding="utf8"))
         self.assertCountEqual(forms, (
-            "ToolForm FileList TableForm ImageForm OutlineForm PdfNavigation Library "
-            "Notes Reader Review Compare Fonts Picker ChemistryForm RdkitForm ResearchForm"
+            "ToolForm FileList TableForm ImageForm PdfNavigation Library "
+            "Notes Reader Review Fonts Picker ChemistryForm RdkitForm ResearchForm"
         ).split())
 
     def test_incomplete_coverage_fails(self):

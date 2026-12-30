@@ -10,12 +10,20 @@ mod compiler;
 mod preview_root;
 #[path = "../../src/saved_preview.rs"]
 mod saved_preview;
+#[path = "../../src/document_files.rs"]
+mod document_files;
+#[path = "../../src/writing_files.rs"]
+mod writing_files;
 #[path = "../../src/compile_report.rs"]
 mod compile_report;
 #[path = "../../src/document_report.rs"]
 mod document_report;
 #[path = "../../src/pdf_export.rs"]
 mod pdf_export;
+#[path = "../../src/pdf_source.rs"]
+mod pdf_source;
+#[path = "../../src/figures.rs"]
+mod figures;
 #[path = "../../src/preview_options.rs"]
 mod preview_options;
 #[path = "../../src/preview_platform.rs"]

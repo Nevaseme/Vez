@@ -168,20 +168,24 @@ impl PdfSession {
             self.current(p, cx)?;
             p.workspace.upgrade().context("Workspace closed")
         })??;
-        let index = run_configured("pdf-sources", &self.path, &self.root, false, &Value::Null).await?;
-        let (stamp, files): (String, Vec<PathBuf>) = serde_json::from_str(&index)?;
-        ensure!(
-            stamp == self.stamp,
-            "原稿が変更されています。Refresh を押してください。"
-        );
+        let root = self.root.clone();
+        let path = self.path.clone();
+        let stamp = self.stamp.clone();
+        // Verify and map the very same bytes, even if another application is saving.
+        let sources = cx
+            .background_spawn(async move { document_files::verified(&root, &path, &stamp) })
+            .await?;
         // Tinymist sees unsaved chapters. Their layout can move the point
         // onto a different copy of the same text in the saved PDF.
         let dirty = ws.update(cx, |ws, cx| {
-            ws.items_of_type::<Editor>(cx)
-                .filter_map(|e| source(&e, cx))
+            ws.project()
+                .read(cx)
+                .opened_buffers(cx)
+                .into_iter()
                 .any(|buffer| {
                     buffer.read(cx).is_dirty()
-                        && path_of(&buffer, cx).is_some_and(|p| files.contains(&p))
+                        && path_of(&buffer, cx)
+                            .is_some_and(|p| sources.iter().any(|(file, _)| *file == p))
                 })
         });
         ensure!(
@@ -189,27 +193,8 @@ impl PdfSession {
             "Save all chapters and refresh the PDF before editing."
         );
         let replacement = new.clone();
-        let root = self.root.clone();
         let (result, location) = cx
             .background_spawn(async move {
-                let mut sources = Vec::new();
-                let mut bytes = 0u64;
-                for file in files {
-                    ensure!(
-                        file.starts_with(&root)
-                            && file
-                                .extension()
-                                .is_some_and(|e| e.eq_ignore_ascii_case("typ")),
-                        "Unexpected PDF source"
-                    );
-                    bytes += std::fs::metadata(&file)?.len();
-                    ensure!(bytes <= 32 * 1024 * 1024, "原稿が大きすぎます。");
-                    let raw = std::fs::read_to_string(&file)?;
-                    sources.push((
-                        file,
-                        raw.trim_start_matches('\u{feff}').replace("\r\n", "\n"),
-                    ));
-                }
                 let location = anchor.as_ref().and_then(|a| {
                     let (_, raw) = sources.iter().find(|(file, _)| file == &a.file)?;
                     Some((a.file.clone(), pdf_source::call_row(raw, a.row, &old)?))
@@ -237,9 +222,9 @@ impl PdfSession {
                         replacement.as_deref(),
                     )
                 })();
-                anyhow::Ok((result, location))
+                (result, location)
             })
-            .await?;
+            .await;
         *navigate = location;
         let target = result?;
         let file = target.file.clone();

@@ -132,8 +132,6 @@ namespace TypstTools {
                 Check(f.Result.Contains("inline.png"),"Insert image");
             }
             using(var f=new ImageForm(w.file,w.root)){OpenFileDialog.Next="";Open(f);Cancel(f);}
-            using(var f=new OutlineForm(w.file,w.root)){Open(f);Press(f,"見出しへ移動");Check(f.Result.Contains("paper.typ"),"Outline");}
-            using(var f=new OutlineForm(w.file,w.root)){Open(f);Cancel(f);}
         }
         internal static void Run(string root,string pdf,string image){
             // Pump a real WinForms loop. DoEvents alone uninstalls the UI
@@ -156,10 +154,10 @@ namespace TypstTools {
             if(failure!=null)throw new Exception("Tool controls",failure);
         }
         static void CheckResearch(Writing w){
-            Action<Func<bool>> wait=ok=>{
+            Action<string,Func<bool>> wait=(step,ok)=>{
                 var timer=Stopwatch.StartNew();
                 while(!ok()&&timer.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
-                Check(ok(),"Research operation did not complete");
+                Check(ok(),"Research operation did not complete: "+step);
             };
             string csv=Path.Combine(w.root,"test-research.csv");
             File.WriteAllText(csv,"x,y\n0,1\n1,3\n2,5\n");
@@ -185,9 +183,9 @@ namespace TypstTools {
                     }
                     f.Tool.SelectedIndex=2;
                     Press(f,ja?"追加…":"Install…");
-                    wait(()=>All<Button>(f).Single(b=>b.Text==run).Enabled);
+                    wait(ja?"Install (ja)":"Install",()=>All<Button>(f).Single(b=>b.Text==run).Enabled);
                     Press(f,run);
-                    wait(()=>All<Button>(f).Single(b=>b.Text==formula).Enabled);
+                    wait(formula,()=>All<Button>(f).Single(b=>b.Text==formula).Enabled);
                     Press(f,formula);
                     Check(f.Result.Contains("2 x"),"Insert calculation");
                 }
@@ -199,7 +197,7 @@ namespace TypstTools {
                         OpenFileDialog.Next=csv;Press(f,browse);
                         Check(All<TextBox>(f).Any(b=>b.Text.StartsWith("x,y\r\n")),"Imported row breaks");
                         if(action==table)f.Tool.SelectedIndex=1;
-                        Press(f,run);wait(()=>All<Button>(f).Single(b=>b.Text==action).Enabled);
+                        Press(f,run);wait(action,()=>All<Button>(f).Single(b=>b.Text==action).Enabled);
                         Press(f,action);
                         Check(f.Result.Contains(action==table?"#table":"#image"),"Research insert");
                     }
@@ -208,7 +206,7 @@ namespace TypstTools {
                     Open(f);var on=All<CheckBox>(f).Single();on.Checked=false;
                     Check(installed&&!All<Button>(f).Single(b=>b.Text==run).Enabled,"Off keeps libraries");
                     on.Checked=true;Press(f,ja?"ファイルを削除…":"Remove files…");
-                    wait(()=>!on.Checked&&on.Enabled);
+                    wait("Remove",()=>!on.Checked&&on.Enabled);
                     Check(!installed,"Research files removed");
                     Press(f,close);
                 }
@@ -317,8 +315,6 @@ namespace TypstTools {
             w.families=new object[]{new Dictionary<string,object>{{"name","Arial"}}};
             using(var f=Nested(typeof(Tinymist),"Fonts",w)){Open(f);Press(f,"Insert font name");Check(f.Result.Contains("Arial"),"Insert font");}
             using(var f=Nested(typeof(Tinymist),"Fonts",w)){Open(f);Cancel(f);}
-            using(var f=Nested(typeof(History),"Compare","- old\n+ new")){Open(f);Press(f,"Restore to editor");Check(f.Result=="restore","Restore");}
-            using(var f=Nested(typeof(History),"Compare","- old")){Open(f);Cancel(f);}
             using(var f=Nested(typeof(Documents),"FileList",w)){
                 Open(f);var target=Path.Combine(w.root,"paper.zip");SaveFileDialog.Next=target;
                 Press(f,"Select all","Save ZIP…");Check(File.Exists(target),"Save ZIP");

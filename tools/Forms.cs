@@ -333,31 +333,4 @@ namespace TypstTools {
             }
         }
     }
-
-    internal sealed class OutlineForm:ToolForm {
-        readonly ListBox list=new ListBox{Dock=DockStyle.Fill,BorderStyle=BorderStyle.FixedSingle,HorizontalScrollbar=true,IntegralHeight=false};
-        readonly TextBox filter=new TextBox{Width=320};
-        readonly List<Heading> items;
-        public OutlineForm(string file,string root):base("原稿の見出し"){
-            items=new Manuscript(file,root,Manuscript.Purpose.Outline).Headings;
-            TopBar.Controls.Add(Caption("検索"));TopBar.Controls.Add(filter);Body.Controls.Add(list);
-            Add(Footer,"見出しへ移動",Go,true);
-            filter.TextChanged+=(o,e)=>Filter();
-            filter.KeyDown+=(o,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Safe(Go);}};
-            list.DoubleClick+=(o,e)=>Safe(Go);
-            list.KeyDown+=(o,e)=>{if(e.KeyCode==Keys.Enter)Safe(Go);};
-            Filter();Shown+=(o,e)=>filter.Focus();
-        }
-        void Filter(){
-            list.BeginUpdate();list.Items.Clear();
-            foreach(var item in items)if(item.ToString().IndexOf(filter.Text,StringComparison.OrdinalIgnoreCase)>=0)list.Items.Add(item);
-            list.EndUpdate();
-            if(list.Items.Count>0)list.SelectedIndex=0;
-            Status.Text="保存済みの原稿　"+list.Items.Count+" 件";
-        }
-        void Go(){
-            var item=list.SelectedItem as Heading;
-            if(item!=null)Done(new JavaScriptSerializer().Serialize(new object[]{item.FileName,item.Line}));
-        }
-    }
 }
