@@ -388,7 +388,7 @@ impl Library {
             .trim_end_matches('.')
             .into()
     }
-    pub fn pdf(&self, bib: &Path, key: &str) -> Result<PathBuf> {
+    fn pdf_path(&self, bib: &Path, key: &str) -> Result<PathBuf> {
         ensure!(
             !key.is_empty()
                 && key.len() <= 150
@@ -397,7 +397,51 @@ impl Library {
                     .all(|c| c.is_alphanumeric() || "._-".contains(c)),
             "Invalid PDF name"
         );
-        let path = bib.with_file_name(format!("{key}.pdf"));
+        let parent = bib.parent().context("Missing bibliography folder")?;
+        ensure!(
+            preview_root::plain(&self.root, parent) && parent.is_dir(),
+            "Invalid bibliography folder"
+        );
+        Ok(bib.with_file_name(format!("{key}.pdf")))
+    }
+
+    pub fn attach(&self, bib: &Path, key: &str, source: &Path) -> Result<PathBuf> {
+        use std::io::{Read, Write};
+        const LIMIT: u64 = 512 << 20;
+        let target = self.pdf_path(bib, key)?;
+        ensure!(
+            source.is_absolute()
+                && source
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                && source.symlink_metadata()?.is_file(),
+            "Select a local PDF."
+        );
+        let mut input = std::fs::File::open(source)?;
+        let len = input.metadata()?.len();
+        ensure!((6..=LIMIT).contains(&len), "Select a PDF up to 512 MiB.");
+        let mut magic = [0u8; 5];
+        input.read_exact(&mut magic)?;
+        ensure!(&magic == b"%PDF-", "Invalid PDF");
+        let mut output = std::fs::File::create_new(&target)?;
+        let write = (|| -> Result<()> {
+            output.write_all(&magic)?;
+            ensure!(
+                std::io::copy(&mut input.take(len - 4), &mut output)? == len - 5,
+                "The PDF changed during import"
+            );
+            output.flush()?;
+            Ok(())
+        })();
+        if let Err(e) = write {
+            drop(output);
+            let _ = std::fs::remove_file(&target);
+            return Err(e);
+        }
+        Ok(target)
+    }
+    pub fn pdf(&self, bib: &Path, key: &str) -> Result<PathBuf> {
+        let path = self.pdf_path(bib, key)?;
         ensure!(
             preview_root::plain(&self.root, &path) && path.is_file(),
             "No PDF is attached."
@@ -589,6 +633,12 @@ mod tests {
         assert_eq!(edit["text"], "@A @B");
         assert_eq!(edit["start"], "本文😀 ".len());
         assert!(lib.pdf(&bib, "../../other").is_err());
+        let source = bib.with_file_name("paper.pdf");
+        std::fs::write(&source, b"wrong PDF")?;
+        assert!(lib.attach(&bib, "A", &source).is_err());
+        std::fs::write(&source, b"%PDF-1.5")?;
+        assert_eq!(lib.attach(&bib, "A", &source)?, lib.pdf(&bib, "A")?);
+        assert!(lib.attach(&bib, "A", &source).is_err());
         Ok(())
     }
     #[test]

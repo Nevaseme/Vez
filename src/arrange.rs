@@ -36,7 +36,7 @@ pub(super) fn layout_text(en: &'static str, ja: &'static str) -> &'static str {
 }
 
 async fn measure_figures(
-    mut options: Value,
+    options: Value,
     text: String,
     selection: std::ops::Range<usize>,
 ) -> Result<Vec<FigureFrame>> {
@@ -56,9 +56,14 @@ async fn measure_figures(
         )
     );
     ensure!(ranges.len() <= 4096, "Too many figures");
-    options["text"] = Value::String(marked);
-    options["layoutToken"] = Value::String(token);
-    let data: Vec<[f32; 8]> = serde_json::from_value(writing_request("arrange", options).await?)?;
+    let data = saved_preview::figure_frames(
+        &preview_platform::tinymist()?,
+        &preview_platform::helper("vez-pdf")?,
+        &options,
+        marked,
+        &token,
+    )
+    .await?;
     let mut frames = Vec::new();
     for [i, page, x, y, r, b, w, h] in data {
         let Some(&[a, end]) = ranges.get(i as usize) else {

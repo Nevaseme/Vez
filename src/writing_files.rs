@@ -11,6 +11,24 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub(super) fn create(dest: &Path, extensions: &[&str], bytes: &[u8]) -> Result<()> {
+    ensure!(
+        dest.is_absolute()
+            && dest
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))),
+        "Select a new {} file",
+        extensions.join(" / ")
+    );
+    let mut f = File::create_new(dest)?;
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.flush()) {
+        drop(f);
+        let _ = fs::remove_file(dest);
+        return Err(e.into());
+    }
+    Ok(())
+}
 pub(super) fn history_dir(data: &Path, source: &Path) -> PathBuf {
     // Preserve the previous Windows directory naming scheme.
     let name = source.to_string_lossy();
@@ -171,6 +189,15 @@ pub(super) fn snapshot(data: &Path, encoded: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exports_never_replace_a_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("table.typ");
+        create(&path, &["typ"], b"first")?;
+        assert!(create(&path, &["typ"], b"second").is_err());
+        assert_eq!(fs::read(path)?, b"first");
+        Ok(())
+    }
     #[test]
     fn compatible_history_and_retention() -> Result<()> {
         let d = tempfile::tempdir()?;

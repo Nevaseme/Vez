@@ -1,0 +1,39 @@
+diff --git a/assets/keymaps/default-linux.json b/assets/keymaps/default-linux.json
+index db71a221f6f055395d51e374da049e131aaa140c..5e2a146fc58a4bbb26134c0ae0c4c11a0b630292 100644
+--- a/assets/keymaps/default-linux.json
++++ b/assets/keymaps/default-linux.json
+@@ -1735,4 +1735,8 @@
+       "escape": "tabular_data::ClearSelection",
+     },
+   },
++  {"context":"Workspace","bindings":{"ctrl-alt-o":"vez::OpenPdfAlternate"}},
++  {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
++  {"context":"Editor && extension == typ","bindings":{"ctrl-alt-v":"vez::PasteFigure","ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
++  {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"ctrl-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
+ ]
+diff --git a/assets/keymaps/default-macos.json b/assets/keymaps/default-macos.json
+index ef674f0c47abb592a822c34ba539b01870d985d9..f237de1ca41701cc136fe62b48fdf056644f6f88 100644
+--- a/assets/keymaps/default-macos.json
++++ b/assets/keymaps/default-macos.json
+@@ -1826,4 +1826,8 @@
+       "escape": "tabular_data::ClearSelection",
+     },
+   },
++  {"context":"Workspace","bindings":{"cmd-alt-o":"vez::OpenPdfAlternate"}},
++  {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
++  {"context":"Editor && extension == typ","bindings":{"cmd-alt-v":"vez::PasteFigure","cmd-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
++  {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"cmd-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
+ ]
+diff --git a/assets/keymaps/default-windows.json b/assets/keymaps/default-windows.json
+index 95c208c75ebdc14b4116b4cd3626155ca0c88be9..e18c2b46902869b669fb70619afcddb5cfa3894a 100644
+--- a/assets/keymaps/default-windows.json
++++ b/assets/keymaps/default-windows.json
+@@ -1750,4 +1750,8 @@
+       "escape": "tabular_data::ClearSelection",
+     },
+   },
++  {"context":"Workspace","bindings":{"ctrl-alt-o":"vez::OpenPdfAlternate"}},
++  {"context":"Editor && (extension == tex || extension == qmd)","bindings":{"f8":"vez::PreviewSavedDocument"}},
++  {"context":"Editor && extension == typ","bindings":{"ctrl-alt-v":"vez::PasteFigure","ctrl-k v":"typst::OpenPreviewToTheSide","f8":"typst::OpenPreviewToTheSide"}},
++  {"context":"Editor && (extension == md || extension == markdown || extension == mdwn || extension == mdc || extension == mdx)","bindings":{"ctrl-k v":"markdown::OpenPreviewToTheSide","f8":"markdown::OpenPreviewToTheSide"}}
+ ]

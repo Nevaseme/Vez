@@ -152,6 +152,22 @@ impl ReadingTab {
             }
         });
     }
+    #[cfg(unix)]
+    pub(super) fn temporary<T: 'static>(
+        ws: &mut Workspace,
+        path: PathBuf,
+        guard: T,
+        win: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        Self::open(ws, path.clone(), true, win, cx);
+        if let Some(item) = ws
+            .items_of_type::<Self>(cx)
+            .find(|v| v.read(cx).path == path)
+        {
+            item.update(cx, |_, cx| cx.on_release(move |_, _| drop(guard)).detach());
+        }
+    }
     fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.moving {
             return;

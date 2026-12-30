@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Reuse Zed's focus, selection, project, dialogs and undo stack on all platforms.
 use super::*;
-fn writing_label(en: &'static str, ja: &'static str) -> &'static str {
+pub(super) fn writing_label(en: &'static str, ja: &'static str) -> &'static str {
     if ui::vez_i18n::enabled() { ja } else { en }
 }
 
 struct TableEditor {
+    folder: PathBuf,
     table: writing_table::Table,
     row: usize,
     col: usize,
@@ -48,6 +49,29 @@ impl TableEditor {
         let (n, m) = (self.table.rows.len(), self.table.rows[0].len());
         let mut edited = true;
         match action {
+            "save" => {
+                let code = self.table.source()?;
+                let dialog = cx.prompt_for_new_path(&self.folder, Some("table.typ"));
+                cx.spawn_in(win, async move |this, cx| {
+                    let result: Result<()> = async {
+                        let Some(dest) = dialog.await?? else {
+                            return Ok(());
+                        };
+                        cx.background_spawn(async move {
+                            writing_files::create(&dest, &["typ"], code.as_bytes())
+                        })
+                        .await
+                    }
+                    .await;
+                    this.update(cx, |v, cx| {
+                        v.error = result.err().map(|e| e.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                return Ok(());
+            }
             "paste" => {
                 let s = cx
                     .read_from_clipboard()
@@ -349,6 +373,7 @@ impl Render for TableEditor {
             .gap_2()
             .child(self.button("cancel", t("Cancel", "キャンセル"), cx))
             .child(self.button("apply", t("Apply table", "表を反映"), cx))
+            .child(self.button("save", t("Save .typ", ".typに保存"), cx))
             .child(self.button("copy", t("Copy Typst", "Typstをコピー"), cx));
         if cfg!(windows)
             && !self.changed
@@ -430,6 +455,10 @@ pub(super) async fn edit_table(
             anyhow::Ok((text, range, table))
         })
         .await?;
+    let folder = PathBuf::from(input["file"].as_str().context("Missing file")?)
+        .parent()
+        .context("Missing folder")?
+        .to_owned();
     let (send, receive) = smol::channel::bounded(1);
     ws.update_in(cx, |ws, win, cx| {
         ws.toggle_modal(win, cx, move |win, cx| {
@@ -439,6 +468,7 @@ pub(super) async fn edit_table(
                 editor
             });
             TableEditor {
+                folder,
                 table,
                 field,
                 row: 0,
@@ -479,7 +509,7 @@ pub(super) async fn edit_table(
     }
 }
 
-async fn citation_choices_in_editor(
+pub(super) async fn citation_choices_in_editor(
     title: &'static str,
     labels: Vec<String>,
     ws: &WeakEntity<Workspace>,
@@ -496,24 +526,29 @@ async fn citation_choices_in_editor(
     Ok(choice.recv().await.ok().flatten())
 }
 const ZOTERO_ITEMS: &str = "http://127.0.0.1:23119/api/users/0/items";
-async fn citation_response(
+pub(super) async fn citation_response(
     url: String,
     local: bool,
     cx: &mut gpui::AsyncWindowContext,
 ) -> Result<String> {
     use http_client::{HttpRequestExt, RedirectPolicy};
     let client = cx.update(|_, cx| cx.http_client())?;
+    let templates = url == "https://packages.typst.org/preview/index.json";
+    let compound = url.starts_with("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/");
     if local {
         ensure!(
             url.starts_with(ZOTERO_ITEMS) && client.proxy().is_none(),
             "Local Zotero requires a direct connection."
         );
     } else {
-        ensure!(url.starts_with("https://doi.org/"), "Unknown DOI service");
+        ensure!(
+            templates || compound || url.starts_with("https://doi.org/"),
+            "Unknown lookup service"
+        );
     }
     cx.background_spawn(async move {
         let mut req = http_client::Request::get(url);
-        if !local {
+        if !local && !compound && !templates {
             req = req
                 .header("Accept", "application/x-bibtex")
                 .follow_redirects(RedirectPolicy::FollowLimit(4));
@@ -524,16 +559,111 @@ async fn citation_response(
         let reply = client.send(req).await?;
         ensure!(
             reply.status().is_success(),
-            "Reference lookup failed ({})",
+            "Lookup failed ({})",
             reply.status()
         );
         Ok(String::from_utf8(
-            compiler::read_limited(reply.into_body(), 2 << 20).await?,
+            compiler::read_limited(
+                reply.into_body(),
+                if templates { 16 << 20 } else { 2 << 20 },
+            )
+            .await?,
         )?)
     })
     .await
 }
+pub(super) async fn choose_file(cx: &mut gpui::AsyncWindowContext) -> Result<Option<PathBuf>> {
+    let prompt = cx.update(|_, cx| {
+        cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        })
+    })?;
+    Ok(prompt.await??.and_then(|paths| paths.into_iter().next()))
+}
+
+async fn reference_pdf(
+    lib: Arc<writing_library::Library>,
+    index: usize,
+    key: String,
+    cx: &mut gpui::AsyncWindowContext,
+) -> Result<Value> {
+    if let Ok(path) = lib.pdf(&lib.targets[index], &key) {
+        return Ok(json!({"pdf":path}));
+    }
+    let t = writing_label;
+    let answer = cx
+        .update(|win, cx| {
+            win.prompt(
+                gpui::PromptLevel::Info,
+                t("Attach a local PDF?", "この文献にPDFを添付しますか？"),
+                Some(&format!(
+                    "{} {key}.pdf",
+                    t(
+                        "A copy will be saved beside the bibliography as",
+                        "参考文献ファイルと同じフォルダーにコピーを保存します。"
+                    )
+                )),
+                &[t("Choose PDF", "PDFを選択"), t("Cancel", "キャンセル")],
+                cx,
+            )
+        })?
+        .await?;
+    if answer != 0 {
+        return Ok(Value::Null);
+    }
+    let Some(file) = choose_file(cx).await? else {
+        return Ok(Value::Null);
+    };
+    let path = cx
+        .background_spawn(async move { lib.attach(&lib.targets[index], &key, &file) })
+        .await?;
+    Ok(json!({"pdf":path}))
+}
+
+async fn zotero_pdf(key: &str, cx: &mut gpui::AsyncWindowContext) -> Result<Option<PathBuf>> {
+    let data = citation_response(
+        format!("{ZOTERO_ITEMS}/{key}/children?itemType=attachment&limit=15"),
+        true,
+        cx,
+    )
+    .await?;
+    for child in serde_json::from_str::<Vec<Value>>(&data)? {
+        if child["data"]["contentType"] != "application/pdf" {
+            continue;
+        }
+        let Some(id) = child["key"].as_str().filter(|id| {
+            id.len() == 8
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        }) else {
+            continue;
+        };
+        let value =
+            citation_response(format!("{ZOTERO_ITEMS}/{id}/file/view/url"), true, cx).await?;
+        let Ok(uri) = url::Url::parse(value.trim()) else {
+            continue;
+        };
+        if uri.scheme() == "file"
+            && uri.host().is_none()
+            && let Ok(file) = uri.to_file_path()
+            && file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            && !file.to_string_lossy().starts_with("//")
+            && !file.to_string_lossy().starts_with(r"\\")
+        {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
 async fn citation_lookup(
+    zotero: &mut Option<String>,
     kind: &str,
     lib: &writing_library::Library,
     items: &[writing_library::Entry],
@@ -607,6 +737,7 @@ async fn citation_lookup(
             else {
                 return Ok(None);
             };
+            *zotero = Some(entries[i].0.to_owned());
             citation_response(
                 format!("{ZOTERO_ITEMS}/{}?format=bibtex", entries[i].0),
                 true,
@@ -737,17 +868,14 @@ pub(super) async fn citation_tool(
                 "引用キーにカーソルを置いてください。"
             )
         );
-        if let Ok(path) = lib.pdf(bib, &key) {
-            return Ok(json!({"pdf":path}));
-        }
-        if !cfg!(windows) {
-            anyhow::bail!("Save {key}.pdf next to the bibliography.")
-        }
-        choice = "advanced";
+        return reference_pdf(lib.clone(), index, key.to_owned(), cx).await;
     } else if !auto {
         let mut actions = Vec::new();
         if typst {
             actions.push(("list", t("Insert bibliography", "参考文献一覧を挿入")));
+        }
+        if !items.is_empty() {
+            actions.push(("pdf", t("Open or attach a PDF", "文献PDFを開く・添付する")));
         }
         actions.extend([
             ("lookup", "DOI / arXiv"),
@@ -791,6 +919,19 @@ pub(super) async fn citation_tool(
             selected.push(e.key.clone());
         } else {
             choice = actions[i - refs.len()].0;
+        }
+        if choice == "pdf" {
+            let Some(i) = citation_choices_in_editor(
+                t("Choose a reference", "文献を選択"),
+                items.iter().map(|r| r.display()).collect(),
+                ws,
+                cx,
+            )
+            .await?
+            else {
+                return Ok(Value::Null);
+            };
+            return reference_pdf(lib.clone(), index, items[i].key.clone(), cx).await;
         }
         if choice == "multiple" {
             let mut picked = vec![false; refs.len()];
@@ -839,7 +980,8 @@ pub(super) async fn citation_tool(
         return Ok(json!({"start":lib.start,"end":lib.end,"text":lib.bibliography(bib,false)?}));
     }
     if selected.is_empty() {
-        let Some(row) = citation_lookup(choice, &lib, &items, ws, cx).await? else {
+        let mut zotero = None;
+        let Some(row) = citation_lookup(&mut zotero, choice, &lib, &items, ws, cx).await? else {
             return Ok(Value::Null);
         };
         if let Some(found) = items
@@ -861,6 +1003,25 @@ pub(super) async fn citation_tool(
                 .background_spawn(async move { owner.append(&owner.targets[index], &row) })
                 .await?;
             selected.push(key);
+        }
+        if let Some(id) = zotero
+            && lib.pdf(bib, &selected[0]).is_err()
+        {
+            let result:Result<()>=async{
+                if let Some(path)=zotero_pdf(&id,cx).await?{
+                    let confirm=cx.update(|win,cx|win.prompt(gpui::PromptLevel::Info,
+                        t("Copy the Zotero PDF next to the bibliography?","ZoteroのPDFを参考文献ファイルと同じフォルダーにコピーしますか？"),
+                        path.to_str(),&[t("Copy","コピー"),t("Skip","スキップ")],cx))?.await?;
+                    if confirm==0 {
+                        let owner=lib.clone();let key=selected[0].clone();
+                        cx.background_spawn(async move {owner.attach(&owner.targets[index],&key,&path)}).await?;
+                    }
+                }
+                Ok(())
+            }.await;
+            if let Err(e) = result {
+                ws.update(cx, |ws, cx| ws.show_error(e, cx))?;
+            }
         }
     }
     let append = if typst && lib.at_root && lib.declared == 0 {

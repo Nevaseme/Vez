@@ -195,7 +195,7 @@ The first drawing needs internet access to download [typed-smiles](https://typst
 Type `#ethanol` and choose the completion to insert `#smiles("CCO")`. Names are an input shortcut. The `#smiles` function takes SMILES. In the reaction dialog, try `acetic acid.ethanol>>ethyl acetate.water`.
 
 - The built-in dictionary accepts common English and Japanese names. For `xylene`, choose **Isomer** to specify the structure. Vez does not infer a structure from a molecular formula.
-- For other compounds, enter one English name in Structure and choose **PubChem**. Confirm to send just the displayed query to [PubChem](https://pubchem.ncbi.nlm.nih.gov/). Check the name, formula and CID before choosing a result. Use SMILES directly for confidential compounds.
+- Choose **PubChem** to look up one compound. Vez shows the English name for entries in the local dictionary. For other compounds, enter an English name. Confirm to send just the displayed query to [PubChem](https://pubchem.ncbi.nlm.nih.gov/). Check the name, formula and CID before choosing a result. Use SMILES directly for confidential compounds.
 
 <a id="rdkit"></a>
 #### Calculate properties with RDKit

@@ -51,6 +51,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then extra+=(--scheduled); fi
           if [[ "$FORCE" == true ]]; then extra+=(--force); fi
           python3 builder/core.py plan "${tag#v}" "$commit" "${extra[@]}"
+      - name: Verify integration against the selected upstream revision
+        if: steps.stable.outputs.route == 'build'
+        env:
+          TAG: v${{ steps.stable.outputs.version }}
+          REVISION: ${{ steps.stable.outputs.commit }}
+        run: |
+          git clone --quiet --depth=1 --single-branch --branch "$TAG" https://github.com/zed-industries/zed.git .build/zed
+          test "$(git -C .build/zed rev-parse HEAD)" = "$REVISION"
+          pwsh -NoProfile -File ./Apply.ps1 -Source .build/zed
       - name: Record the verified release for packaging
         if: steps.stable.outputs.route == 'reuse'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

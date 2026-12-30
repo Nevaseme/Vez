@@ -2,19 +2,6 @@
 # Exercise the same routing as the desktop tests without starting Windows.
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/EditorButtons.ps1"
-. "$PSScriptRoot/../builder/Patch.ps1"
-if ((Add-At "  fn test() {`n    run();`n}" "    fn test() {`n        run();" ' done') -cne "  fn test() {`n    run(); done`n}") {
-    throw 'Indentation change broke a whole-line patch'
-}
-foreach ($body in @("  run();`n  run();", '  skip();', '  run(); // changed')) {
-    $blocked=$false
-    try { $null=Add-At $body '    run();' ' extra' } catch { $blocked=$true }
-    if (!$blocked) {throw 'Accepted missing or ambiguous patch anchor'}
-}
-$manifest="[dependencies]`nserde.workspace = true`n[dev-dependencies]`nlibloading = '0.8'`n"
-$patched=Add-CrateDependency $manifest 'libloading' 'libloading = "0.8"'
-if ($patched -ceq $manifest -or (Add-CrateDependency $patched 'libloading' 'libloading = "0.8"') -cne $patched -or
-    (Add-CrateDependency $patched 'serde' 'serde = "1"') -cne $patched) {throw 'Invalid Cargo dependency insertion'}
 function Invoke-EditorButton($Label,$Type='Button'){"$Type $Label"}
 function Invoke-ToolsEntry($Name){"Tools $Name"}
 

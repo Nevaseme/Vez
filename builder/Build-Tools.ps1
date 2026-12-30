@@ -12,6 +12,7 @@ $opts=@('/nologo','/platform:x64','/target:exe','/optimize+','/codepage:65001',"
 $opts+="/resource:$root\src\chemical_names.tsv,Vez.ChemicalNames","/resource:$root\tools\rdkit_worker.py,Vez.Rdkit"
 $opts+="/resource:$root\tools\research\packages.tsv,Vez.Research.packages"
 foreach($resource in Get-ChildItem "$root/tools/research" -File -Filter '*.py'){
+    if ($resource.Name -eq 'portable.py') { continue }
     $opts+="/resource:$($resource.FullName),Vez.Research.$($resource.BaseName)"
 }
 if($Test){$opts+='/define:TEST';$opts+="$root\tests\ToolTests.cs";$opts+="$root\tests\ButtonTests.cs"}

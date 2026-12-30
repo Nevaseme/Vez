@@ -51,6 +51,14 @@ The package is in `out/release`. To build Setup and the update helper, run `./bu
 
 [Portability checks](../.github/workflows/portable.yml) run shared tests on Windows, Linux and macOS. Linux and macOS runners also compile the editor, CLI and PDF worker. Those builds skip packaging and GUI tests.
 
+The build applies [Git patches](../patches) to a fresh Zed checkout. If a patch no longer matches, Git tries a three-way merge with the original files. Conflicts stop the build. A clean merge can still require changes to match upstream Rust APIs.
+
+To test the writing tools on macOS or Linux:
+
+- Put PDFium next to `vez-pdf` and Tinymist at `../runtime/tinymist` relative to the executable directory. In a macOS app bundle, put Tinymist in `Contents/MacOS`.
+- Tables, citation search, local chemical names and SMILES work without Python. Proofreading, LaTeX math conversion, reviews, notes, ZIP creation and optional research tools require standard CPython 3.12–3.14. Spell checking also requires Hunspell and a dictionary for the selected language.
+- Install research libraries from Writing tools when needed. To check installation, calculation and removal, run `python3 -I -B tests/portable_research.py`. It downloads libraries into a temporary directory.
+
 [tinymist.json](../builder/tinymist.json) records the Tinymist version and SHA-256 digests for each platform. When updating it, also update the [dependency notice](../licenses/DEPENDENCIES-NOTICE.txt).
 
 [Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.

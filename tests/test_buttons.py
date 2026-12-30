@@ -28,7 +28,7 @@ SITES = {
     "writing_ui.rs": "key",
     "writing_picker.rs": "input-cancel input-ok",
     "tinymist_tools.rs": "vez-document-status restore-draft",
-    "toolbar.rs.inc": "typst-preview",
+
     "typst_features.rs": (
         'id vez-edit-settings vez-ui-ja pdf-window ElementId::from(feature.marker()) '
         'id id format!("tm-{key}-{value}") ElementId::from(key) format!("open-{ext}-{id}") '
@@ -101,7 +101,14 @@ class Buttons(unittest.TestCase):
         files = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*")
                  if p.is_file() and p.name.endswith((".rs", ".rs.inc"))}
         self.assertFalse(SITES.keys() - files)
-        count = 0
+        toolbar = (ROOT / "patches/toolbar.patch").read_text(encoding="utf8")
+        SITES["toolbar.patch"] = "typst-preview"
+        try:
+            toolbar_count = check_sites(self, "toolbar.patch", "\n".join(
+                line[1:] for line in toolbar.splitlines() if line.startswith("+")))
+        finally:
+            del SITES["toolbar.patch"]
+        count = toolbar_count
         for name in sorted(files):
             with self.subTest(name=name):
                 count += check_sites(self, name, src(name))

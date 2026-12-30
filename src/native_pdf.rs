@@ -905,10 +905,15 @@ impl Live {
         };
         self.reading.serial = self.reading.serial.wrapping_add(1);
         let applying = value.is_some();
+        let Ok(page) = u32::try_from(p.page) else {
+            self.reading.message = Some("Invalid page / ページ番号が無効です".into());
+            cx.notify();
+            return;
+        };
         let request = pdf_source::EditRequest {
             id: self.reading.serial,
             selection: pdf_source::Selection {
-                page: p.page,
+                page,
                 old: p.old.clone(),
                 line: p.line.clone(),
                 equation: p.equation,
@@ -963,9 +968,9 @@ impl Live {
             self.reading.edit = None;
             self.reading.message = Some(
                 if ui::vez_i18n::enabled() {
-                    "原稿に保存しました。続けて編集するにはPDFを更新してください。"
+                    "原稿を保存しました。PDFを更新しています…"
                 } else {
-                    "Saved to the source. Refresh the PDF before editing again."
+                    "Saved. Updating the PDF…"
                 }
                 .into(),
             );

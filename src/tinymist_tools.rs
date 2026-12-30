@@ -524,6 +524,9 @@ pub(super) async fn tinymist_tool(
             } else {
                 Value::Array(vec![result])
             };
+            #[cfg(unix)]
+            return tinymist_portable::show(mode,data,workspace,cx).await;
+            #[cfg(not(unix))]
             return writing_request("tm-export", data).await;
         }
         "tm-package" | "tm-create-package" => {
@@ -531,6 +534,9 @@ pub(super) async fn tinymist_tool(
             data["packageDir"] = dirs[0].clone();
         }
         "tm-gallery" | "tm-insert" => {
+            #[cfg(unix)]
+            let choice=tinymist_portable::gallery(workspace,cx).await?;
+            #[cfg(not(unix))]
             let choice = writing_request(
                 "tm-gallery",
                 json!({"file":data["file"],"root":data["root"],"text":"","output":mode}),
@@ -560,6 +566,9 @@ pub(super) async fn tinymist_tool(
             if mode == "tm-insert" {
                 data["packageDir"] = json!(dir);
                 data["output"] = json!(dir.join(entry));
+                #[cfg(unix)]
+                return tinymist_portable::show(mode,data,workspace,cx).await;
+                #[cfg(not(unix))]
                 return writing_request("tm-insert", data).await;
             }
             return Ok(json!({"open":dir.join(entry)}));
@@ -587,6 +596,9 @@ pub(super) async fn tinymist_tool(
         show_report(mode, report, cx).await?;
         return Ok(Value::Null);
     }
+    #[cfg(unix)]
+    return tinymist_portable::show(mode,data,workspace,cx).await;
+    #[cfg(not(unix))]
     writing_request(mode, data).await
 }
 

@@ -232,6 +232,54 @@ fn open(path: &Path) -> Result<File> {
     Ok(options.open(path)?)
 }
 
+fn figure_frames(doc: &Document<'_>, token: &str) -> Result<Vec<u8>> {
+    ensure!(
+        !token.is_empty()
+            && token.len() <= 64
+            && token.bytes().all(|c| c.is_ascii_hexdigit())
+            && doc.count <= 10000,
+        "Invalid layout request"
+    );
+    let prefix = format!("https://vez.invalid/{token}/");
+    let mut frames = std::collections::BTreeMap::<usize, [f32; 8]>::new();
+    for i in 0..doc.count {
+        let page = doc.page(i)?;
+        for (x, y, r, b, url) in page.links() {
+            let Some(k) = url
+                .strip_prefix(&prefix)
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| *n < 4096)
+            else {
+                continue;
+            };
+            let rect = frames.entry(k).or_insert([
+                k as f32,
+                i as f32,
+                x,
+                y,
+                r,
+                b,
+                page.width as f32,
+                page.height as f32,
+            ]);
+            if rect[1] != i as f32 {
+                rect[1] = -1.;
+                continue;
+            }
+            rect[2] = rect[2].min(x);
+            rect[3] = rect[3].min(y);
+            rect[4] = rect[4].max(r);
+            rect[5] = rect[5].max(b);
+        }
+    }
+    Ok(serde_json::to_vec(
+        &frames
+            .into_values()
+            .filter(|rect| rect[1] >= 0.)
+            .collect::<Vec<_>>(),
+    )?)
+}
+
 fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Write) -> Result<()> {
     let from_memory = path == Path::new("-");
     let mut cache = Cache::default();
@@ -239,14 +287,14 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
     while input.read(&mut kind)? != 0 {
         let kind = kind[0];
         ensure!(
-            kind <= 3 || (!from_memory && matches!(kind, 4 | 5)),
+            kind <= 3 || (!from_memory && matches!(kind, 4 | 5 | 6)),
             "Unsupported request"
         );
         let frame = Frame {
             index: number(&mut input)?,
             width: number(&mut input)?,
             dark: matches!(kind, 3 | 5),
-            rows: if kind >= 4 {
+            rows: if matches!(kind, 4 | 5) {
                 Some((number(&mut input)?, number(&mut input)?))
             } else {
                 None
@@ -257,6 +305,7 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
                 let data = match kind {
                     1 => search(doc, std::str::from_utf8(&payload(input, 16 * 1024)?)?)?,
                     2 => pdf_inspect::inspect(doc)?,
+                    6 => figure_frames(doc, std::str::from_utf8(&payload(input, 64)?)?)?,
                     _ => return frame.write(doc, &mut cache, key, &mut out),
                 };
                 ensure!(data.len() <= MAX_META, "PDF response too large");

@@ -147,17 +147,15 @@ pub(super) fn tools(typst: bool, ja: bool) -> (Vec<&'static str>, Vec<String>) {
         ("research", "Research tools", "研究ツール"),
     ]
     .into_iter()
-    .filter(|(mode, _, _)| {
-        // Keep the common commands first. Do not offer an unavailable helper.
-        (typst || !matches!(*mode, "chemistry" | "research"))
-            && (cfg!(windows) || matches!(*mode, "cite" | "reference" | "grid" | "recovery"))
-    })
+    .filter(|(mode, _, _)| typst || !matches!(*mode, "chemistry" | "research"))
     .map(|(mode, en, jp)| (mode, if ja { jp } else { en }.to_owned()))
     .unzip()
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Input {
+    #[cfg(unix)]
+    Prompt(&'static str),
     Find,
     Folder,
     Note,
@@ -174,6 +172,8 @@ pub(super) enum Input {
 impl Input {
     fn label(self, ja: bool) -> &'static str {
         match (self, ja) {
+            #[cfg(unix)]
+            (Self::Prompt(title), _) => title,
             (Self::Caption, true) => "表題（空欄で削除）",
             (Self::Caption, false) => "Table caption. Leave blank to remove.",
             (Self::Label, true) => "表のラベル（例　tab-1）",

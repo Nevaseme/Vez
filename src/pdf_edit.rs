@@ -381,6 +381,19 @@ impl PdfSession {
         })??;
         if let Some(task) = save {
             task.await?;
+            // A watched buffer normally emits Saved. Also cover chapters for
+            // which the editor's subscription changed while saving.
+            self.owner.update_in(cx, |p, win, cx| {
+                if p.mode == Mode::Edit
+                    && !p.failed
+                    && p.pdf_job.is_none()
+                    && p.live
+                        .as_ref()
+                        .is_some_and(|l| l.entity_id() == self.surface.entity_id())
+                {
+                    p.compile_pdf(win, true, cx);
+                }
+            })?;
         }
         Ok((label, literal))
     }

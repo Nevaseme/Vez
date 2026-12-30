@@ -38,7 +38,9 @@ def palette(action):
 
 
 def commands():
-    apply = read("Apply.ps1")
+    windows = read("patches/keymaps.patch").split("+++ b/assets/keymaps/default-windows.json", 1)[1]
+    apply = "\n".join(l[1:] for l in windows.splitlines() if l.startswith("+"))
+    apply += "\n" + read("patches/workspace.patch")
     keys = {}
     for line in apply.splitlines():
         if '"bindings":' not in line:
@@ -279,7 +281,7 @@ def check(files, write=False):
     require('"{HOME}/blob/main/docs/{page}{suffix}.md"' in menu, "manual URL")
     require(sorted(routes.values()) == sorted(PAGES) and all(
         f"vez::{key}" in catalogs["actions"] and re.search(rf"\),\s*{key},?\s*\)", menu) for key in routes
-    ) and "crate::typst_preview::manual_menu()" in read("Apply.ps1"), "check Help menu")
+    ) and "crate::typst_preview::manual_menu()" in read("patches/workspace.patch"), "check Help menu")
     return catalogs
 
 

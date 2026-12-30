@@ -1,0 +1,33 @@
+diff --git a/crates/zed/src/zed/quick_action_bar/preview.rs b/crates/zed/src/zed/quick_action_bar/preview.rs
+index 96b38d0b596386acf93168fada3a99cf86276dfd..827d68b3e83df2d16b1624822b0536ab27298cbe 100644
+--- a/crates/zed/src/zed/quick_action_bar/preview.rs
++++ b/crates/zed/src/zed/quick_action_bar/preview.rs
+@@ -21,6 +21,28 @@ impl QuickActionBar {
+         let active_item = self.active_item.as_ref()?;
+         let editor = active_item.act_as::<Editor>(cx);
+ 
++        if let Some(editor) = &editor
++            && crate::typst_preview::is_typst(editor, cx)
++        {
++            let workspace = self.workspace.clone();
++            let editor = editor.clone();
++            return Some(
++                IconButton::new("typst-preview", IconName::Eye)
++                    .aria_label(ui::vez_i18n::label("Preview Typst to the Side (Ctrl+K V)"))
++                    .icon_size(IconSize::Small)
++                    .style(ButtonStyle::Subtle)
++                    .tooltip(Tooltip::text(ui::vez_i18n::label("Preview Typst to the Side (Ctrl+K V)")))
++                    .on_click(move |_, window, cx| {
++                        if let Some(workspace) = workspace.upgrade() {
++                            workspace.update(cx, |workspace, cx| {
++                                crate::typst_preview::open(workspace, editor.clone(), window, cx);
++                            });
++                        }
++                    })
++                    .into_any_element(),
++            );
++        }
++
+         let preview_target = if let Some(editor) = &editor
+             && MarkdownPreviewView::is_markdown_file(editor, cx)
+         {

@@ -1,0 +1,149 @@
+diff --git a/assets/images/zed_logo.svg b/assets/images/zed_logo.svg
+index d1769449c1984079a994f7334f43340b260ad1a7..5ebc77b8e0fe8411e9feef56635680dc29d3daa5 100644
+--- a/assets/images/zed_logo.svg
++++ b/assets/images/zed_logo.svg
+@@ -1,10 +1,3 @@
+-<svg width="96" height="96" viewBox="0 0 96 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+-<g clip-path="url(#clip0_1957_1318)">
+-<path fill-rule="evenodd" clip-rule="evenodd" d="M9 6C7.34315 6 6 7.34315 6 9V75H0V9C0 4.02944 4.02944 0 9 0H89.3787C93.3878 0 95.3955 4.84715 92.5607 7.68198L43.0551 57.1875H57V51H63V58.6875C63 61.1728 60.9853 63.1875 58.5 63.1875H37.0551L26.7426 73.5H73.5V36H79.5V73.5C79.5 76.8137 76.8137 79.5 73.5 79.5H20.7426L10.2426 90H87C88.6569 90 90 88.6569 90 87V21H96V87C96 91.9706 91.9706 96 87 96H6.62132C2.61224 96 0.604504 91.1529 3.43934 88.318L52.7574 39H39V45H33V37.5C33 35.0147 35.0147 33 37.5 33H58.7574L69.2574 22.5H22.5V60H16.5V22.5C16.5 19.1863 19.1863 16.5 22.5 16.5H75.2574L85.7574 6H9Z" fill="black"/>
+-</g>
+-<defs>
+-<clipPath id="clip0_1957_1318">
+-<rect width="96" height="96" fill="white"/>
+-</clipPath>
+-</defs>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
++  <path fill="black" fill-rule="evenodd" d="M128 2a126 126 0 1 0 0 252a126 126 0 1 0 0-252Z M53 64h63v128H53Z M133 64h70v128h-70Z M65 90h39v10H65Z M65 116h39v10H65Z M65 142h39v10H65Z"/>
+ </svg>
+diff --git a/crates/auto_update/src/auto_update.rs b/crates/auto_update/src/auto_update.rs
+index d3825d3f0f95d85ef18ce80a9cea40a62c03b958..ed8446d62dd52a8431eed2cc2a91a1f5397deb8c 100644
+--- a/crates/auto_update/src/auto_update.rs
++++ b/crates/auto_update/src/auto_update.rs
+@@ -306,7 +306,14 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
+     cx.set_global(GlobalAutoUpdate(Some(auto_updater)));
+ }
+ 
++pub struct ManagedUpdates {
++    pub check: fn(&mut Window, &mut App),
++    pub title: fn(&mut App) -> gpui::AnyElement,
++}
++impl Global for ManagedUpdates {}
++
+ pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
++    if let Some(check) = cx.try_global::<ManagedUpdates>().map(|u| u.check) { return check(window, cx); }
+     if let Some(message) = option_env!("ZED_UPDATE_EXPLANATION")
+         .map(ToOwned::to_owned)
+         .or_else(|| env::var("ZED_UPDATE_EXPLANATION").ok())
+diff --git a/crates/onboarding/src/onboarding.rs b/crates/onboarding/src/onboarding.rs
+index e7882d6221dd817f02f4249a94572112d15a54b1..60112063b8baa707d6ee62e3d1f5cb75bfc0ed48 100644
+--- a/crates/onboarding/src/onboarding.rs
++++ b/crates/onboarding/src/onboarding.rs
+@@ -352,11 +352,11 @@ impl Render for Onboarding {
+                                     .child(
+                                         v_flex()
+                                             .child(
+-                                                Headline::new("Welcome to Zed")
++                                                Headline::new("Welcome to Vez")
+                                                     .size(HeadlineSize::Small),
+                                             )
+                                             .child(
+-                                                Label::new("The editor for what's next")
++                                                Label::new("Built on Zed")
+                                                     .color(Color::Muted)
+                                                     .size(LabelSize::Small)
+                                                     .italic(),
+diff --git a/crates/release_channel/src/lib.rs b/crates/release_channel/src/lib.rs
+index 91c9fc901ad44e8d21353fff3d5bad60c811c626..7237b3db4461686a68a5c6da030ef16ca17895ef 100644
+--- a/crates/release_channel/src/lib.rs
++++ b/crates/release_channel/src/lib.rs
+@@ -44,7 +44,7 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
+ #[cfg(target_os = "windows")]
+ pub fn app_identifier() -> &'static str {
+     match *RELEASE_CHANNEL {
+-        ReleaseChannel::Dev => "Zed-Editor-Dev",
++        ReleaseChannel::Dev => "Nevaseme-Vez",
+         ReleaseChannel::Nightly => "Zed-Editor-Nightly",
+         ReleaseChannel::Preview => "Zed-Editor-Preview",
+         ReleaseChannel::Stable => "Zed-Editor-Stable",
+@@ -205,7 +205,7 @@ impl ReleaseChannel {
+     /// Returns the display name for this [`ReleaseChannel`].
+     pub fn display_name(&self) -> &'static str {
+         match self {
+-            ReleaseChannel::Dev => "Zed Dev",
++            ReleaseChannel::Dev => "Vez",
+             ReleaseChannel::Nightly => "Zed Nightly",
+             ReleaseChannel::Preview => "Zed Preview",
+             ReleaseChannel::Stable => "Zed",
+@@ -227,7 +227,7 @@ impl ReleaseChannel {
+         if cfg!(target_os = "windows") {
+             // Must match the AppUserModelID on the Windows installer's shortcuts.
+             match self {
+-                ReleaseChannel::Dev => "ZedIndustries.Zed.Dev",
++                ReleaseChannel::Dev => "Nevaseme.Vez",
+                 ReleaseChannel::Nightly => "ZedIndustries.Zed.Nightly",
+                 ReleaseChannel::Preview => "ZedIndustries.Zed.Preview",
+                 ReleaseChannel::Stable => "ZedIndustries.Zed",
+diff --git a/crates/windows_resources/src/windows_resources.rs b/crates/windows_resources/src/windows_resources.rs
+index 3cc5e5ef7aca9ad751248786240651c261651176..b049d430459d1b2927f08ad976263297c18896aa 100644
+--- a/crates/windows_resources/src/windows_resources.rs
++++ b/crates/windows_resources/src/windows_resources.rs
+@@ -47,7 +47,7 @@ pub fn compile(manifest: bool) -> Result<(), Box<dyn std::error::Error>> {
+         "stable" => ("app-icon.ico", "Zed"),
+         "preview" => ("app-icon-preview.ico", "Zed Preview"),
+         "nightly" => ("app-icon-nightly.ico", "Zed Nightly"),
+-        _ => ("app-icon-dev.ico", "Zed Dev"),
++        _ => ("app-icon-dev.ico", "Vez"),
+     };
+     let icon = std::path::PathBuf::from(ICON_DIR).join(icon_filename);
+     let icon_escaped = icon.to_string_lossy().replace('\\', "\\\\");
+@@ -100,7 +100,7 @@ BEGIN
+             VALUE "FileVersion", "{pkg_version}\0"
+             VALUE "ProductName", "{product_name}\0"
+             VALUE "ProductVersion", "{product_version}\0"
+-            VALUE "CompanyName", "Zed Industries, Inc.\0"
++            VALUE "CompanyName", "Nevaseme\0"
+             VALUE "LegalCopyright", "Copyright 2022 - 2025 Zed Industries, Inc.\0"
+         END
+     END
+diff --git a/crates/workspace/src/welcome.rs b/crates/workspace/src/welcome.rs
+index ea31eb484c133f18f926e95f01523cbb98b3d395..46d1c7228f081bf634b6f6eb3f1547096bc5351b 100644
+--- a/crates/workspace/src/welcome.rs
++++ b/crates/workspace/src/welcome.rs
+@@ -32,7 +32,7 @@ pub struct OpenRecentProject {
+ actions!(
+     zed,
+     [
+-        /// Show the Zed welcome screen
++        /// Show the Vez welcome screen
+         ShowWelcome
+     ]
+ );
+@@ -451,9 +451,9 @@ impl Render for WelcomePage {
+         };
+ 
+         let welcome_label = if self.fallback_to_recent_projects {
+-            "Welcome back to Zed"
++            "Welcome back to Vez"
+         } else {
+-            "Welcome to Zed"
++            "Welcome to Vez"
+         };
+ 
+         h_flex()
+@@ -483,7 +483,7 @@ impl Render for WelcomePage {
+                             .child(Vector::square(VectorName::ZedLogo, rems_from_px(45_f32)))
+                             .child(
+                                 v_flex().child(Headline::new(welcome_label)).child(
+-                                    Label::new("The editor for what's next")
++                                    Label::new("Built on Zed")
+                                         .size(LabelSize::Small)
+                                         .color(Color::Muted)
+                                         .italic(),
+diff --git a/crates/zed/RELEASE_CHANNEL b/crates/zed/RELEASE_CHANNEL
+index 870bbe4e50e63443576fccd3629221355357475d..38f8e886e1a6d733aa9bfa7282568f83c133ecd6 100644
+--- a/crates/zed/RELEASE_CHANNEL
++++ b/crates/zed/RELEASE_CHANNEL
+@@ -1 +1 @@
+-stable
+\ No newline at end of file
++dev

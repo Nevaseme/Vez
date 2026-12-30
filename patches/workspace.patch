@@ -1,0 +1,709 @@
+diff --git a/crates/project_panel/src/project_panel.rs b/crates/project_panel/src/project_panel.rs
+index 2956f6e3506bf0ac677c495f4945a0c5c9a7bd59..c56dc958e8f0a079386f65c695642c003f6c1777 100644
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -1191,21 +1191,25 @@ impl ProjectPanel {
+             };
+ 
+             let has_pasteable_content = self.has_pasteable_content(cx);
++            let vez_export_path = (is_local && !is_remote && !is_collab && !is_read_only && !is_dir
++                && file_name.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
++                && ui::vez_i18n::option("context-export"))
++                .then(|| worktree.absolutize(&entry.path));
+             let context_menu = ContextMenu::build(window, cx, |menu, window, cx| {
+                 menu.context(self.focus_handle.clone()).map(|menu| {
+                     if is_read_only {
+                         menu.when(is_markdown, |menu| {
+-                            menu.action("Open Markdown Preview", Box::new(OpenMarkdownPreview))
++                            menu.action(ui::vez_i18n::label("Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                         })
+                         .when(is_svg, |menu| {
+-                            menu.action("Open SVG Preview", Box::new(OpenSvgPreview))
++                            menu.action(ui::vez_i18n::label("Open SVG Preview"), Box::new(OpenSvgPreview))
+                         })
+                         .when(is_dir, |menu| {
+-                            menu.action("Search Inside", Box::new(NewSearchInDirectory))
++                            menu.action(ui::vez_i18n::label("Search Inside"), Box::new(NewSearchInDirectory))
+                         })
+                     } else {
+-                        menu.action("New File", Box::new(NewFile))
+-                            .action("New Folder", Box::new(NewDirectory))
++                        menu.action(ui::vez_i18n::label("New File"), Box::new(NewFile))
++                            .action(ui::vez_i18n::label("New Folder"), Box::new(NewDirectory))
+                             .separator()
+                             .when(is_local, |menu| {
+                                 menu.action(
+@@ -1214,36 +1218,49 @@ impl ProjectPanel {
+                                 )
+                             })
+                             .when(is_local, |menu| {
+-                                menu.action("Open in Default App", Box::new(OpenWithSystem))
++                                menu.action(ui::vez_i18n::label("Open in Default App"), Box::new(OpenWithSystem))
+                             })
++                            .when_some(vez_export_path, |menu, path| {
++                                let workspace = self.workspace.clone();
++                                menu.entry(
++                                    ui::vez_i18n::label("Export saved file as PDF…"),
++                                    None,
++                                    move |win, cx| {
++                                        if let Some(export) = cx.try_global::<VezExport>().map(|v| v.0) {
++                                            workspace.update(cx, |ws, cx| export(path.clone(), ws, win, cx)).ok();
++                                        }
++                                    },
++                                )
++                            })
++
+                             .when(self.quick_look_entry(window, cx).is_some(), |menu| {
+-                                menu.action("Quick Look", Box::new(QuickLook))
++                                menu.action(ui::vez_i18n::label("Quick Look"), Box::new(QuickLook))
+                             })
+-                            .action("Open in Terminal", Box::new(OpenInTerminal))
++                            .action(ui::vez_i18n::label("Open in Terminal"), Box::new(OpenInTerminal))
+                             .when(is_markdown, |menu| {
+-                                menu.action("Open Markdown Preview", Box::new(OpenMarkdownPreview))
++                                menu.action(ui::vez_i18n::label("Open Markdown Preview"), Box::new(OpenMarkdownPreview))
+                             })
+                             .when(is_svg, |menu| {
+-                                menu.action("Open SVG Preview", Box::new(OpenSvgPreview))
++                                menu.action(ui::vez_i18n::label("Open SVG Preview"), Box::new(OpenSvgPreview))
+                             })
+                             .when(is_dir, |menu| {
+                                 menu.separator()
+-                                    .action("Find in Folder…", Box::new(NewSearchInDirectory))
++                                    .action(ui::vez_i18n::label("Find in Folder…"), Box::new(NewSearchInDirectory))
+                             })
+                             .when(is_unfoldable, |menu| {
+-                                menu.action("Unfold Directory", Box::new(UnfoldDirectory))
++                                menu.action(ui::vez_i18n::label("Unfold Directory"), Box::new(UnfoldDirectory))
+                             })
+                             .when(is_foldable, |menu| {
+-                                menu.action("Fold Directory", Box::new(FoldDirectory))
++                                menu.action(ui::vez_i18n::label("Fold Directory"), Box::new(FoldDirectory))
+                             })
+                             .when(should_show_compare, |menu| {
+                                 menu.separator()
+-                                    .action("Compare Marked Files", Box::new(CompareMarkedFiles))
++                                    .action(ui::vez_i18n::label("Compare Marked Files"), Box::new(CompareMarkedFiles))
+                             })
+                             .separator()
+-                            .action("Cut", Box::new(Cut))
+-                            .action("Copy", Box::new(Copy))
+-                            .action("Duplicate", Box::new(Duplicate))
++                            .action(ui::vez_i18n::label("Cut"), Box::new(Cut))
++                            .action(ui::vez_i18n::label("Copy"), Box::new(Copy))
++                            .action(ui::vez_i18n::label("Duplicate"), Box::new(Duplicate))
+                             .action_disabled_when(!has_pasteable_content, "Paste", Box::new(Paste))
+                             .when(!is_collab, |menu| {
+                                 let can_undo = self.undo_manager.can_undo();
+@@ -1254,70 +1271,70 @@ impl ProjectPanel {
+                             })
+                             .when(is_remote, |menu| {
+                                 menu.separator()
+-                                    .action("Download...", Box::new(DownloadFromRemote))
++                                    .action(ui::vez_i18n::label("Download..."), Box::new(DownloadFromRemote))
+                             })
+                             .separator()
+-                            .action("Copy Path", Box::new(zed_actions::workspace::CopyPath))
++                            .action(ui::vez_i18n::label("Copy Path"), Box::new(zed_actions::workspace::CopyPath))
+                             .action(
+-                                "Copy Relative Path",
++                                ui::vez_i18n::label("Copy Relative Path"),
+                                 Box::new(zed_actions::workspace::CopyRelativePath),
+                             )
+                             .when(has_git_repo, |menu| {
+                                 menu.separator()
+                                     .when(!is_dir && self.has_git_changes(entry_id), |menu| {
+                                         menu.action(
+-                                            "Restore File",
++                                            ui::vez_i18n::label("Restore File"),
+                                             Box::new(git::RestoreFile { skip_prompt: false }),
+                                         )
+                                     })
+-                                    .action("Add to .gitignore", Box::new(git::AddToGitignore))
++                                    .action(ui::vez_i18n::label("Add to .gitignore"), Box::new(git::AddToGitignore))
+                                     .action(
+-                                        "Add to .git/info/exclude",
++                                        ui::vez_i18n::label("Add to .git/info/exclude"),
+                                         Box::new(git::AddToGitInfoExclude),
+                                     )
+                                     .when(has_history, |menu| {
+-                                        menu.action("View History", Box::new(git::FileHistory))
++                                        menu.action(ui::vez_i18n::label("View History"), Box::new(git::FileHistory))
+                                     })
+                                     .when(!is_dir, |menu| {
+                                         menu.action(
+-                                            "Open File Permalink",
++                                            ui::vez_i18n::label("Open File Permalink"),
+                                             git::OpenFilePermalink.boxed_clone(),
+                                         )
+                                         .action(
+-                                            "Copy File Permalink",
++                                            ui::vez_i18n::label("Copy File Permalink"),
+                                             git::CopyFilePermalink.boxed_clone(),
+                                         )
+                                     })
+                             })
+                             .when(!should_hide_rename, |menu| {
+-                                menu.separator().action("Rename", Box::new(Rename))
++                                menu.separator().action(ui::vez_i18n::label("Rename"), Box::new(Rename))
+                             })
+                             .when(!is_root && !is_collab, |menu| {
+-                                menu.action("Trash", Box::new(Trash { skip_prompt: false }))
++                                menu.action(ui::vez_i18n::label("Trash"), Box::new(Trash { skip_prompt: false }))
+                             })
+                             .when(!is_root, |menu| {
+-                                menu.action("Delete", Box::new(Delete { skip_prompt: false }))
++                                menu.action(ui::vez_i18n::label("Delete"), Box::new(Delete { skip_prompt: false }))
+                             })
+                             .when(!is_collab && is_root, |menu| {
+                                 menu.separator()
+                                     .action(
+-                                        "Add Folders to Project…",
++                                        ui::vez_i18n::label("Add Folders to Project…"),
+                                         Box::new(workspace::AddFolderToProject),
+                                     )
+-                                    .action("Remove from Project", Box::new(RemoveFromProject))
++                                    .action(ui::vez_i18n::label("Remove from Project"), Box::new(RemoveFromProject))
+                             })
+                             .when(is_dir && !is_root, |menu| {
+                                 menu.separator()
+-                                    .action("Expand All", Box::new(ExpandSelectedEntryAndChildren))
++                                    .action(ui::vez_i18n::label("Expand All"), Box::new(ExpandSelectedEntryAndChildren))
+                                     .action(
+-                                        "Collapse All",
++                                        ui::vez_i18n::label("Collapse All"),
+                                         Box::new(CollapseSelectedEntryAndChildren),
+                                     )
+                             })
+                             .when(is_dir && is_root, |menu| {
+                                 menu.separator()
+-                                    .action("Expand All", Box::new(ExpandAllEntries))
+-                                    .action("Collapse All", Box::new(CollapseAllEntries))
++                                    .action(ui::vez_i18n::label("Expand All"), Box::new(ExpandAllEntries))
++                                    .action(ui::vez_i18n::label("Collapse All"), Box::new(CollapseAllEntries))
+                             })
+                     }
+                 })
+@@ -8490,3 +8507,5 @@ fn explain_move_error(err: anyhow::Error, names: Option<&(String, String)>) -> a
+ #[cfg(test)]
+ mod project_panel_tests;
+ mod tests;
++
++pub struct VezExport(pub fn(std::path::PathBuf, &mut Workspace, &mut Window, &mut gpui::Context<Workspace>)); impl gpui::Global for VezExport {}
+diff --git a/crates/search/src/buffer_search.rs b/crates/search/src/buffer_search.rs
+index b50323da340c031fa6572ad544388c4a1e0c60aa..0931d66f9ceeda81a0eb22e7045dfed8e9f6a485 100644
+--- a/crates/search/src/buffer_search.rs
++++ b/crates/search/src/buffer_search.rs
+@@ -119,9 +119,9 @@ impl Render for BufferSearchBar {
+                 .map(|editor: Entity<Editor>| editor.read(cx).has_any_buffer_folded(cx))
+                 .unwrap_or_default();
+             let (icon, tooltip_label) = if is_collapsed {
+-                (IconName::ChevronUpDown, "Expand All Files")
++                (IconName::ChevronUpDown, ui::vez_i18n::label("Expand All Files"))
+             } else {
+-                (IconName::ChevronDownUp, "Collapse All Files")
++                (IconName::ChevronDownUp, ui::vez_i18n::label("Collapse All Files"))
+             };
+ 
+             let collapse_expand_icon_button = |id| {
+@@ -260,7 +260,7 @@ impl Render for BufferSearchBar {
+                     "buffer-search-bar-toggle",
+                     IconName::Replace,
+                     self.replace_enabled.then_some(ActionButtonState::Toggled),
+-                    "Toggle Replace",
++                    ui::vez_i18n::label("Toggle Replace"),
+                     &ToggleReplace,
+                     focus_handle.clone(),
+                     cx,
+@@ -286,7 +286,7 @@ impl Render for BufferSearchBar {
+                         let focus_handle = focus_handle.clone();
+                         move |_window, cx| {
+                             Tooltip::for_action_in(
+-                                "Toggle Search Selection",
++                                ui::vez_i18n::label("Toggle Search Selection"),
+                                 &ToggleSelection,
+                                 &focus_handle,
+                                 cx,
+@@ -308,7 +308,7 @@ impl Render for BufferSearchBar {
+                         self.active_match_index
+                             .is_none()
+                             .then_some(ActionButtonState::Disabled),
+-                        "Select Previous Match",
++                        ui::vez_i18n::label("Select Previous Match"),
+                         &SelectPreviousMatch,
+                         query_focus.clone(),
+                         cx,
+@@ -320,7 +320,7 @@ impl Render for BufferSearchBar {
+                         self.active_match_index
+                             .is_none()
+                             .then_some(ActionButtonState::Disabled),
+-                        "Select Next Match",
++                        ui::vez_i18n::label("Select Next Match"),
+                         &SelectNextMatch,
+                         query_focus.clone(),
+                         cx,
+@@ -343,7 +343,7 @@ impl Render for BufferSearchBar {
+                         "buffer-search-nav-button",
+                         IconName::SelectAll,
+                         Default::default(),
+-                        "Select All Matches",
++                        ui::vez_i18n::label("Select All Matches"),
+                         &SelectAllMatches,
+                         query_focus.clone(),
+                         cx,
+@@ -357,7 +357,7 @@ impl Render for BufferSearchBar {
+                     "buffer-search",
+                     IconName::Close,
+                     Default::default(),
+-                    "Close Search Bar",
++                    ui::vez_i18n::label("Close Search Bar"),
+                     &Dismiss,
+                     focus_handle.clone(),
+                     cx,
+@@ -393,7 +393,7 @@ impl Render for BufferSearchBar {
+                     "buffer-search-replace-button",
+                     IconName::ReplaceNext,
+                     Default::default(),
+-                    "Replace Next Match",
++                    ui::vez_i18n::label("Replace Next Match"),
+                     &ReplaceNext,
+                     focus_handle.clone(),
+                     cx,
+@@ -403,7 +403,7 @@ impl Render for BufferSearchBar {
+                     "buffer-search-replace-button",
+                     IconName::ReplaceAll,
+                     Default::default(),
+-                    "Replace All Matches",
++                    ui::vez_i18n::label("Replace All Matches"),
+                     &ReplaceAll,
+                     focus_handle,
+                     cx,
+@@ -450,7 +450,7 @@ impl Render for BufferSearchBar {
+                                 "buffer-search",
+                                 IconName::Close,
+                                 Default::default(),
+-                                "Close Search Bar",
++                                ui::vez_i18n::label("Close Search Bar"),
+                                 &Dismiss,
+                                 focus_handle.clone(),
+                                 cx,
+@@ -782,7 +782,7 @@ impl BufferSearchBar {
+             editor.set_offset_content(false, cx);
+             editor.set_use_autoclose(false);
+             editor.set_use_selection_highlight(false);
+-            editor.set_placeholder_text("Search…", window, cx);
++            editor.set_placeholder_text(ui::vez_i18n::label("Search…"), window, cx);
+             editor
+         });
+         cx.subscribe_in(&query_editor, window, Self::on_query_editor_event)
+@@ -790,7 +790,7 @@ impl BufferSearchBar {
+         let replacement_editor = cx.new(|cx| {
+             let mut editor = Editor::auto_height(1, 4, window, cx);
+             editor.set_offset_content(false, cx);
+-            editor.set_placeholder_text("Replace with…", window, cx);
++            editor.set_placeholder_text(ui::vez_i18n::label("Replace with…"), window, cx);
+             editor
+         });
+         cx.subscribe(&replacement_editor, Self::on_replacement_editor_event)
+@@ -3204,7 +3204,7 @@ mod tests {
+         });
+ 
+         // Focus on the editor instead of the search bar, as we want to ensure
+-        // that pressing the "Replace Next Match" button will work, even if the
++        // that pressing the ui::vez_i18n::label("Replace Next Match") button will work, even if the
+         // search bar is not focused.
+         cx.focus(&editor);
+ 
+diff --git a/crates/title_bar/src/application_menu.rs b/crates/title_bar/src/application_menu.rs
+index bde4ff6f2b55cfc6baa0dc4f3ec26ea052fe2115..bddd25f51e57a8b347da9daa4dae474dbbc7ad7b 100644
+--- a/crates/title_bar/src/application_menu.rs
++++ b/crates/title_bar/src/application_menu.rs
+@@ -143,7 +143,7 @@ impl ApplicationMenu {
+                         checked,
+                         disabled,
+                         ..
+-                    } => menu.action_checked_with_disabled(name, action, checked, disabled),
++                    } => menu.action_checked_with_disabled(ui::vez_i18n::label(name), action, checked, disabled),
+                     OwnedMenuItem::Submenu(submenu) => {
+                         submenu
+                             .items
+@@ -157,7 +157,7 @@ impl ApplicationMenu {
+                                     disabled,
+                                     ..
+                                 } => menu
+-                                    .action_checked_with_disabled(name, action, checked, disabled),
++                                    .action_checked_with_disabled(ui::vez_i18n::label(name), action, checked, disabled),
+                                 OwnedMenuItem::Submenu(_) => menu,
+                                 OwnedMenuItem::SystemMenu(_) => {
+                                     // A system menu doesn't make sense in this context, so ignore it
+@@ -226,7 +226,7 @@ impl ApplicationMenu {
+                     .trigger(
+                         Button::new(
+                             SharedString::from(format!("{}-menu-trigger", menu_name)),
+-                            menu_name,
++                            ui::vez_i18n::label(menu_name),
+                         )
+                         .style(ButtonStyle::Subtle)
+                         .label_size(LabelSize::Small)
+diff --git a/crates/title_bar/src/update_version.rs b/crates/title_bar/src/update_version.rs
+index b5164b23ea11715b781da5443943b9baed29982a..d6623d0c70a57ecd63b0bed7d9972dd7a519e511 100644
+--- a/crates/title_bar/src/update_version.rs
++++ b/crates/title_bar/src/update_version.rs
+@@ -124,6 +124,7 @@ impl UpdateVersion {
+ 
+ impl Render for UpdateVersion {
+     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        if let Some(render) = cx.try_global::<auto_update::ManagedUpdates>().map(|u| u.title) { return render(cx); }
+         if self.is_dismissed() {
+             return Empty.into_any_element();
+         }
+diff --git a/crates/ui/src/ui.rs b/crates/ui/src/ui.rs
+index 17e707f11b3a43392bff755f1ba7904b61b02f92..d1d305af04bdacdd30d636197c0fa5854b337821 100644
+--- a/crates/ui/src/ui.rs
++++ b/crates/ui/src/ui.rs
+@@ -10,6 +10,7 @@
+ pub mod component_prelude;
+ mod components;
+ pub mod prelude;
++pub mod vez_i18n;
+ mod styles;
+ mod traits;
+ pub mod utils;
+diff --git a/crates/workspace/src/pane.rs b/crates/workspace/src/pane.rs
+index 2f84ee06d324f4a8f1edb392d2c20f9713a3b5c3..2ba539f7bebd39c94d6d0ac3950ec03405aa7e6d 100644
+--- a/crates/workspace/src/pane.rs
++++ b/crates/workspace/src/pane.rs
+@@ -3159,7 +3159,7 @@ impl Pane {
+                                 }),
+                             )
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Others")
++                                ContextMenuEntry::new(ui::vez_i18n::label("Close Others"))
+                                     .action(Box::new(close_inactive_items_action.clone()))
+                                     .disabled(total_items == 1)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3175,7 +3175,7 @@ impl Pane {
+                             // We make this optional, instead of using disabled as to not overwhelm the context menu unnecessarily
+                             .extend(has_multibuffer_items.then(|| {
+                                 ContextMenuItem::Entry(
+-                                    ContextMenuEntry::new("Close Multibuffers")
++                                    ContextMenuEntry::new(ui::vez_i18n::label("Close Multibuffers"))
+                                         .action(Box::new(close_multibuffers_action.clone()))
+                                         .handler(window.handler_for(
+                                             &pane,
+@@ -3192,7 +3192,7 @@ impl Pane {
+                             }))
+                             .separator()
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Left")
++                                ContextMenuEntry::new(ui::vez_i18n::label("Close Left"))
+                                     .action(Box::new(close_items_to_the_left_action.clone()))
+                                     .disabled(!has_items_to_left)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3206,7 +3206,7 @@ impl Pane {
+                                     })),
+                             ))
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Right")
++                                ContextMenuEntry::new(ui::vez_i18n::label("Close Right"))
+                                     .action(Box::new(close_items_to_the_right_action.clone()))
+                                     .disabled(!has_items_to_right)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -3221,7 +3221,7 @@ impl Pane {
+                             ))
+                             .separator()
+                             .item(ContextMenuItem::Entry(
+-                                ContextMenuEntry::new("Close Clean")
++                                ContextMenuEntry::new(ui::vez_i18n::label("Close Clean"))
+                                     .action(Box::new(close_clean_items_action.clone()))
+                                     .disabled(!has_clean_items)
+                                     .handler(window.handler_for(&pane, move |pane, window, cx| {
+@@ -4337,21 +4337,21 @@ fn default_render_tab_bar_buttons(
+             PopoverMenu::new("pane-tab-bar-popover-menu")
+                 .trigger_with_tooltip(
+                     IconButton::new("plus", IconName::Plus).icon_size(IconSize::Small),
+-                    Tooltip::text("New…"),
++                    Tooltip::text(ui::vez_i18n::label("New…")),
+                 )
+                 .anchor(Anchor::TopRight)
+                 .with_handle(pane.new_item_context_menu_handle.clone())
+                 .menu(move |window, cx| {
+                     Some(ContextMenu::build(window, cx, |menu, _, _| {
+-                        menu.action("New File", NewFile.boxed_clone())
+-                            .action("Open File", ToggleFileFinder::default().boxed_clone())
++                        menu.action(ui::vez_i18n::label("New File"), NewFile.boxed_clone())
++                            .action(ui::vez_i18n::label("Open File"), ToggleFileFinder::default().boxed_clone())
+                             .separator()
+-                            .action("Search Project", DeploySearch::default().boxed_clone())
+-                            .action("Search Symbols", ToggleProjectSymbols.boxed_clone())
++                            .action(ui::vez_i18n::label("Search Project"), DeploySearch::default().boxed_clone())
++                            .action(ui::vez_i18n::label("Search Symbols"), ToggleProjectSymbols.boxed_clone())
+                             .separator()
+-                            .action("New Terminal", NewTerminal::default().boxed_clone())
++                            .action(ui::vez_i18n::label("New Terminal"), NewTerminal::default().boxed_clone())
+                             .action(
+-                                "New Center Terminal",
++                                ui::vez_i18n::label("New Center Terminal"),
+                                 NewCenterTerminal::default().boxed_clone(),
+                             )
+                     }))
+@@ -4363,7 +4363,7 @@ fn default_render_tab_bar_buttons(
+                     IconButton::new("split", IconName::Split)
+                         .icon_size(IconSize::Small)
+                         .disabled(!can_clone && !can_split_move),
+-                    Tooltip::text("Split Pane"),
++                    Tooltip::text(ui::vez_i18n::label("Split Pane")),
+                 )
+                 .anchor(Anchor::TopRight)
+                 .with_handle(pane.split_item_context_menu_handle.clone())
+@@ -4371,15 +4371,15 @@ fn default_render_tab_bar_buttons(
+                     ContextMenu::build(window, cx, |menu, _, _| {
+                         let mode = SplitMode::MovePane;
+                         if can_split_move {
+-                            menu.action("Split Right", SplitRight { mode }.boxed_clone())
+-                                .action("Split Left", SplitLeft { mode }.boxed_clone())
+-                                .action("Split Up", SplitUp { mode }.boxed_clone())
+-                                .action("Split Down", SplitDown { mode }.boxed_clone())
++                            menu.action(ui::vez_i18n::label("Split Right"), SplitRight { mode }.boxed_clone())
++                                .action(ui::vez_i18n::label("Split Left"), SplitLeft { mode }.boxed_clone())
++                                .action(ui::vez_i18n::label("Split Up"), SplitUp { mode }.boxed_clone())
++                                .action(ui::vez_i18n::label("Split Down"), SplitDown { mode }.boxed_clone())
+                         } else {
+-                            menu.action("Split Right", SplitRight::default().boxed_clone())
+-                                .action("Split Left", SplitLeft::default().boxed_clone())
+-                                .action("Split Up", SplitUp::default().boxed_clone())
+-                                .action("Split Down", SplitDown::default().boxed_clone())
++                            menu.action(ui::vez_i18n::label("Split Right"), SplitRight::default().boxed_clone())
++                                .action(ui::vez_i18n::label("Split Left"), SplitLeft::default().boxed_clone())
++                                .action(ui::vez_i18n::label("Split Up"), SplitUp::default().boxed_clone())
++                                .action(ui::vez_i18n::label("Split Down"), SplitDown::default().boxed_clone())
+                         }
+                     })
+                     .into()
+diff --git a/crates/workspace/src/persistence.rs b/crates/workspace/src/persistence.rs
+index cf678f2f628a97f4e84d3b73de168fb06986c97e..fda1b124ba995028ca4736c262cf6abdc812c5ca 100644
+--- a/crates/workspace/src/persistence.rs
++++ b/crates/workspace/src/persistence.rs
+@@ -2091,6 +2091,10 @@ impl WorkspaceDb {
+     }
+ 
+     async fn all_paths_exist_with_a_directory(paths: &[PathBuf], fs: &dyn Fs) -> bool {
++        Self::existing_roots(paths, fs, false).await
++    }
++
++    async fn existing_roots(paths: &[PathBuf], fs: &dyn Fs, allow_files_only: bool) -> bool {
+         let mut any_dir = false;
+         for path in paths {
+             match fs.metadata(path).await.ok().flatten() {
+@@ -2102,7 +2106,7 @@ impl WorkspaceDb {
+                 }
+             }
+         }
+-        any_dir
++        allow_files_only || any_dir
+     }
+ 
+     // Returns the raw recent workspace history. Scratch workspaces (no paths) are filtered
+@@ -2288,6 +2292,16 @@ impl WorkspaceDb {
+         last_session_id: &str,
+         last_session_window_stack: Option<Vec<WindowId>>,
+         fs: &dyn Fs,
++    ) -> Result<Vec<SessionWorkspace>> {
++        self.session_locations(last_session_id, last_session_window_stack, fs, false).await
++    }
++
++    pub async fn session_locations(
++        &self,
++        last_session_id: &str,
++        last_session_window_stack: Option<Vec<WindowId>>,
++        fs: &dyn Fs,
++        allow_files_only: bool,
+     ) -> Result<Vec<SessionWorkspace>> {
+         let mut workspaces = Vec::new();
+ 
+@@ -2308,7 +2322,7 @@ impl WorkspaceDb {
+                 continue;
+             }
+ 
+-            if paths.is_empty() || Self::all_paths_exist_with_a_directory(paths.paths(), fs).await {
++            if paths.is_empty() || Self::existing_roots(paths.paths(), fs, allow_files_only).await {
+                 workspaces.push(SessionWorkspace {
+                     workspace_id,
+                     location: SerializedWorkspaceLocation::Local,
+diff --git a/crates/zed/src/main.rs b/crates/zed/src/main.rs
+index e9ae5831e5b3413dbb68422833e7f52d7e43bb4e..2913ff232b40ea2f5e25608aa9eda935133729e6 100644
+--- a/crates/zed/src/main.rs
++++ b/crates/zed/src/main.rs
+@@ -4,6 +4,8 @@
+ mod reliability;
+ mod watcher_debug;
+ mod zed;
++mod typst_preview;
++static VEZ_RESTORE_SESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ // Ensure the binary name stays in sync with APP_NAME so that the paths used
+ // at runtime (data dir, config dir, etc.) match what the binary is called.
+@@ -224,6 +226,9 @@ fn main() {
+     util::prevent_root_execution();
+ 
+     let args = Args::parse();
++    #[cfg(target_os = "windows")]
++    let args = { let mut args = args; if args.user_data_dir.is_none() { args.user_data_dir = typst_preview::managed_profile(); } args };
++    VEZ_RESTORE_SESSION.store(args.vez_restore_session, std::sync::atomic::Ordering::Relaxed);
+ 
+     // `zed --askpass` Makes zed operate in nc/netcat mode for use with askpass
+     #[cfg(not(target_os = "windows"))]
+@@ -506,7 +511,7 @@ fn main() {
+         if let Some(app_commit_sha) = app_commit_sha {
+             AppCommitSha::set_global(app_commit_sha, cx);
+         }
+-        settings::init(cx);
++        typst_preview::init_settings(cx);
+         zlog_settings::init(cx);
+         zed::watch_settings_files(fs.clone(), cx);
+         handle_keymap_file_changes(user_keymap_file_rx, user_keymap_watcher, cx);
+@@ -769,6 +774,7 @@ fn main() {
+         markdown_preview::init(cx);
+         tabular_data_preview::init(cx);
+         svg_preview::init(cx);
++        typst_preview::init(cx);
+         onboarding::init(cx);
+         settings_ui::init(cx);
+         keymap_editor::init(cx);
+@@ -2060,6 +2066,10 @@ pub(crate) async fn restorable_workspace_locations(
+         )
+     });
+ 
++    let updating = VEZ_RESTORE_SESSION.swap(false, std::sync::atomic::Ordering::Relaxed);
++    if updating {
++        restore_behavior = workspace::RestoreOnStartupBehavior::LastSession;
++    }
+     if last_session_id.is_none()
+         && matches!(
+             restore_behavior,
+@@ -2086,13 +2096,14 @@ pub(crate) async fn restorable_workspace_locations(
+             if let Some(last_session_id) = last_session_id {
+                 let ordered = last_session_window_stack.is_some();
+ 
+-                let mut locations = workspace::last_session_workspace_locations(
+-                    &db,
++                let mut locations = db.session_locations(
+                     &last_session_id,
+                     last_session_window_stack,
+                     app_state.fs.as_ref(),
++                    updating,
+                 )
+                 .await
++                .log_err()
+                 .filter(|locations| !locations.is_empty());
+ 
+                 // Since last_session_window_order returns the windows ordered front-to-back
+@@ -2164,6 +2175,8 @@ struct Args {
+     /// On Windows, the default is `%LOCALAPPDATA%\Zed`.
+     #[arg(long, value_name = "DIR", verbatim_doc_comment)]
+     user_data_dir: Option<String>,
++    #[arg(long, hide = true)]
++    vez_restore_session: bool,
+ 
+     /// The username and WSL distribution to use when opening paths. If not specified,
+     /// Zed will attempt to open the paths directly.
+diff --git a/crates/zed/src/zed.rs b/crates/zed/src/zed.rs
+index 944a11c5b0147eb36c6ca0426981ab85667ad4b1..64b516d3b9b4176ee52b04922d297afe6b5cbf67 100644
+--- a/crates/zed/src/zed.rs
++++ b/crates/zed/src/zed.rs
+@@ -1578,6 +1578,8 @@ fn open_about_window(cx: &mut App) {
+                 ""
+             };
+             let message: SharedString = format!("{release_channel_name} {version} {debug}").into();
++            #[cfg(windows)]
++            let message = crate::typst_preview::updates::about(cx).unwrap_or(message);
+             let commit = AppCommitSha::try_global(cx)
+                 .map(|sha| sha.full())
+                 .filter(|commit| !commit.is_empty())
+@@ -1650,7 +1652,7 @@ fn open_about_window(cx: &mut App) {
+                                     .color(Color::Muted)
+                                     .size(LabelSize::XSmall),
+                             )
+-                            .child(Label::new(self.full_version.clone()).size(LabelSize::Small)),
++                            .child(Label::new(format!("Zed {}", self.full_version)).size(LabelSize::Small)),
+                     )
+                     .child(
+                         h_flex()
+@@ -1736,7 +1738,7 @@ fn open_about_window(cx: &mut App) {
+     let open_window = cx.open_window(
+         WindowOptions {
+             titlebar: Some(TitlebarOptions {
+-                title: Some("About Zed".into()),
++                title: Some("About Vez".into()),
+                 appears_transparent: true,
+                 traffic_light_position: Some(point(px(12.), px(12.))),
+             }),
+diff --git a/crates/zed/src/zed/app_menus.rs b/crates/zed/src/zed/app_menus.rs
+index aff790d5cce1d206454981df5e81ffa1be9269c7..9a8a641f37f7f20fa6657369d51db0f07d2f16b1 100644
+--- a/crates/zed/src/zed/app_menus.rs
++++ b/crates/zed/src/zed/app_menus.rs
+@@ -68,11 +68,12 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+ 
+     vec![
+         Menu {
+-            name: "Zed".into(),
++            name: "Vez".into(),
+             disabled: false,
+             items: vec![
+-                MenuItem::action("About Zed", zed_actions::About),
++                MenuItem::action("About Vez", zed_actions::About),
+                 MenuItem::action("Check for Updates", auto_update::Check),
++                crate::typst_preview::manual_menu(),
+                 MenuItem::separator(),
+                 MenuItem::submenu(Menu::new("Settings").items([
+                     MenuItem::action("Open Settings", zed_actions::OpenSettings),
+@@ -103,13 +104,13 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+                 MenuItem::action("Install CLI", install_cli::InstallCliBinary),
+                 MenuItem::separator(),
+                 #[cfg(target_os = "macos")]
+-                MenuItem::action("Hide Zed", super::Hide),
++                MenuItem::action("Hide Vez", super::Hide),
+                 #[cfg(target_os = "macos")]
+                 MenuItem::action("Hide Others", super::HideOthers),
+                 #[cfg(target_os = "macos")]
+                 MenuItem::action("Show All", super::ShowAll),
+                 MenuItem::separator(),
+-                MenuItem::action("Quit Zed", Quit),
++                MenuItem::action("Quit Vez", Quit),
+             ],
+         },
+         Menu {
+@@ -121,6 +122,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+                 MenuItem::separator(),
+                 #[cfg(not(target_os = "macos"))]
+                 MenuItem::action("Open File...", workspace::OpenFiles),
++                MenuItem::action(ui::vez_i18n::label(if cx.try_global::<settings_ui::typst_features::Features>().is_some_and(|v| v.pdf_window) { "Open PDF in Tab…" } else { "Open PDF in Separate Window…" }), crate::typst_preview::OpenPdfAlternate),
+                 MenuItem::action(
+                     if cfg!(not(target_os = "macos")) {
+                         "Open Folder..."
+@@ -137,6 +139,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+                 MenuItem::action("Save", workspace::Save { save_intent: None }),
+                 MenuItem::action("Save As…", workspace::SaveAs),
+                 MenuItem::action("Save All", workspace::SaveAll { save_intent: None }),
++                crate::typst_preview::typst_menu(),
+                 MenuItem::separator(),
+                 MenuItem::action(
+                     "Close Editor",
+@@ -304,6 +307,8 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+             name: "Help".into(),
+             disabled: false,
+             items: vec![
++                crate::typst_preview::manual_menu(),
++                MenuItem::action("Check for Updates", auto_update::Check),
+                 MenuItem::action(
+                     "View Release Notes Locally",
+                     auto_update_ui::ViewReleaseNotesLocally,
+@@ -314,7 +319,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
+                 MenuItem::separator(),
+                 MenuItem::action("File Bug Report...", zed_actions::feedback::FileBugReport),
+                 MenuItem::action("Request Feature...", zed_actions::feedback::RequestFeature),
+-                MenuItem::action("Email Us...", zed_actions::feedback::EmailZed),
++                MenuItem::action("Email Zed...", zed_actions::feedback::EmailZed),
+                 MenuItem::separator(),
+                 MenuItem::action(
+                     "Documentation",

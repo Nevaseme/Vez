@@ -102,6 +102,61 @@ impl PageCache {
     }
 }
 
+pub(super) async fn figure_frames(
+    binary: &Path,
+    helper: &Path,
+    options: &Value,
+    marked: String,
+    token: &str,
+) -> Result<Vec<[f32; 8]>> {
+    use super::preview_platform;
+    ensure!(
+        !token.is_empty() && token.len() <= 64 && token.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Invalid figure request"
+    );
+    let file = std::path::Path::new(options["file"].as_str().context("Missing document")?);
+    let root = std::path::Path::new(options["root"].as_str().context("Missing project")?);
+    ensure!(preview_root::plain(root, file), "Choose a local document.");
+    let input = file.with_file_name(format!(".vez-layout-{token}.typ"));
+    let source = preview_platform::query_file(&input, &marked)?;
+    drop(marked);
+    let output = pdf(binary, root, &input, &options["compiler"]).await?;
+    drop(source);
+    let mut child = compiler::command(helper)
+        .arg("pdf-worker")
+        .arg(&output.path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let query = async {
+        use smol::io::AsyncWriteExt as _;
+        let mut stream = child.stdin.take().context("Missing request pipe")?;
+        stream.write_all(&[6, 0, 0, 0, 0, 0, 0, 0, 0]).await?;
+        stream
+            .write_all(&(token.len() as u32).to_le_bytes())
+            .await?;
+        stream.write_all(token.as_bytes()).await?;
+        stream.flush().await?;
+        drop(stream);
+        let reply =
+            compiler::read_limited(child.stdout.take().context("Missing reply pipe")?, 2 << 20)
+                .await?;
+        ensure!(
+            child.status().await?.success()
+                && reply.len() >= 4
+                && reply[..4] == ((reply.len() - 4) as u32).to_le_bytes(),
+            "Could not read figure bounds"
+        );
+        anyhow::Ok(serde_json::from_slice::<Vec<[f32; 8]>>(&reply[4..])?)
+    };
+    smol::future::or(query, async {
+        smol::Timer::after(std::time::Duration::from_secs(45)).await;
+        anyhow::bail!("Measuring the figures timed out.")
+    })
+    .await
+}
+
 pub(super) async fn pdf(
     binary: &Path,
     root: &Path,
@@ -265,6 +320,42 @@ mod tests {
             assert_eq!(key(), None);
         }
         assert!(!preview_root::plain(root, &root.join("x/../a.typ")));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "runs with the bundled Tinymist"]
+    fn figure_measurement_uses_a_private_sibling() -> Result<()> {
+        let exe = PathBuf::from(std::env::var_os("VEZ_TEST_TINYMIST").context("Missing compiler")?);
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let file = root.join("main.typ");
+        fs::write(&file, "unchanged")?;
+        fs::write(root.join("part.typ"), "#rect(width:40pt,height:24pt)")?;
+        let token = "abc123";
+        let marked = r##"#link("https://vez.invalid/abc123/0")[#include "part.typ"]
+#link("https://vez.invalid/abc123/1")[a] #pagebreak() #link("https://vez.invalid/abc123/1")[b]"##;
+        let source = root.join(".vez-layout-abc123.typ");
+        if let Some(helper) = std::env::var_os("VEZ_TEST_PDF_WORKER") {
+            let options = serde_json::json!({"file":file,"root":root});
+            let data = smol::block_on(figure_frames(
+                &exe,
+                &PathBuf::from(helper),
+                &options,
+                marked.to_owned(),
+                token,
+            ))?;
+            assert_eq!(data.len(), 1);
+            let [i, page, x, y, r, b, _, _] = data[0];
+            assert_eq!((i, page), (0., 0.));
+            assert!((r - x - 40.).abs() < 0.01 && (b - y - 24.).abs() < 0.01);
+        } else {
+            let _guard = super::super::preview_platform::query_file(&source, marked)?;
+            let result = smol::block_on(pdf(&exe, root, &source, &Value::Null))?;
+            assert!(result.path.is_file());
+        }
+        assert!(!source.exists());
+        assert_eq!(fs::read_to_string(file)?, "unchanged");
         Ok(())
     }
 

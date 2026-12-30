@@ -93,6 +93,7 @@ namespace TypstTools {
             foreach(string text in new[]{"#read(\"paper\")","file/dir","a\nb",new string('c',121)}){
                 try{ChemicalNames.Query(text);throw new Exception("Submitted code");}catch(InvalidDataException){}
             }
+            Assert(ChemicalNames.SearchName("エタノール")=="ethanol","local Japanese name to PubChem");
             var hits=ChemicalNames.Parse(@"{""PropertyTable"":{""Properties"":[{""CID"":702,""Title"":""Ethanol"",""SMILES"":""CCO""},{""CID"":1,""Title"":""X"",""SMILES"":""#bad ""}]}}");
             Assert(hits.Length==1&&hits[0].Label.Contains("702"),"safe PubChem results");
             var inputs=new[]{@"F/C=C\F","C1CCCCC1","[Na+].[Cl-]","CC(=O)O.CCO>>CC(=O)OCC.O","CCO\r\nCC(=O)O"};

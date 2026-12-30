@@ -49,6 +49,18 @@ mod saved_preview;
 mod document_files;
 #[path = "writing_files.rs"]
 mod writing_files;
+#[cfg(unix)]
+#[path = "research.rs"]
+mod research;
+#[cfg(unix)]
+#[path = "research_ui.rs"]
+mod research_ui;
+#[cfg(unix)]
+#[path = "tinymist_portable.rs"]
+mod tinymist_portable;
+#[cfg(unix)]
+#[path = "writing_portable.rs"]
+mod writing_portable;
 #[path = "writing_picker.rs"]
 mod writing_picker;
 #[path = "writing_table.rs"]
@@ -1289,6 +1301,7 @@ impl Render for Preview {
 
 #[path = "typst_tools.rs"]
 mod typst_tools;
+pub(crate) use typst_tools::OpenPdfAlternate;
 use typst_tools::*;
 #[path = "tinymist_tools.rs"]
 mod tinymist_tools;

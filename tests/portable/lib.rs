@@ -38,3 +38,6 @@ mod vez_i18n;
 mod writing_table;
 #[path = "../../src/writing_library.rs"]
 mod writing_library;
+
+#[path = "../../src/research.rs"]
+mod research;

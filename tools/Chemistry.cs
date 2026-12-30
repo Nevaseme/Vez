@@ -297,6 +297,7 @@ namespace TypstTools {
                 if(name!=null)Input.Text=name;
                 return;
             }
+            query=ChemicalNames.SearchName(query);
             try{ChemicalNames.Query(query);}catch(InvalidDataException ex){Status.Text=ex.Message;return;}
             if(MessageBox.Show(this,T("Send this name to PubChem (NCBI)?","この名前を PubChem (NCBI) に送信しますか？")+
                 "\n\n"+query,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;

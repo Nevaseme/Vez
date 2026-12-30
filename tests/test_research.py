@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Offline contracts for the optional research tools. No third-party imports."""
 import ast
+import tempfile
+import zipfile
 from pathlib import Path
 import re
 import runpy
@@ -36,6 +38,44 @@ class Research(unittest.TestCase):
             self.assertTrue({"probe", "run", "main"} <= {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
             for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
                 self.assertNotIn(ast.unparse(call.func).split(".")[-1], {"exec", "eval", "parse_expr", "sympify"})
+
+    def test_platform_matrix(self):
+        native = runpy.run_path(str(TOOLS / "portable.py"))
+        lock = (TOOLS / "portable.tsv").read_text()
+        for os_name, arch in (("Darwin","x86_64"), ("Darwin","arm64"),
+                              ("Linux","x86_64"), ("Linux","aarch64")):
+            for minor in (12, 13, 14):
+                for feature in native["PACKAGES"]:
+                    selected = native["select"](lock,feature,os_name,arch,minor)
+                    for size,digest,path in selected.values():
+                        self.assertRegex(digest, "^[a-f0-9]{64}$")
+                        self.assertGreater(size,0)
+                        self.assertRegex(path, r"^[a-zA-Z0-9_./+-]+\.whl$")
+
+    def test_portable_writing(self):
+        tools = runpy.run_path(str(TOOLS.parent / "writing.py"))
+        run = tools["run"]
+        self.assertEqual(tools["formula"](r"\frac{a}{b}",False), "$frac(a, b)$")
+        self.assertRaises(ValueError,tools["formula"],r"\input{x}",False)
+        self.assertIn("#table", [r["text"] for r in run(dict(mode="fix",text="#tabl",start=4))])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            file = root / "sample.md"
+            file.write_text("[[other]]")
+            (root / "other.md").write_text("[[sample]]")
+            args = dict(root=str(root),file=str(file),text=file.read_text())
+            self.assertEqual(run(dict(args,mode="links"))[0]["open"], str(root / "other.md"))
+            request = dict(args,mode="review",text="🙌決定",start=4,end=10)
+            version = run(request)["version"]
+            run(dict(request,action="add",version=version,author="A",comment="B",replacement="C"))
+            changed = dict(request,action="apply",version=run(request)["version"],index=0)
+            self.assertEqual(run(changed),dict(start=4,end=10,text="C"))
+            self.assertRaises(ValueError,run,dict(changed,text="🙌決定決定"))
+            self.assertRaises(ValueError,run,dict(changed,action="remove",version=version))
+            dest = root/"example.zip"
+            run(dict(mode="zip",root=str(root),dest=str(dest),files=[str(file)]))
+            with zipfile.ZipFile(dest) as archive:
+                self.assertEqual(archive.namelist(),["sample.md"])
 
     def test_plots(self):
         helpers = runpy.run_path(str(TOOLS / "common.py"))

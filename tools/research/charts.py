@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 def probe(feature):
-    import numpy, pymatio, python_calamine, resvg_py
+    import numpy, python_calamine, resvg_py
+    if sys.platform == "win32":
+        import pymatio
+    else:
+        import scipy.io
     if feature == "regression":
         from scipy.optimize import curve_fit
 
@@ -9,7 +13,6 @@ def matrix(r):
     import numpy as np
     from itertools import chain
     if r["ext"] == "mat":
-        import pymatio
         import tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as d:
@@ -19,7 +22,12 @@ def matrix(r):
             previous = os.getcwd()
             try:
                 os.chdir(d)
-                raw = pymatio.loadmat(name.name)
+                if sys.platform == "win32":
+                    import pymatio
+                    raw = pymatio.loadmat(name.name)
+                else:
+                    from scipy.io import loadmat
+                    raw = loadmat(name.name)
             finally:
                 os.chdir(previous)
         arrays = {k: v for k, v in raw.items() if not k.startswith("_") and isinstance(v, np.ndarray)

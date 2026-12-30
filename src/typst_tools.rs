@@ -220,7 +220,11 @@ fn run_editor_tool(
             })?;
             return Ok(());
         }
-        let text = match insert_dialog(kind, &path, &root).await {
+        #[cfg(unix)]
+        let inserted = writing_portable::image(&path,&root,cx).await;
+        #[cfg(not(unix))]
+        let inserted = insert_dialog(kind, &path, &root).await;
+        let text = match inserted {
             Ok(text) if text.is_empty() => return Ok(()),
             Ok(text) => text,
             Err(err) => {
@@ -697,6 +701,20 @@ fn writing_command(
         }
         return;
     }
+    #[cfg(unix)]
+    if mode == "paste" {
+        if let Some(ed) = ed
+            && let Some(item) = cx.read_from_clipboard()
+            && item.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::Image(_)))
+        {
+            ed.update(cx, |ed, cx| ed.paste_item(&item, win, cx));
+        } else {
+            ws.show_error(anyhow::anyhow!("{}", writing_ui::writing_label(
+                "Copy an image first.", "先に画像をコピーしてください。"
+            )), cx);
+        }
+        return;
+    }
     run_writing(ws, ed, mode, None, win, cx);
 }
 
@@ -845,7 +863,7 @@ fn run_writing(
                         | "reference"
                         | "doi-cite"
                         | "doi-only"
-                ) {
+                ) || cfg!(unix) {
                     payload["start"] = json!(start);
                     payload["end"] = json!(end);
                 } else {
@@ -1015,6 +1033,13 @@ fn run_writing(
         } else if mode.starts_with("tm-") {
             tinymist_tool(mode, payload, language_server, &ws, cx).await
         } else {
+            #[cfg(unix)]
+            if matches!(mode, "research" | "chemistry") {
+                research_ui::show(mode, payload, &ws, cx).await
+            } else {
+                writing_portable::show(mode, payload, &ws, cx).await
+            }
+            #[cfg(not(unix))]
             writing_request(mode, payload).await
         };
         let result: Result<()> = async {

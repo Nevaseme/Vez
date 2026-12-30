@@ -12,10 +12,40 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "builder"))
 import core
+import patches
 
 VERSION = "1.33.0"
 COMMIT = "a" * 40
 TAG = "v1.33.0-r123"
+
+
+class Integration(unittest.TestCase):
+    def test_context_drift_and_conflicting_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "checkout"
+            src.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git","-C",str(src), "-c","user.name=Test",
+                    "-c","user.email=test@example.org","-c","core.autocrlf=false", "-c","commit.gpgsign=false", *args])
+            git("init","-q")
+            code = src / "target.rs"
+            original = "a\nb\nc\nd\ne\nf\ng\n"
+            code.write_bytes(original.encode())
+            git("add","target.rs")
+            git("commit","-qm","Base")
+            code.write_bytes(original.replace("d","ours").encode())
+            (Path(tmp) / "test.patch").write_bytes(git("diff","--full-index"))
+            with self.assertRaises(ValueError):
+                patches.apply(src,Path(tmp))
+            upstream = original.replace("b","upstream")
+            code.write_bytes(upstream.encode())
+            git("commit","-qam","Upstream")
+            self.assertTrue(patches.apply(src,Path(tmp)))
+            self.assertEqual(code.read_text(),upstream.replace("d","ours"))
+            code.write_bytes(upstream.replace("d","conflict").encode())
+            git("commit","-qam","Conflict")
+            with self.assertRaisesRegex(ValueError,"integration failed"):
+                patches.apply(src,Path(tmp))
 
 
 class PreviewDispatch(unittest.TestCase):
@@ -50,7 +80,7 @@ class SourceBundle(unittest.TestCase):
         ).splitlines()
         self.assertCountEqual(copied, core.EDITOR_MODULES)
         names = {Path(path).name for path in copied}
-        self.assertEqual(names, {"chemical_names.tsv"} | {p.name for p in (core.ROOT / "src").glob("*.rs")})
+        self.assertEqual(names, {"chemical_names.tsv"} | {Path(f).name for f in core.RESEARCH_FILES} | {p.name for p in (core.ROOT / "src").glob("*.rs")})
         self.assertEqual(len(core.EDITOR_MODULES), len(set(core.EDITOR_MODULES)))
 
 
@@ -64,7 +94,7 @@ class Routing(unittest.TestCase):
             src, dst = core.ROOT / name, self.root / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             if src.is_dir():
-                shutil.copytree(src, dst)
+                shutil.copytree(src, dst, dirs_exist_ok=True)
             else:
                 shutil.copyfile(src, dst)
         self.stage = self.base / "stage"
@@ -106,8 +136,8 @@ class Routing(unittest.TestCase):
         for mode, names in (
             ("reuse", ("manager/Manager.cs", "manager/Maintenance.cs", "tools/Program.cs", "builder/Package.py",
                        "tools/NativePdf.cs", "manager/Manager.manifest", "manager/SetupForm.cs", "manager/Explorer.cs")),
-            ("build", ("src/typst_preview.rs", "src/markdown.patch", "src/new.inc",
-                       "Apply.ps1", "builder/Patch.ps1", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),
+            ("build", ("src/typst_preview.rs", "patches/markdown.patch", "src/new.inc",
+                       "Apply.ps1", "builder/patches.py", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),
         ):
             for name in names:
                 with self.subTest(name=name):

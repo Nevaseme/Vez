@@ -1,0 +1,212 @@
+diff --git a/crates/settings/src/vscode_import.rs b/crates/settings/src/vscode_import.rs
+index 04757dd3989be6d77eb66399914b0bbbddecfc82..a4811c8aed86e24ebf3b168df7059f7d330a15e7 100644
+--- a/crates/settings/src/vscode_import.rs
++++ b/crates/settings/src/vscode_import.rs
+@@ -181,6 +181,7 @@ impl VsCodeSettings {
+ 
+     pub fn settings_content(&self) -> SettingsContent {
+         SettingsContent {
++            vez: None,
+             agent: self.agent_settings_content(),
+             agent_servers: None,
+             audio: None,
+diff --git a/crates/settings_content/src/fallible_options.rs b/crates/settings_content/src/fallible_options.rs
+index 847e7df5dd3277c17bea9d270fca903fe8ba932e..b98ef41b193891c65896974afdfc8ef8daa6949e 100644
+--- a/crates/settings_content/src/fallible_options.rs
++++ b/crates/settings_content/src/fallible_options.rs
+@@ -157,7 +157,7 @@ where
+ }
+ 
+ #[inline(never)]
+-fn recover_deserialization_error(recover: &mut dyn FnMut(&mut dyn FnMut(&dyn Display))) {
++pub(crate) fn recover_deserialization_error(recover: &mut dyn FnMut(&mut dyn FnMut(&dyn Display))) {
+     ERRORS.with_borrow_mut(|errors| {
+         if let Some(errors) = errors {
+             recover(&mut |error| errors.push(anyhow::anyhow!("{error}")));
+diff --git a/crates/settings_content/src/settings_content.rs b/crates/settings_content/src/settings_content.rs
+index 68e607f7af0af0d52b98da66b5c8e0ebeb831963..d2688664bf3cc228b3e0bf663af0850d80081fc3 100644
+--- a/crates/settings_content/src/settings_content.rs
++++ b/crates/settings_content/src/settings_content.rs
+@@ -12,6 +12,8 @@ mod terminal;
+ mod theme;
+ mod title_bar;
+ mod workspace;
++mod vez_settings;
++pub use vez_settings::*;
+ 
+ pub use action::{ActionName, ActionWithArguments, CommandAliasTarget};
+ pub use agent::*;
+@@ -337,6 +339,8 @@ pub enum ReduceMotionMode {
+ #[with_fallible_options]
+ #[derive(Debug, PartialEq, Default, Clone, Serialize, JsonSchema, MergeFrom)]
+ pub struct SettingsContent {
++    /// Vez editor and document preferences.
++    pub vez: Option<Box<VezSettings>>,
+     #[serde(flatten)]
+     pub project: ProjectSettingsContent,
+ 
+@@ -574,7 +578,7 @@ impl SettingsContent {
+ fallible_options::flattened_deserialize!(SettingsContent {
+     sections: { project, theme, extension, workspace, editor, remote },
+     options: {
+-        call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
++        call_hierarchy, command_palette, file_finder, vez, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
+         agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
+         git,
+         global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
+diff --git a/crates/settings_ui/src/page_data.rs b/crates/settings_ui/src/page_data.rs
+index f5af877fca052d94920cd3c451789126c7a898be..010327365b6a2bb6c2734e02e371238edc0fc31f 100644
+--- a/crates/settings_ui/src/page_data.rs
++++ b/crates/settings_ui/src/page_data.rs
+@@ -139,6 +139,14 @@ fn general_page(cx: &App) -> SettingsPage {
+     fn general_settings_section(_cx: &App) -> Vec<SettingsPageItem> {
+         vec![
+             SettingsPageItem::SectionHeader("General Settings"),
++            SettingsPageItem::SubPageLink(SubPageLink {
++                title: "Vez".into(),
++                r#type: Default::default(),
++                description: Some("Updates, language, PDF export and preview options".into()),
++                search_aliases: &["Typst", "Updates", "Auto Update", "Versions", "Restore", "Live preview", "Dark preview", "Dark mode", "PDF", "GPUI", "Edit PDF", "Draft", "Low RAM", "Japanese UI", "日本語", "自動出力", "保存時", "Export PDF", "On Save", "Tinymist"],
++                json_path: None, in_json: false, files: USER | PROJECT,
++                render: crate::typst_features::render,
++            }),
+             SettingsPageItem::SettingItem(SettingItem {
+                 title: "Accessible Mode",
+                 description: "Optimize Zed's interface for assistive technology such as screen readers. When enabled, otherwise-collapsed controls stay expanded and keyboard-reachable.",
+@@ -497,6 +505,7 @@ fn general_page(cx: &App) -> SettingsPage {
+         ]
+     }
+ 
++    #[cfg(not(target_os = "windows"))]
+     fn auto_update_section() -> [SettingsPageItem; 2] {
+         [
+             SettingsPageItem::SectionHeader("Auto Update"),
+@@ -546,7 +555,7 @@ fn general_page(cx: &App) -> SettingsPage {
+             workspace_restoration_section(),
+             scoped_settings_section(),
+             privacy_section(),
+-            auto_update_section(),
++
+             extensions_section(),
+         )
+         .into(),
+diff --git a/crates/settings_ui/src/settings_ui.rs b/crates/settings_ui/src/settings_ui.rs
+index 86aab95045ec58130f11a2e4f1e56874b7c9f11b..cc7f14783b60e107071f291b6ceccdf9a350c38b 100644
+--- a/crates/settings_ui/src/settings_ui.rs
++++ b/crates/settings_ui/src/settings_ui.rs
+@@ -1,5 +1,6 @@
+ mod components;
+ mod page_data;
++pub mod typst_features;
+ pub mod pages;
+ 
+ use agent_skills::SkillIndex;
+@@ -1250,7 +1251,7 @@ impl SettingsPageItem {
+ 
+         match self {
+             SettingsPageItem::SectionHeader(header) => {
+-                SettingsSectionHeader::new(SharedString::new_static(header)).into_any_element()
++                SettingsSectionHeader::new(SharedString::new_static(ui::vez_i18n::label(*header))).into_any_element()
+             }
+             SettingsPageItem::SettingItem(setting_item) => {
+                 let (field_with_padding, _) =
+@@ -1278,7 +1279,7 @@ impl SettingsPageItem {
+                                 .relative()
+                                 .w_full()
+                                 .max_w_1_2()
+-                                .child(Label::new(sub_page_link.title.clone()))
++                                .child(Label::new(ui::vez_i18n::label(sub_page_link.title.clone())))
+                                 .when_some(
+                                     sub_page_link.description.as_ref(),
+                                     |this, description| {
+@@ -1414,7 +1415,7 @@ impl SettingsPageItem {
+                                 .relative()
+                                 .w_full()
+                                 .max_w_1_2()
+-                                .child(Label::new(action_link.title.clone()))
++                                .child(Label::new(ui::vez_i18n::label(action_link.title.clone())))
+                                 .when_some(
+                                     action_link.description.as_ref(),
+                                     |this, description| {
+@@ -1486,7 +1487,7 @@ fn render_settings_item_layout(
+                     h_flex()
+                         .w_full()
+                         .gap_1()
+-                        .child(Label::new(SharedString::new_static(title)))
++                        .child(Label::new(SharedString::new_static(ui::vez_i18n::label(title))))
+                         .when_some(reset_fn, |this, reset_to_default| {
+                             this.child(
+                                 IconButton::new("reset-to-default-btn", IconName::Undo)
+@@ -1847,7 +1848,7 @@ impl SettingsWindow {
+         let current_file = SettingsUiFile::User;
+         let search_bar = cx.new(|cx| {
+             let mut editor = Editor::single_line(window, cx);
+-            editor.set_placeholder_text("Search settings…", window, cx);
++            editor.set_placeholder_text(ui::vez_i18n::label("Search settings…"), window, cx);
+             editor
+         });
+         cx.subscribe(&search_bar, |this, _, event: &EditorEvent, cx| {
+@@ -2474,6 +2475,9 @@ impl SettingsWindow {
+             key_index: usize,
+             input: &str,
+         ) {
++            if ui::vez_i18n::enabled() && let Some(alias) = ui::vez_i18n::japanese(input) {
++                fuzzy_match_candidates.push(StringMatchCandidate::new(key_index, alias));
++            }
+             for word in input.split_ascii_whitespace() {
+                 fuzzy_match_candidates.push(StringMatchCandidate::new(key_index, word));
+             }
+@@ -3287,7 +3291,7 @@ impl SettingsWindow {
+                                     .map(|(entry_index, entry)| {
+                                         TreeViewItem::new(
+                                             ("settings-ui-navbar-entry", entry_index),
+-                                            entry.title,
++                                            ui::vez_i18n::label(entry.title),
+                                         )
+                                         .track_focus(&entry.focus_handle)
+                                         .root_item(entry.is_root)
+@@ -3615,7 +3619,7 @@ impl SettingsWindow {
+                     ),
+                     "/".into(),
+                 )
+-                .map(|item| Label::new(item).color(Color::Muted)),
++                .map(|item| Label::new(ui::vez_i18n::label(item)).color(Color::Muted)),
+             )
+     }
+ 
+@@ -3627,7 +3631,7 @@ impl SettingsWindow {
+             .items_center()
+             .justify_center()
+             .gap_1()
+-            .child(Label::new("No Results"))
++            .child(Label::new(ui::vez_i18n::label("No Results")))
+             .child(
+                 Label::new(format!("No settings match \"{}\"", search_query))
+                     .size(LabelSize::Small)
+@@ -3680,7 +3684,7 @@ impl SettingsWindow {
+                         .when(settings_window.sub_page_stack.is_empty(), |element| {
+                             element.when_some(root_nav_label, |element, title| {
+                                 element
+-                                    .child(Label::new(title).size(LabelSize::Large).mt_2().mb_3())
++                                    .child(Label::new(ui::vez_i18n::label(title)).size(LabelSize::Large).mt_2().mb_3())
+                             })
+                         })
+                         .into_any_element();
+@@ -3836,7 +3840,7 @@ impl SettingsWindow {
+             page_content
+                 .when(self.sub_page_stack.is_empty(), |this| {
+                     this.when_some(root_nav_label, |this, title| {
+-                        this.child(Label::new(title).size(LabelSize::Large).mt_2().mb_3())
++                        this.child(Label::new(ui::vez_i18n::label(title)).size(LabelSize::Large).mt_2().mb_3())
+                     })
+                 })
+                 .children(items.iter().copied().enumerate().map(
+@@ -4050,7 +4054,7 @@ impl SettingsWindow {
+                         v_flex()
+                             .my_0p5()
+                             .gap_0p5()
+-                            .child(Label::new("Restricted Mode"))
++                            .child(Label::new(ui::vez_i18n::label("Restricted Mode")))
+                             .child(
+                                 Label::new(
+                                     "This project is in restricted mode. Some project settings may not apply.",

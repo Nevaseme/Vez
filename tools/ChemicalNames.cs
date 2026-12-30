@@ -34,6 +34,18 @@ namespace TypstTools {
             Program.Check(Choices(key)==null,"Select an isomer / 異性体を選択してください。");
             return key;
         }
+        internal static string SearchName(string input){
+            string value;
+            if(!names.TryGetValue(input.Trim(),out value))return input.Trim();
+            using(var file=new StringReader(ResearchTool.Resource("Vez.ChemicalNames"))){
+                string line;
+                while((line=file.ReadLine())!=null){
+                    var fields=line.Split('\t');
+                    if(fields[0]==value)return fields[2];
+                }
+            }
+            return input.Trim();
+        }
         internal static string Query(string name){
             // A lookup must be one short name, never a selection of prose, code or paths.
             Program.Check(name.Length<=120&&Regex.IsMatch(name,@"\A[\p{L}0-9][\p{L}0-9 ,\(\)\-']{0,119}\z|\A\([RSDEZ0-9,+\-]+\)-[\p{L}0-9 ,\(\)\-']+\z"),

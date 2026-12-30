@@ -23,13 +23,16 @@ CORE = ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/conpty.dll", "
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
-    "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
+    "typst_preview.rs", "typst_tools.rs", "chemistry.rs", "research.rs", "research_ui.rs", "writing_portable.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "live_render.rs", "live_transport.rs", "live_job.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "typst_dap.rs", "server_activity.rs",
+    "pdf_reader.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "compile_report.rs", "document_report.rs", "preview_platform.rs", "tinymist_tools.rs", "tinymist_portable.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
+RESEARCH_FILES = ("tools/writing.py", "tools/rdkit_worker.py", *(
+    "tools/research/" + name for name in ("portable.py", "portable.tsv", "common.py", "charts.py",
+                                          "diagrams.py", "crystals.py", "spectra.py", "algebra.py")))
 EDITOR_MODULES = tuple(
     f"crates/{crate}/src/{name}"
     for crate, names in (
@@ -41,8 +44,8 @@ EDITOR_MODULES = tuple(
         ("markdown", ("markdown_math.rs", "math_delimiters.rs", "math_raster.rs")),
     )
     for name in names
-)
-EDITOR_INPUTS = ("src", "Apply.ps1", "builder/Patch.ps1", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
+) + tuple("crates/zed/src/vez_research/" + Path(f).name for f in RESEARCH_FILES)
+EDITOR_INPUTS = (*RESEARCH_FILES, "src", "Apply.ps1", "patches", "builder/patches.py", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("manager", "tools", "licenses", "builder/Build-Manager.ps1",
                   "builder/Build-Tools.ps1", "builder/Package.py", "builder/Runtime.ps1", "builder/tinymist.json", "builder/Package.ps1")
