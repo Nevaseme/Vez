@@ -130,14 +130,33 @@ internal static partial class Manager {
         readonly Dictionary<string,string> files=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> folders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal bool Kept;
+        // A scanner or shell can briefly retain a read handle after launch.
+        // Only retry Windows sharing/lock violations, never permission or
+        // integrity failures. No files or integration state change in this pass.
+        internal static void CheckExclusive(string path){
+            for(int attempt=0;;attempt++){
+                if(attempt!=0)PlainPath(path);
+                try{
+                    using(File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}
+                    return;
+                }catch(IOException e){
+                    int reason=e.HResult&0xffff;
+                    if(reason!=32&&reason!=33)throw;
+                    if(attempt>=5){
+                        WriteLog("Uninstall busy: "+Path.GetFileName(path)+" ("+reason+")");
+                        throw new IOException(I18n.T("Vez を終了してからやり直してください。","Close Vez and try again."),e);
+                    }
+                    System.Threading.Thread.Sleep(50<<attempt);
+                }
+            }
+        }
         internal void Add(string path,string hash){
             PlainPath(path);
             if(!File.Exists(path))return;
             if(Feed.Hash(path)!=hash){Kept=true;return;}
             if(files.ContainsKey(path))return;
             if(Path.GetFileName(path)!=Feed.Program||!Identity(Controller).Equals(Identity(path))){
-                try{using(File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}}
-                catch(IOException){throw new IOException(I18n.T("Vez を終了してからやり直してください。","Close Vez and try again."));}
+                CheckExclusive(path);
             }
             files.Add(path,hash);
             for(string d=Path.GetDirectoryName(path);d!=null&&!d.Equals(InstallDir,StringComparison.OrdinalIgnoreCase);d=Path.GetDirectoryName(d))

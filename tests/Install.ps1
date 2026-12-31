@@ -18,6 +18,7 @@ $env:ZTM_TEST_UPDATE=$null
 $exe="$base\.build\manager\Manager.test.exe"
 $setup="$base\.build\manager\Setup.test.exe"
 & "$base\builder\Build-Manager.ps1" -Test
+& "$PSScriptRoot\Removal.ps1" -TestManager $exe -Folder $test
 $build=Get-Content "$files\BUILD.json" -Raw|ConvertFrom-Json
 $tag=$build.tag
 $versionText=$build.productVersion
