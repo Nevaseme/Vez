@@ -437,7 +437,7 @@ pub(super) fn sheet_paste(
     }
     let buffer = editor.buffer().read(cx).as_singleton()?;
     path_of(&buffer, cx)?;
-    if buffer.read(cx).len() > 8 * 1024 * 1024 || !figures::from_sheet() {
+    if buffer.read(cx).len() > 8 * 1024 * 1024 || !sheet::from_sheet() {
         return None;
     }
     if !table {
@@ -460,8 +460,8 @@ pub(super) fn sheet_paste(
     let anchor = editor.selections.newest_anchor().clone();
     let raw = raw.to_owned();
     let task = cx.background_spawn(async move {
-        if figures::blank_markup(&snapshot.text(), at)
-            && let Some(code) = figures::table(&raw)
+        if writing_table::blank_markup(&snapshot.text(), at)
+            && let Some(code) = writing_table::from_sheet(&raw)
         {
             code
         } else {

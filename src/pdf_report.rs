@@ -30,7 +30,7 @@ impl Outline {
                 ensure!(self.seen.insert(node), "Repeated or cyclic PDF bookmark");
                 let size = (api.FPDFBookmark_GetTitle)(node, null_mut(), 0);
                 ensure!(
-                    (2..=2048).contains(&size) && size % 2 == 0,
+                    (2..=2048).contains(&size) && size.is_multiple_of(2),
                     "Invalid or oversized bookmark title"
                 );
                 if size > 2 {

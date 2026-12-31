@@ -32,7 +32,7 @@ def suites(paths):
             selected.add("research")
         elif path in ("builder/Runtime.ps1", "builder/tinymist.json", "tests/portable/tinymist.py"):
             selected.update(("test", "standalone", "desktop"))
-        elif path.startswith("tests/portable/"):
+        elif path.startswith(("tests/portable/", "adapters/")):
             selected.add("test")
         elif path.startswith("patches/") or path in {
             "Apply.ps1", "builder/core.py", "builder/patches.py", "builder/desktop_trial.py",

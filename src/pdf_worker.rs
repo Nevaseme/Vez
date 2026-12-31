@@ -150,16 +150,16 @@ fn upper(c: char) -> char {
 // both glyphs the same byte offset so search, selection and annotations
 // still refer to the original text map, including after the pair.
 fn push_scalar(line: &mut String, pending: &mut Option<u32>, code: u32) -> usize {
-    if let Some(high) = pending.take() {
-        if (0xdc00..=0xdfff).contains(&code) {
-            let _ = line.pop(); // provisional replacement for the high surrogate
-            let offset = line.len();
-            let scalar = 0x10000 + ((high - 0xd800) << 10) + (code - 0xdc00);
-            line.push(upper(
-                char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER),
-            ));
-            return offset;
-        }
+    if let Some(high) = pending.take()
+        && (0xdc00..=0xdfff).contains(&code)
+    {
+        let _ = line.pop(); // provisional replacement for the high surrogate
+        let offset = line.len();
+        let scalar = 0x10000 + ((high - 0xd800) << 10) + (code - 0xdc00);
+        line.push(upper(
+            char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER),
+        ));
+        return offset;
     }
     let offset = line.len();
     if (0xd800..=0xdbff).contains(&code) {
@@ -260,8 +260,8 @@ fn figure_frames(doc: &Document<'_>, token: &str) -> Result<Vec<u8>> {
                 y,
                 r,
                 b,
-                page.width as f32,
-                page.height as f32,
+                page.width,
+                page.height,
             ]);
             if rect[1] != i as f32 {
                 rect[1] = -1.;
@@ -288,7 +288,7 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
     while input.read(&mut kind)? != 0 {
         let kind = kind[0];
         ensure!(
-            kind <= 3 || (!from_memory && matches!(kind, 4 | 5 | 6)),
+            kind <= 3 || (!from_memory && matches!(kind, 4..=6)),
             "Unsupported request"
         );
         let frame = Frame {
@@ -317,7 +317,7 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
         if from_memory {
             let data = payload(&mut input, MAX_MEMORY_PDF)?;
             ensure!(data.len() > 4, "Missing PDF");
-            let doc = engine.from_memory(&data)?;
+            let doc = engine.open_memory(&data)?;
             dispatch(&doc, None, &mut input)?;
         } else {
             let file = open(&path)?;

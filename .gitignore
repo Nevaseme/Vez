@@ -3,6 +3,7 @@
 /tests/desktop/target/
 /core/target/
 /manager/target/
+/adapters/target/
 out/
 *.log
 *.user

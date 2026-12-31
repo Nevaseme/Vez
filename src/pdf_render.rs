@@ -81,7 +81,7 @@ pub(crate) fn write(doc: &Document<'_>, request: &Value) -> Result<Value> {
         );
         remaining -= width * height;
         let mut pixels = page.render_region(px(w), px(h), bounds, true)?;
-        for rgba in pixels.chunks_exact_mut(4) {
+        for rgba in pixels.as_chunks_mut::<4>().0 {
             rgba.swap(0, 2);
         }
         if let Some(guides) = request["guides"][n.to_string()].as_array() {

@@ -17,7 +17,9 @@ fn page_issues(page: &Page<'_>, capture: Option<&mut locations::Capture>) -> Res
     let (w, h) = (page.width as f64, page.height as f64);
     let thumb = page.render(144, 192, 0, 192, false)?;
     let ink = thumb[16 * 144 * 4..176 * 144 * 4]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .any(|p| p[..3].iter().any(|v| *v < 247));
     let details = if ink || capture.is_some() {
         inspect_page(page, capture)?

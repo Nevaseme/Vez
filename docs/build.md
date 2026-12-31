@@ -25,6 +25,8 @@ python tests/test_manual.py
 
 Add new command and setting rows in both languages. Run `python tests/manual.py --write` to refresh CLI arguments and options, palette names, keys, types, defaults and choices. The last columns describe when and how to use each item.
 
+Run `cargo test --locked --workspace --manifest-path adapters/Cargo.toml` to test the writing library, PDF protocol and worker independently of Zed. The [host integration guide (Japanese)](../adapters/README.md) covers document revisions, edit ranges and PDFium placement.
+
 ## Build a release
 
 Download `BUILD.json` from the [release](https://github.com/Nevaseme/Vez/releases) and place it in the repository root. Use the release tag for packaging. If the editor was reused, run the editor build at `builderCommit` and copy `out/core` into the release checkout.

@@ -1,0 +1,22 @@
+[package]
+name = "vez-pdf"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "../../src/pdf_protocol.rs"
+
+[[bin]]
+name = "vez-pdf"
+path = "../../src/pdf_worker.rs"
+
+[dependencies]
+anyhow.workspace = true
+futures = "0.3"
+image.workspace = true
+libloading = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+unicode-general-category = "=1.1.0"

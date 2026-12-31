@@ -102,7 +102,7 @@ impl Api {
         // PDFium returns UTF-16LE lengths in bytes, including a trailing NUL.
         unsafe {
             let n = (self.FPDFAnnot_GetStringValue)(a.0, key.as_ptr(), std::ptr::null_mut(), 0);
-            if !(2..=16384).contains(&n) || n % 2 != 0 {
+            if !(2..=16384).contains(&n) || !n.is_multiple_of(2) {
                 return Ok(String::new());
             }
             let mut bytes = vec![0u16; n as usize / 2];

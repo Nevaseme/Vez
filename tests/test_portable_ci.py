@@ -18,6 +18,7 @@ class Suites(unittest.TestCase):
     def test_cli_and_tests_only_skip_unrelated_builds(self):
         self.assertEqual(ci.suites(["core/src/main.rs", "docs/build.md"]), {"standalone"})
         self.assertEqual(ci.suites(["tests/portable/lib.rs"]), {"test"})
+        self.assertEqual(ci.suites(["adapters/writing/lib.rs", "adapters/pdf/Cargo.toml"]), {"test"})
         self.assertEqual(ci.suites(["tests/portable_research.py"]), {"research"})
         self.assertEqual(ci.suites(["tests/paper_bench.py", "tests/portable/Cargo.lock"]),
                          {"standalone", "test"})

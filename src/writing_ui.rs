@@ -435,25 +435,13 @@ pub(super) async fn edit_table(
     };
     let a = input["start"].as_u64().context("Missing selection")? as usize;
     let b = input["end"].as_u64().context("Missing selection")? as usize;
-    let (text, range, table) = cx
-        .background_spawn(async move {
-            let (table, range) = if !insert && let Some(found) = writing_table::Table::at(&text, a)?
-            {
-                found
-            } else {
-                ensure!(
-                    insert || a == b && figures::blank_markup(&text, a),
-                    "{}",
-                    writing_label(
-                        "Move the cursor to a blank line or an editable table.",
-                        "空行または編集可能な表にカーソルを置いてください。"
-                    )
-                );
-                (writing_table::Table::new(vec![vec![String::new()]]), a..b)
-            };
-            anyhow::Ok((text, range, table))
-        })
-        .await?;
+    let (table, edit) = cx
+        .background_spawn(async move { writing_table::TableEdit::prepare(&text, a..b, insert) })
+        .await?
+        .context(writing_label(
+            "Move the cursor to a blank line or an editable table.",
+            "空行または編集可能な表にカーソルを置いてください。",
+        ))?;
     let folder = PathBuf::from(input["file"].as_str().context("Missing file")?)
         .parent()
         .context("Missing folder")?
@@ -479,13 +467,8 @@ pub(super) async fn edit_table(
     })?;
     match receive.recv().await {
         Err(_) => Ok(Value::Null),
-        Ok(mut code) => {
-            if range.start > 0 && !text[..range.start].ends_with('\n') {
-                code.insert(0, '\n')
-            }
-            if !text[range.end..].starts_with('\n') {
-                code.push('\n')
-            }
+        Ok(code) => {
+            let (range, code) = edit.replacement(code);
             Ok(json!({"start":range.start,"end":range.end,"text":code}))
         }
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Compare explicitly labelled numbers against a snapshot. A matching PDF
 //! digest identifies an edition. It cannot authenticate a quote or its meaning.
-use super::{figures::delimited, paper_claims, paper_number};
+use super::{paper_claims, paper_number, paper_table::delimited};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

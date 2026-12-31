@@ -63,11 +63,16 @@ impl Photo {
         ensure!(path.is_file(), "Expected an image file.");
         let mut bytes = Vec::new();
         File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        Self::from_bytes(&bytes)
+    }
+
+    /// Decode an image already read through the host's file access checks.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() as u64 <= LIMIT, "Image exceeds 64 MiB.");
         Ok(Self {
-            original: decode(&bytes)?,
+            original: decode(bytes)?,
             size: bytes.len(),
-            jpeg: image::guess_format(&bytes)? == ImageFormat::Jpeg,
+            jpeg: image::guess_format(bytes)? == ImageFormat::Jpeg,
         })
     }
 

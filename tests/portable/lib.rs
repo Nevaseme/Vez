@@ -44,10 +44,16 @@ mod tool_layout;
 mod pdf_export;
 #[path = "../../src/pdf_save.rs"]
 mod pdf_save;
+#[path = "../../src/pdf_protocol.rs"]
+mod pdf_protocol;
 #[path = "../../src/pdf_source.rs"]
 mod pdf_source;
 #[path = "../../src/figures.rs"]
 mod figures;
+#[path = "../../src/paper_table.rs"]
+mod paper_table;
+#[path = "../../src/sheet.rs"]
+mod sheet;
 #[path = "../../src/preview_options.rs"]
 mod preview_options;
 #[path = "../../src/preview_platform.rs"]

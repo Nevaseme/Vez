@@ -186,7 +186,7 @@ impl Engine {
         let doc = self.document(unsafe { (self.FPDF_LoadCustomDocument)(&mut access, null()) })?;
         run(&doc)
     }
-    pub fn from_memory<'a>(&'a self, bytes: &'a [u8]) -> Result<Document<'a>> {
+    pub fn open_memory<'a>(&'a self, bytes: &'a [u8]) -> Result<Document<'a>> {
         self.document(unsafe { (self.FPDF_LoadMemDocument64)(bytes.as_ptr(), bytes.len(), null()) })
     }
 }

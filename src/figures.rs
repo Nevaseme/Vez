@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Explicit layout sessions and spreadsheet paste. No listeners on document changes.
+//! Explicit layout sessions and chart conversion. No listeners on document changes.
 use typst_syntax::{LinkedNode, SyntaxKind as K};
 
 // Only capture calls in markup. Do not edit shared template definitions.
@@ -203,55 +203,6 @@ pub fn instrument(
     (marked, list)
 }
 
-pub fn blank_markup(text: &str, at: usize) -> bool {
-    let (Some(before), Some(after)) = (text.get(..at), text.get(at..)) else {
-        return false;
-    };
-    if !before.rsplit('\n').next().unwrap_or("").trim().is_empty()
-        || !after.split('\n').next().unwrap_or("").trim().is_empty()
-    {
-        return false;
-    }
-    let tree = typst_syntax::parse(text);
-    !LinkedNode::new(&tree).children().any(|c| {
-        c.offset() < at && at < c.range().end && !matches!(c.kind(), K::Space | K::Parbreak)
-    })
-}
-
-// Fall back to ordinary paste on ambiguous or overlarge input. Never evaluate
-// a formula or markup copied from a sheet. Newlines within quoted cells are data.
-pub fn table(raw: &str) -> Option<String> {
-    if raw.len() > 1024 * 1024 || !raw.contains(['\t', '\n', '\r']) {
-        return None;
-    }
-    let mut body = String::new();
-    let (rows, width) = delimited(raw, '\t', |row, col, cell| {
-        if col == 0 && row > 0 {
-            body.push('\n')
-        }
-        body.push_str(if col == 0 { "  " } else { " " });
-        body.push_str("[#text(\"");
-        for c in cell.chars() {
-            match c {
-                '\\' => body.push_str("\\\\"),
-                '"' => body.push_str("\\\""),
-                '\t' => body.push_str("\\t"),
-                '\n' => body.push_str("\\n"),
-                _ => body.push(c),
-            }
-        }
-        body.push_str("\")],");
-    })?;
-    if rows * width < 2 || body.len() > 2 * 1024 * 1024 {
-        return None;
-    }
-    Some(format!("#table(\n  columns: {width},\n{body}\n)"))
-}
-
-#[path = "paper_table.rs"]
-mod paper_table;
-pub(super) use paper_table::delimited;
-
 // GPUI wraps the Windows DIB in a BMP header. Typst cannot read BMP.
 // Decode on the background paste task only, with a bounded pixel budget.
 pub fn chart_png(data: &[u8]) -> std::io::Result<Vec<u8>> {
@@ -267,108 +218,6 @@ pub fn chart_png(data: &[u8]) -> std::io::Result<Vec<u8>> {
     img.write_to(&mut out, image::ImageFormat::Png)
         .map_err(Error::other)?;
     Ok(out.into_inner())
-}
-
-const HTML_LIMIT: usize = 128 * 1024;
-
-fn sheet_html(bytes: &[u8]) -> bool {
-    let bytes = &bytes[..bytes.len().min(HTML_LIMIT)];
-    bytes.windows(6).any(|s| s.eq_ignore_ascii_case(b"<table"))
-        && [
-            b"data-sheets-".as_slice(),
-            b"google-sheets-html-origin",
-            b"urn:schemas-microsoft-com:office:excel",
-            b"mso-number-format",
-            b"libreoffice",
-        ]
-        .iter()
-        .any(|tag| {
-            bytes
-                .windows(tag.len())
-                .any(|s| s.eq_ignore_ascii_case(tag))
-        })
-}
-
-#[cfg(target_os = "windows")]
-pub fn from_sheet() -> bool {
-    use std::ffi::c_void;
-    type Handle = *mut c_void;
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn RegisterClipboardFormatW(name: *const u16) -> u32;
-        fn IsClipboardFormatAvailable(format: u32) -> i32;
-        fn OpenClipboard(hwnd: Handle) -> i32;
-        fn CloseClipboard() -> i32;
-        fn GetClipboardData(format: u32) -> Handle;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalLock(mem: Handle) -> *const u8;
-        fn GlobalUnlock(mem: Handle) -> i32;
-        fn GlobalSize(mem: Handle) -> usize;
-    }
-    // SAFETY: only read a bounded prefix while the clipboard is open and the
-    // HGLOBAL locked. No bytes or pointers escape, and ownership stays with Windows.
-    unsafe {
-        static FORMATS: std::sync::OnceLock<[u32; 4]> = std::sync::OnceLock::new();
-        let formats = FORMATS.get_or_init(|| {
-            ["Biff8", "Biff12", "XML Spreadsheet", "HTML Format"].map(|name| {
-                RegisterClipboardFormatW(
-                    name.encode_utf16().chain([0]).collect::<Vec<_>>().as_ptr(),
-                )
-            })
-        });
-        if formats[..3]
-            .iter()
-            .any(|&id| id != 0 && IsClipboardFormatAvailable(id) != 0)
-        {
-            return true;
-        }
-        let html = formats[3];
-        if html == 0
-            || IsClipboardFormatAvailable(html) == 0
-            || OpenClipboard(std::ptr::null_mut()) == 0
-        {
-            return false;
-        }
-        let handle = GetClipboardData(html);
-        let mut ok = false;
-        if !handle.is_null() {
-            let len = GlobalSize(handle).min(HTML_LIMIT);
-            let p = GlobalLock(handle);
-            if !p.is_null() {
-                ok = sheet_html(std::slice::from_raw_parts(p, len));
-                GlobalUnlock(handle);
-            }
-        }
-        CloseClipboard();
-        ok
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub fn from_sheet() -> bool {
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML};
-    let pasteboard = NSPasteboard::generalPasteboard();
-    // SAFETY: AppKit exports this immutable type identifier. The returned
-    // NSData is retained throughout the read and no mutable alias escapes.
-    let Some(data) = pasteboard.dataForType(unsafe { NSPasteboardTypeHTML }) else {
-        return false;
-    };
-    sheet_html(unsafe { data.as_bytes_unchecked() })
-}
-
-#[cfg(target_os = "linux")]
-#[path = "sheet_linux.rs"]
-mod sheet_linux;
-#[cfg(target_os = "linux")]
-pub fn from_sheet() -> bool {
-    sheet_linux::from_sheet()
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-pub fn from_sheet() -> bool {
-    false
 }
 
 #[test]
@@ -391,31 +240,6 @@ fn projected_bounds_respect_original_scale_and_touching_edges() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn sheet_and_paste() {
-        assert!(sheet_html(b"<TABLE><td data-sheets-value=>"));
-        let mut html = vec![b' '; HTML_LIMIT];
-        html.extend_from_slice(b"<table>LibreOffice");
-        assert!(!sheet_html(&html));
-        assert!(sheet_html(b"<html>LibreOffice<TABLE>"));
-        assert!(!sheet_html(b"<table><td>code</td></table>"));
-        assert!(blank_markup("a\n\nb", 2));
-        assert!(!blank_markup("```\n\n```", 4));
-        assert!(!blank_markup("body", 2));
-        let s = table("名前\t測定\r\n\"改\r\n行\"\t\"a\"\"b\"\r\n").unwrap();
-        assert_eq!(
-            s,
-            "#table(\n  columns: 2,\n  [#text(\"名前\")], [#text(\"測定\")],\n  [#text(\"改\\n行\")], [#text(\"a\\\"b\")],\n)"
-        );
-        assert!(
-            table("=1+2\t#read(\"secret\")")
-                .unwrap()
-                .contains(r##"[#text("#read(\"secret\")")]"##)
-        );
-        for raw in ["hello\n", "a\tb\nc", "\"a\tb", "t\t\"a\"b"] {
-            assert!(table(raw).is_none());
-        }
-    }
     #[test]
     fn transforms() {
         let original = "#figure(image(\"x\"), caption: [Test]) <fig>";

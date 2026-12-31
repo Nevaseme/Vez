@@ -1,18 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A table edit is committed as one version-checked source replacement.
-use super::figures;
+use super::paper_table::delimited;
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt::Write as _, ops::Range};
+use typst_syntax::{LinkedNode, SyntaxKind as K};
+
+pub fn blank_markup(text: &str, at: usize) -> bool {
+    let (Some(before), Some(after)) = (text.get(..at), text.get(at..)) else {
+        return false;
+    };
+    if !before.rsplit('\n').next().unwrap_or("").trim().is_empty()
+        || !after.split('\n').next().unwrap_or("").trim().is_empty()
+    {
+        return false;
+    }
+    let tree = typst_syntax::parse(text);
+    !LinkedNode::new(&tree).children().any(|c| {
+        c.offset() < at && at < c.range().end && !matches!(c.kind(), K::Space | K::Parbreak)
+    })
+}
+
+// Fall back to ordinary paste on ambiguous or overlarge input. Never evaluate
+// a formula or markup copied from a sheet. Newlines within quoted cells are data.
+pub fn from_sheet(raw: &str) -> Option<String> {
+    if raw.len() > 1024 * 1024 || !raw.contains(['\t', '\n', '\r']) {
+        return None;
+    }
+    let mut body = String::new();
+    let (rows, width) = delimited(raw, '\t', |row, col, cell| {
+        if col == 0 && row > 0 {
+            body.push('\n')
+        }
+        body.push_str(if col == 0 { "  " } else { " " });
+        body.push_str("[#text(\"");
+        for c in cell.chars() {
+            match c {
+                '\\' => body.push_str("\\\\"),
+                '"' => body.push_str("\\\""),
+                '\t' => body.push_str("\\t"),
+                '\n' => body.push_str("\\n"),
+                _ => body.push(c),
+            }
+        }
+        body.push_str("\")],");
+    })?;
+    if rows * width < 2 || body.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    Some(format!("#table(\n  columns: {width},\n{body}\n)"))
+}
 
 const START: &str = "// vez-table ";
 const END: &str = "\n// end-vez-table";
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Table {
+pub struct Table {
     pub rows: Vec<Vec<String>>,
     pub caption: String,
     pub label: String,
@@ -21,6 +67,62 @@ pub(super) struct Table {
     pub align: String,
     pub header: bool,
     pub merges: Vec<[usize; 4]>,
+}
+
+/// A replacement for a particular document snapshot. The host must still check
+/// the document identity and version before applying the single edit.
+#[derive(Debug)]
+pub struct TableEdit {
+    range: Range<usize>,
+    leading: bool,
+    trailing: bool,
+}
+
+impl TableEdit {
+    /// Offsets are UTF-8 bytes. None lets the host explain an unsuitable cursor
+    /// position in its own language. No source text is retained by the dialog.
+    pub fn prepare(
+        text: &str,
+        selection: Range<usize>,
+        insert: bool,
+    ) -> Result<Option<(Table, Self)>> {
+        ensure!(text.get(selection.clone()).is_some(), "Invalid selection");
+        let at = selection.start;
+        let (table, range) = if !insert && let Some(found) = Table::at(text, at)? {
+            found
+        } else {
+            if !insert && (!selection.is_empty() || !blank_markup(text, at)) {
+                return Ok(None);
+            }
+            (Table::new(vec![vec![String::new()]]), selection)
+        };
+        Ok(Some((
+            table,
+            Self {
+                leading: range.start > 0 && !text[..range.start].ends_with('\n'),
+                trailing: !text[range.end..].starts_with('\n'),
+                range,
+            },
+        )))
+    }
+
+    /// Complete the replacement with the validated output of Table::source.
+    pub fn replacement(self, mut code: String) -> (Range<usize>, String) {
+        if self.leading {
+            code.insert(0, '\n');
+        }
+        if self.trailing {
+            code.push('\n');
+        }
+        (self.range, code)
+    }
+}
+
+fn dimensions(rows: &[Vec<String>]) -> Result<(usize, usize)> {
+    let width = rows.first().context("Empty table")?.len();
+    size(rows.len(), width)?;
+    ensure!(rows.iter().all(|r| r.len() == width), "Invalid table size");
+    Ok((rows.len(), width))
 }
 
 fn literal(value: &str) -> String {
@@ -63,7 +165,7 @@ impl Table {
     }
     pub fn import(raw: &str, separator: char) -> Result<Vec<Vec<String>>> {
         let mut rows: Vec<Vec<String>> = vec![];
-        figures::delimited(
+        delimited(
             raw.trim_start_matches('\u{feff}'),
             separator,
             |r, c, text| {
@@ -89,8 +191,10 @@ impl Table {
         Ok(())
     }
     pub fn paste(&mut self, r: usize, c: usize, data: Vec<Vec<String>>) -> Result<()> {
-        let nr = self.rows.len().max(r + data.len());
-        let nc = self.rows[0].len().max(c + data[0].len());
+        let (rows, cols) = dimensions(&self.rows)?;
+        let (height, width) = dimensions(&data)?;
+        let nr = rows.max(r.checked_add(height).context("Invalid row")?);
+        let nc = cols.max(c.checked_add(width).context("Invalid column")?);
         self.resize(nr, nc)?;
         for (i, row) in data.into_iter().enumerate() {
             for (j, x) in row.into_iter().enumerate() {
@@ -103,7 +207,7 @@ impl Table {
         let target = col
             .checked_add_signed(direction)
             .context("Already at the first column.")?;
-        let width = self.rows.first().context("Empty table")?.len();
+        let (_, width) = dimensions(&self.rows)?;
         ensure!(col < width && target < width, "Outside the table.");
         ensure!(
             self.merges.iter().all(|&[_, left, _, right]| {
@@ -119,12 +223,15 @@ impl Table {
         Ok(target)
     }
     pub fn transpose(&mut self) -> Result<()> {
-        size(self.rows[0].len(), self.rows.len())?;
+        let (rows, columns) = dimensions(&self.rows)?;
+        size(columns, rows)?;
         ensure!(
             self.merges.is_empty(),
             "Clear merged cells before transposing."
         );
-        let mut out = vec![Vec::with_capacity(self.rows.len()); self.rows[0].len()];
+        let mut out = (0..columns)
+            .map(|_| Vec::with_capacity(rows))
+            .collect::<Vec<_>>();
         for row in self.rows.drain(..) {
             for (col, cell) in row.into_iter().enumerate() {
                 out[col].push(cell)
@@ -134,12 +241,9 @@ impl Table {
         Ok(())
     }
     fn body(&self, plain: bool) -> Result<String> {
-        let n = self.rows.len();
-        let cols = self.rows.first().context("Empty table")?.len();
-        size(n, cols)?;
+        let (n, cols) = dimensions(&self.rows)?;
         ensure!(
-            self.rows.iter().all(|r| r.len() == cols)
-                && self.rows.iter().flatten().map(String::len).sum::<usize>() <= 2 << 20,
+            self.rows.iter().flatten().map(String::len).sum::<usize>() <= 2 << 20,
             "Invalid table size"
         );
         ensure!(
@@ -376,8 +480,27 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn spreadsheet_paste_is_literal() {
+        assert!(blank_markup("a\n\nb", 2));
+        assert!(!blank_markup("```\n\n```", 4));
+        assert!(!blank_markup("body", 2));
+        let s = from_sheet("名前\t測定\r\n\"改\r\n行\"\t\"a\"\"b\"\r\n").unwrap();
+        assert_eq!(
+            s,
+            "#table(\n  columns: 2,\n  [#text(\"名前\")], [#text(\"測定\")],\n  [#text(\"改\\n行\")], [#text(\"a\\\"b\")],\n)"
+        );
+        assert!(
+            from_sheet("=1+2\t#read(\"secret\")")
+                .unwrap()
+                .contains(r##"[#text("#read(\"secret\")")]"##)
+        );
+        for raw in ["hello\n", "a\tb\nc", "\"a\tb", "t\t\"a\"b"] {
+            assert!(from_sheet(raw).is_none());
+        }
+    }
+    #[test]
     fn pasted_tables_are_lossless() -> Result<()> {
-        let s = figures::table("試料\t#evil()\n\"1\n2\"\t\"A\"\"B\"").unwrap();
+        let s = from_sheet("試料\t#evil()\n\"1\n2\"\t\"A\"\"B\"").unwrap();
         let indented = s.replace("\n  ", "\n    ");
         assert_eq!(
             Table::at(&indented, 4)?

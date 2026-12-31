@@ -31,6 +31,10 @@ mod live_pages;
 mod live_preview;
 #[path = "figures.rs"]
 mod figures;
+#[path = "paper_table.rs"]
+mod paper_table;
+#[path = "sheet.rs"]
+mod sheet;
 #[path = "manuscript.rs"]
 mod manuscript;
 #[path = "paper_links.rs"]
@@ -1441,6 +1445,8 @@ mod tinymist_tools;
 use tinymist_tools::{CompileObservers, DocumentStatus, watch_compiler, tinymist_tool};
 pub(crate) use tinymist_tools::typst_menu;
 use server_activity::CompileInfo;
+#[path = "pdf_protocol.rs"]
+mod pdf_protocol;
 #[path = "pdf_source.rs"]
 mod pdf_source;
 #[path = "pdf_reader.rs"]

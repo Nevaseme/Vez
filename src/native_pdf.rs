@@ -2,14 +2,10 @@
 // A page uses PDF points in the same top-left coordinate system as Live.
 // The helper returns a length-prefixed text map and, only for saved pages,
 // a BGRA bitmap. No DLL is loaded into Zed or the Manager.
+use super::super::pdf_protocol::{Reply as PdfReply, Request as PdfRequest};
 use super::super::pdf_source::Glyph;
 use super::*;
 type Destination = (f32, f32, f32, f32, String);
-struct PdfReply {
-    metadata: Vec<u8>,
-    pixels: Vec<Vec<u8>>,
-}
-
 pub(super) struct Paper {
     pub(super) file_stamp: Option<(u64, std::time::SystemTime)>,
     pub(super) raster_height: usize,
@@ -105,101 +101,11 @@ impl PdfWorker {
             .spawn()?)
     }
 
-    async fn exchange(
-        child: &mut util::command::Child,
-        index: usize,
-        width: u32,
-        input: Option<&[u8]>,
-        query: Option<&[u8]>,
-        dark: bool,
-        rows: Option<std::ops::Range<usize>>,
-    ) -> Result<PdfReply> {
-        use smol::io::{AsyncReadExt, AsyncWriteExt};
-        let writer = child.stdin.as_mut().context("Missing PDF input")?;
-        let mut header = [0u8; 17];
-        // Empty searches are never sent by Find. An empty payload selects
-        // the bounded, one-pass blank-page check instead of a text search.
-        header[0] = match query {
-            None if rows.is_some() => {
-                if dark {
-                    5
-                } else {
-                    4
-                }
-            }
-            None if dark && width > 0 => 3,
-            None => 0,
-            Some([]) => 2,
-            Some(_) => 1,
-        };
-        header[1..5].copy_from_slice(&u32::try_from(index)?.to_le_bytes());
-        header[5..9].copy_from_slice(&width.to_le_bytes());
-        let len = if let Some(range) = &rows {
-            ensure!(
-                query.is_none() && range.start < range.end,
-                "Invalid PDF strip"
-            );
-            header[9..13].copy_from_slice(&u32::try_from(range.start)?.to_le_bytes());
-            header[13..].copy_from_slice(&u32::try_from(range.end)?.to_le_bytes());
-            17
-        } else {
-            9
-        };
-        writer.write_all(&header[..len]).await?;
-        for bytes in input.into_iter().chain(query.filter(|q| !q.is_empty())) {
-            writer
-                .write_all(&u32::try_from(bytes.len())?.to_le_bytes())
-                .await?;
-            writer.write_all(bytes).await?;
-        }
-        writer.flush().await?;
-
-        let reader = child.stdout.as_mut().context("Missing PDF output")?;
-        let mut size = [0u8; 4];
-        reader.read_exact(&mut size).await?;
-        let size = u32::from_le_bytes(size) as usize;
-        let limit = 4 + 16 * 1024 * 1024 + if width > 0 { 64 * 1024 * 1024 } else { 0 };
-        ensure!((1..=limit).contains(&size), "Invalid PDF response size");
-        // Search responses are raw JSON. For pages, validate both lengths
-        // before reading the image straight into its final allocation.
-        let (json_len, image_len) = if query.is_some() {
-            (size, 0)
-        } else {
-            ensure!(size >= 4, "Missing PDF header");
-            let mut length = [0; 4];
-            reader.read_exact(&mut length).await?;
-            let n = u32::from_le_bytes(length) as usize;
-            (n, super::super::pdf_source::bitmap_len(size, n, width)?)
-        };
-        let mut metadata = vec![0; json_len];
-        reader.read_exact(&mut metadata).await?;
-        // Read directly into each GPUI image. Do not allocate a second page
-        // to cut the response into independently disposable strips.
-        let mut pixels = Vec::new();
-        if image_len > 0 {
-            let chunk = if rows.is_some() {
-                width as usize * 4 * super::super::pdf_source::STRIP_ROWS
-            } else {
-                image_len
-            };
-            for start in (0..image_len).step_by(chunk) {
-                let mut part = vec![0; chunk.min(image_len - start)];
-                reader.read_exact(&mut part).await?;
-                pixels.push(part);
-            }
-        }
-        Ok(PdfReply { metadata, pixels })
-    }
-
     async fn request(
         &self,
         path: &std::path::Path,
-        index: usize,
-        width: u32,
+        request: PdfRequest<'_>,
         input: Option<Arc<Vec<u8>>>,
-        query: Option<Vec<u8>>,
-        dark: bool,
-        rows: Option<std::ops::Range<usize>>,
     ) -> Result<PdfReply> {
         // No file or document is retained by the helper between requests.
         let mut slot = self.idle.lock().await;
@@ -213,16 +119,13 @@ impl PdfWorker {
                 Some(c) => c,
                 None => Self::start(path)?,
             };
-            match Self::exchange(
-                &mut child,
-                index,
-                width,
-                input.as_deref().map(Vec::as_slice),
-                query.as_deref(),
-                dark,
-                rows.clone(),
-            )
-            .await
+            match request
+                .exchange(
+                    child.stdin.as_mut().context("Missing PDF input")?,
+                    child.stdout.as_mut().context("Missing PDF output")?,
+                    input.as_deref().map(Vec::as_slice),
+                )
+                .await
             {
                 Ok(bytes) => break (child, bytes),
                 Err(_) if reused => continue,
@@ -236,9 +139,9 @@ impl PdfWorker {
         {
             let since = Instant::now();
             let weak = Arc::downgrade(&self.idle);
-            let timer =
-                self.executor
-                    .timer(Duration::from_secs(if rows.is_some() { 2 } else { 6 }));
+            let timer = self
+                .executor
+                .timer(Duration::from_secs(if request.is_strip() { 2 } else { 6 }));
             let expiry = self.executor.spawn(async move {
                 timer.await;
                 if let Some(idle) = weak.upgrade()
@@ -308,7 +211,16 @@ pub(super) async fn saved_page(
     };
     let before = rows.as_ref().map(|_| stamp()).transpose()?;
     let reply = worker
-        .request(&path, index, width, None, None, dark, rows.clone())
+        .request(
+            &path,
+            PdfRequest::Page {
+                index,
+                width,
+                dark,
+                rows: rows.clone(),
+            },
+            None,
+        )
         .await?;
     let (count, size, mut paper, images, mut top) = decode_page(&reply.metadata)?;
     if let Some(before) = before {
@@ -384,12 +296,13 @@ async fn live_text(
     let result = worker
         .request(
             std::path::Path::new("-"),
-            index,
-            0,
+            PdfRequest::Page {
+                index,
+                width: 0,
+                dark: false,
+                rows: None,
+            },
             Some(bytes),
-            None,
-            false,
-            None,
         )
         .await?;
     Ok(decode_page(&result.metadata)?.2)
@@ -408,15 +321,7 @@ impl Live {
             // selection cache. Always compile afresh on an explicit check.
             let bytes = Arc::new(live_pdf(server, path).await?);
             let data = worker
-                .request(
-                    std::path::Path::new("-"),
-                    0,
-                    0,
-                    Some(bytes),
-                    Some(Vec::new()),
-                    false,
-                    None,
-                )
+                .request(std::path::Path::new("-"), PdfRequest::Inspect, Some(bytes))
                 .await?;
             Ok(serde_json::from_slice(&data.metadata)?)
         }))
@@ -444,7 +349,7 @@ async fn search_document(
         (path, None)
     };
     let data = worker
-        .request(&path, 0, 0, bytes, Some(query.into_bytes()), false, None)
+        .request(&path, PdfRequest::Search(&query), bytes)
         .await?;
     Ok(serde_json::from_slice(&data.metadata)?)
 }

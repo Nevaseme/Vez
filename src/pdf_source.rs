@@ -470,7 +470,7 @@ fn validate_replacement(target: Target, replacement: Option<&str>) -> Result<Tar
 // Each page frame contains a metadata length, JSON and optional BGRA rows.
 // Cache aligned horizontal strips in physical pixels. Fetch one extra
 // margin in the scroll direction; never request a cached strip again.
-pub(super) const STRIP_ROWS: usize = 256;
+pub(super) use super::pdf_protocol::STRIP_ROWS;
 
 pub(super) fn view_rows(top: f32, viewport: f32, scale: f32, height: usize) -> Range<usize> {
     let first = ((-top * scale).floor() as usize).min(height.saturating_sub(1));
@@ -497,25 +497,6 @@ pub(super) fn missing_rows(
         missing.start = present.end;
     }
     (!missing.is_empty()).then_some(missing)
-}
-
-pub(super) fn bitmap_len(total: usize, metadata: usize, width: u32) -> Result<usize> {
-    ensure!(
-        (1..=16 * 1024 * 1024).contains(&metadata) && total >= 4 + metadata,
-        "Invalid PDF header"
-    );
-    let bytes = total - 4 - metadata;
-    let stride = width as usize * 4;
-    ensure!(
-        bytes <= 64 * 1024 * 1024
-            && if stride == 0 {
-                bytes == 0
-            } else {
-                bytes > 0 && bytes % stride == 0
-            },
-        "Invalid PDF bitmap"
-    );
-    Ok(bytes)
 }
 
 pub(super) type Glyph = (u32, f32, f32, f32, f32);
@@ -674,28 +655,6 @@ mod tests {
             Some(1280..2000)
         );
         assert_eq!(view_rows(-500., 600., 2., 19), 18..19);
-    }
-
-    #[test]
-    fn page_frame_checks_lengths_before_allocating_pixels() {
-        assert_eq!(
-            bitmap_len(4 + 20 + 900 * 1200 * 4, 20, 900).unwrap(),
-            900 * 1200 * 4
-        );
-        assert_eq!(bitmap_len(24, 20, 0).unwrap(), 0);
-        for (total, metadata, width) in [
-            (3, 20, 0),
-            (24, 21, 0),
-            (24, 20, 512),
-            (25, 20, 0),
-            (27, 20, 4),
-            (80 * 1024 * 1024, 20, 512),
-            (17 * 1024 * 1024 + 4, 17 * 1024 * 1024, 0),
-            (16, usize::MAX, 1),
-            (8, 0, 1),
-        ] {
-            assert!(bitmap_len(total, metadata, width).is_err());
-        }
     }
 
     fn locate(

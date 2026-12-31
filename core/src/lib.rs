@@ -13,7 +13,7 @@ pub use evidence_command::evidence;
 #[path = "../../src/compiler.rs"]
 mod compiler;
 #[path = "../../src/paper_table.rs"]
-mod figures;
+mod paper_table;
 #[path = "../../src/paper.rs"]
 mod paper;
 #[path = "../../src/paper_bib.rs"]
