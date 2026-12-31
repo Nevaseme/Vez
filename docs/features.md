@@ -78,6 +78,8 @@ While this setting is on, Vez ignores **Follow when Live opens**, **Pause follow
 
 For comparison across pages, turn on **Follow clicks only**. Typing and arrow keys leave the page still. **Show cursor ring** marks a matching position briefly. When a source expression generates several identical values a unique match may not exist. For a long document, keep visible-page rendering on. **Refresh Live on save only** delays updates until you save.
 
+On a cover page, place the cursor inside a quoted title, name or date passed to `#cover(...)` near the start of the main file. Live locates the matching text on the first page. For repeated years or months it checks the other fields on the same date row. The ring may be omitted if the template transforms a value or several positions match.
+
 <a id="export"></a>
 ## PDF export
 

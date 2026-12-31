@@ -132,7 +132,7 @@ pub(super) struct Live {
     click_context: Option<RecentClick>,
     sender: smol::channel::Sender<Lookup>,
     reading_page: Arc<AtomicUsize>,
-    cell_request: Option<Instant>,
+    lookup_id: Option<Instant>,
     marker: pages::CursorMarker,
     session: Option<Session>,
     saved_source: Option<SavedSource>,
@@ -250,7 +250,7 @@ impl Live {
             clicked: None,
             click_context: None,
             reading_page,
-            cell_request: None,
+            lookup_id: None,
             marker: Default::default(),
             sender,
             saved_source: None,
@@ -315,7 +315,7 @@ impl Live {
         &mut self,
         path: &PathBuf,
         pos: lsp::Position,
-        hint: Hint,
+        mut hint: Hint,
         local_only: bool,
         sync: CursorSync,
         cx: &mut Context<Self>,
@@ -368,23 +368,24 @@ impl Live {
             return true;
         }
         self.last_cursor = Some((path.clone(), pos, self.revision));
-        self.cell_request = None;
-        if let Some(cell) = hint.cell() {
-            let id = Instant::now();
+        self.lookup_id = None;
+        let id = Instant::now();
+        let lookup = if let Some(cell) = hint.cell() {
             let page = self.layout.current();
             let other = self.layout.visible().map(|r| r.index).find(|i| *i != page);
-            if self
-                .sender
-                .try_send(Lookup::Cell {
-                    id,
-                    page,
-                    other,
-                    explicit: sync != CursorSync::Follow,
-                    hint: cell,
-                })
-                .is_ok()
-            {
-                self.cell_request = Some(id);
+            Some(Lookup::Cell {
+                id,
+                page,
+                other,
+                explicit: sync != CursorSync::Follow,
+                hint: cell,
+            })
+        } else {
+            hint.cover.take().map(|hint| Lookup::Cover { id, hint })
+        };
+        if let Some(lookup) = lookup {
+            if self.sender.try_send(lookup).is_ok() {
+                self.lookup_id = Some(id);
                 self.hint = None;
                 self.clear_marker(cx);
                 return false;
@@ -399,7 +400,7 @@ impl Live {
         self.reveal_until = None;
         self.last_cursor = None;
         self.follow = value;
-        self.cell_request = None;
+        self.lookup_id = None;
         self.hint = None;
         self.anchor = None;
         self.pending = None;
@@ -564,6 +565,7 @@ impl Live {
                     && cx.global::<Features>().cursor_ring
                     && self.marker.show((index, x, y), Instant::now())
                 {
+                    log::trace!("Live cursor ring page {} at {x:.2},{y:.2}", index + 1);
                     cx.notify();
                 }
             }
@@ -836,8 +838,8 @@ impl Live {
     }
     fn receive(&mut self, update: Update, cx: &mut Context<Self>) {
         let pending = match update {
-            Update::Cell(id, found) => {
-                if self.cell_request != Some(id)
+            Update::Located(id, found) => {
+                if self.lookup_id != Some(id)
                     || !self.visible
                     || self.paused()
                     || self
@@ -864,7 +866,7 @@ impl Live {
             }
             Update::Jump(pos, sheet) => {
                 let (None, Some((_, cursor, _)), Some(hint)) =
-                    (&self.cell_request, &self.last_cursor, &self.hint)
+                    (&self.lookup_id, &self.last_cursor, &self.hint)
                 else {
                     return;
                 };
@@ -1560,7 +1562,7 @@ impl Live {
                                     .is_ok()
                             {
                                 v.last_cursor = None;
-                                v.cell_request = None;
+                                v.lookup_id = None;
                                 v.anchor = None;
                                 let at = Instant::now();
                                 v.clicked = Some(at);

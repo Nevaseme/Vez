@@ -20,6 +20,10 @@ pub(super) enum Lookup {
         y: f32,
         hit: Arc<OnceLock<delta::Click>>,
     },
+    Cover {
+        id: Instant,
+        hint: delta::CoverHint,
+    },
     Cell {
         id: Instant,
         page: usize,
@@ -33,7 +37,7 @@ pub(super) enum Update {
     Changed(Option<Pending>, Option<usize>, bool, Option<Arc<Sheet>>),
     Unchanged,
     Jump(Option<(usize, f32, f32)>, Option<Arc<Sheet>>),
-    Cell(Instant, Option<(usize, f32, f32)>),
+    Located(Instant, Option<(usize, f32, f32)>),
 }
 
 // Read the socket off the window thread. Once Tinymist has compiled an edit,
@@ -78,6 +82,10 @@ pub(super) async fn watch(
                                 let pos = json!({"page_no":index+1,"x":x,"y":y});
                                 socket.send(Message::Text(format!("src-point {pos}").into())).await?;
                             }
+                            Lookup::Cover { id, hint } => {
+                                let found = store.find_cover(&hint);
+                                if updates.send(Update::Located(id, found)).await.is_err() { return Ok(()) }
+                            }
                             Lookup::Cell { id, page, other, hint, explicit } => {
                                 let found=if explicit {
                                     store.find_cell(&hint)
@@ -86,7 +94,7 @@ pub(super) async fn watch(
                                     let adjacent=other.and_then(|i|store.page(i));
                                     Sheet::unique_cell(current.iter().chain(&adjacent).map(Arc::as_ref),&hint)
                                 };
-                                if updates.send(Update::Cell(id, found)).await.is_err() { return Ok(()) }
+                                if updates.send(Update::Located(id, found)).await.is_err() { return Ok(()) }
                             }
                         }
                         continue;

@@ -566,6 +566,7 @@ impl SourceSpan {
 pub struct Hint {
     span: Option<SourceSpan>,
     quoted_row: bool,
+    pub cover: Option<CoverHint>,
     left: Vec<char>,
     right: Vec<char>,
 }
@@ -758,6 +759,7 @@ impl Hint {
             left,
             right,
             quoted_row,
+            cover: None,
             span: None,
         };
         if !quoted_row {
@@ -932,6 +934,9 @@ impl LineAnchor {
 
 #[path = "live_hit_test.rs"]
 mod hit_test;
+#[path = "live_cover.rs"]
+mod cover;
+pub use cover::CoverHint;
 
 // A glyph number is meaningful only for one font and size. Learn its SVG
 // reference from an already rendered line at the same origin. Never insert

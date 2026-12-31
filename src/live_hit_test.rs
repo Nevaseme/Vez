@@ -349,6 +349,35 @@ impl Sheet {
         self.match_line(pos, hint, column, true)
     }
 
+    pub(super) fn joined_line<'a>(
+        leaf: &Leaf,
+        it: &mut std::iter::Peekable<impl Iterator<Item = &'a Leaf>>,
+    ) -> Option<Arc<Run>> {
+        let mut run = leaf.text.clone()?;
+        while let Some(next) = it.peek() {
+            let Some(right) = next.text.as_ref() else {
+                break;
+            };
+            let shift = next.at.x - leaf.at.x;
+            if (next.at.y - leaf.at.y).abs() > 0.02
+                || (shift - run.end).abs() > 0.02
+                || shift <= 0.
+                || run.glyphs.len() + right.glyphs.len() > 4096
+            {
+                break;
+            }
+            let line = Arc::make_mut(&mut run);
+            line.text.push_str(&right.text);
+            line.glyphs.extend(right.glyphs.iter().map(|g| Glyph {
+                id: g.id,
+                x: g.x + shift,
+            }));
+            line.end = shift + right.end;
+            it.next();
+        }
+        Some(run)
+    }
+
     pub(super) fn match_line(
         &self,
         pos: Point,
@@ -368,35 +397,16 @@ impl Sheet {
         };
         let mut it = self.leaves.iter().peekable();
         while let Some(leaf) = it.next() {
-            let Some(first) = &leaf.text else { continue };
+            if leaf.text.is_none() {
+                continue;
+            }
             if wrapped && leaf.at.y < pos.2 - 0.02 {
                 continue;
             }
             if !wrapped && ((leaf.at.y - pos.2).abs() > 0.02 || leaf.at.x > pos.1 + gap + 0.02) {
                 continue;
             }
-            let mut run = first.clone();
-            while let Some(next) = it.peek() {
-                let Some(right) = next.text.as_ref() else {
-                    break;
-                };
-                let shift = next.at.x - leaf.at.x;
-                if (next.at.y - leaf.at.y).abs() > 0.02
-                    || (shift - run.end).abs() > 0.02
-                    || shift <= 0.
-                    || run.glyphs.len() + right.glyphs.len() > 4096
-                {
-                    break;
-                }
-                let line = Arc::make_mut(&mut run);
-                line.text.push_str(&right.text);
-                line.glyphs.extend(right.glyphs.iter().map(|g| Glyph {
-                    id: g.id,
-                    x: g.x + shift,
-                }));
-                line.end = shift + right.end;
-                it.next();
-            }
+            let run = Self::joined_line(leaf, &mut it).ok_or(())?;
             if !wrapped && pos.1 > leaf.at.x + run.end + 0.02 {
                 continue;
             }

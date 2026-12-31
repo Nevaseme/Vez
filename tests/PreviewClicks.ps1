@@ -21,8 +21,10 @@ $evidence=$Only -contains 'Evidence'
 if($evidence){. "$PSScriptRoot/Manuscript.ps1"}
 $manuscript=$evidence -or $Only -contains 'Manuscript'
 if($manuscript -and $Only.Count -ne 1){throw 'Run the manuscript fixture separately'}
+$cover=$Only -contains 'Cover'
+if($cover -and $Only.Count -ne 1){throw 'Run the cover fixture separately'}
 $required=@($editor,$server)
-if(!$manuscript){$required+="$slotDir\app\TypstTools.exe"}
+if(!$manuscript -and !$cover){$required+="$slotDir\app\TypstTools.exe"}
 foreach($path in $required){
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "Missing $path"}
 }
@@ -43,6 +45,51 @@ function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12)
             Select-Object -Last 8 | ForEach-Object {Write-Host $_.Line}
     }
     throw "Timed out waiting for $Step. Windows: $($app.Titles())"
+}
+function Test-CoverCursor {
+    # Keep focus in the source split. The ring is painted on a canvas and
+    # has no UI Automation node, so inspect its page and point in the log.
+    Wait-PreviewControl 'Tinymist startup' {
+        (Test-Path -LiteralPath $log) -and
+            (Select-String -LiteralPath $log -SimpleMatch 'tinymist/compileStatus' -Quiet)
+    } 40 | Out-Null
+    $app.Key(119) # F8
+    Wait-PreviewControl 'initial Live cover' {
+        (Test-Path -LiteralPath $log) -and
+            (Select-String -LiteralPath $log -Pattern 'Live paint rev=\d+ page=1 ' -Quiet)
+    } 50 | Out-Null
+    foreach($target in @(
+        @{text='#cover('; x=110; y=78}
+        @{text='日本語の表題'; x=132; y=78}
+        @{text='2031", "04", "05'; x=130; y=137}
+        @{text='2031", "04", "17'; x=130; y=177}
+        @{text='"7"'; x=116; y=198}
+        @{text='試験用紙'; x=132; y=228}
+        @{text='別のタイトル'; x=276; y=296}
+        @{text='直接入力した見出し'; x=253; y=336}
+    )){
+        $line=Select-String -LiteralPath $paper -SimpleMatch $target.text
+        $body='Live cursor ring page 3 '
+        $count=@(Select-String -LiteralPath $log -SimpleMatch $body).Count
+        $app.Key(123) # F12, end of body
+        Wait-PreviewControl 'cursor ring on page three' {
+            @(Select-String -LiteralPath $log -SimpleMatch $body).Count -gt $count
+        } | Out-Null
+        $ring='Live cursor ring page 1 at (\d+\.\d+),(\d+\.\d+)'
+        $count=@(Select-String -LiteralPath $log -Pattern $ring).Count
+        $app.Key(122) # F11, beginning of document
+        for($i=1;$i -lt $line.LineNumber;$i++){$app.Key(40)}
+        # Move two characters from the start of the matched source fragment.
+        for($i=0;$i -lt $line.Line.IndexOf($target.text)+2;$i++){$app.Key(39)}
+        Wait-PreviewControl "cover ring at $($target.text)" {
+            $hits=@(Select-String -LiteralPath $log -Pattern $ring)
+            if($hits.Count -le $count){return}
+            $point=$hits[-1].Matches[0].Groups
+            [Math]::Abs([double]$point[1].Value-$target.x) -lt 8 -and
+                [Math]::Abs([double]$point[2].Value-$target.y) -lt 8
+        } | Out-Null
+        Write-Host "PASS body to cover ring at $($target.text)"
+    }
 }
 function Get-PreviewElements {
     $nodes=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
@@ -162,7 +209,46 @@ Invoke-VezFixture desktop {
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
-    if($evidence){
+    if(!$manuscript){
+        '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer","f11":"editor::MoveToBeginning","f12":"editor::MoveToEnd"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+    }
+    if($cover){
+        $env:ZED_LOG='info,zed::typst_preview=debug,zed::typst_preview::live_preview=trace'
+        @'
+#let cover(title, start, finish, fields: (:)) = {
+  set text(kerning: false)
+  let put(x, y, value) = place(top + left, dx: x, dy: y, text(str(value)))
+  put(80pt, 40pt, title)
+  for (row, date) in (start, finish).enumerate() {
+    for (col, part) in date.enumerate() {
+      let x = 80pt + col * 60pt
+      let y = 100pt + row * 40pt
+      place(top + left, dx: x, dy: y, block(width: 40pt, align(center, text(str(part)))))
+      put(x + 40pt, y, ("年", "月", "日").at(col))
+    }
+  }
+  put(80pt, 160pt, fields.code)
+  put(80pt, 190pt, fields.topic)
+}
+'@ | Set-Content -LiteralPath "$test\paper\template.typ" -Encoding utf8NoBOM
+        @'
+#import "template.typ": cover
+#set page(margin: 30pt)
+#cover(
+  "日本語の表題",
+  ("2031", "04", "05"),
+  ("2031", "04", "17"),
+  fields: (code: "7", topic: "試験用紙"),
+)
+#v(250pt)
+#align(center)[#text(size: 22pt, "別のタイトル")]
+#align(center)[#text(size: 18pt)[直接入力した見出し]]
+#pagebreak()
+Second page
+#pagebreak()
+Final results
+'@ | Set-Content -LiteralPath $paper -NoNewline -Encoding utf8NoBOM
+    }elseif($evidence){
         $reportPath="$test\before.json"
         New-EvidencePaper
     }elseif($manuscript){
@@ -174,7 +260,6 @@ Invoke-VezFixture desktop {
         [IO.File]::WriteAllText($chapter,"= Chapter`n日本語🧪 #missingVezCheck`n")
         $chapterBefore=(Get-FileHash -LiteralPath $chapter).Hash
     }else{
-        '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
         # Edit table requires a literal table or an empty line at the caret.
         # Put a spreadsheet-style table at the editor's initial offset.
         $table=if(!$Only -or $Only -contains 'Tools' -or $Only -contains 'Edit table…'){
@@ -246,6 +331,18 @@ Invoke-VezFixture desktop {
         $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
         Write-Host "Preview client $($app.ClientSize() -join 'x')"
         Start-Sleep -Milliseconds 800
+        if($cover){
+            try { Test-CoverCursor } catch {
+                if(Test-Path -LiteralPath $log){
+                    Select-String -LiteralPath $log -Pattern 'Live (paint rev|jump page|cursor ring)' |
+                        Select-Object -Last 12 -ExpandProperty Line | Write-Host
+                }
+                throw
+            }
+            Test-EditorLog $log
+            if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'Navigation changed the source'}
+            return
+        }
         if($evidence){
             Test-EvidencePaper
             Test-EditorLog $log

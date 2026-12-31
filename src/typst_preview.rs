@@ -1003,6 +1003,7 @@ impl Preview {
                             return None;
                         }
                         let path = path_of(&buffer, cx)?;
+                        let buffer_is_root = buffer == this.root;
                         let (pos, hint) = editor.update(cx, |editor, cx| {
                             let snapshot = editor.display_snapshot(cx);
                             let mut point = editor.selections.newest(&snapshot).head();
@@ -1026,11 +1027,18 @@ impl Preview {
                                 live_pages::preview_column(buffer.text_for_range(start..point));
                             let left = buffer.reversed_chars_at(offset);
                             let right = buffer.chars_at(offset);
-                            let (character, hint) = if automatic {
+                            let (character, mut hint) = if automatic {
                                 (column, live_pages::delta::Hint::new(left, right))
                             } else {
                                 live_pages::delta::Hint::clicked(column, left, right)
                             };
+                            if !local_only && buffer_is_root {
+                                hint.cover = live_pages::delta::CoverHint::new(
+                                    offset.0,
+                                    buffer.point_utf16_to_offset(start).0,
+                                    |at| buffer.chars_at(editor::MultiBufferOffset(at)),
+                                );
+                            }
                             let pos = lsp::Position {
                                 line: point.row,
                                 character,

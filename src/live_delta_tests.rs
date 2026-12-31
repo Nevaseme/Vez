@@ -1116,6 +1116,114 @@ fn cursor_after_math_uses_glyph_positions_past_the_leading_space() {
     assert!(page.locate((39, 100., 80.), &h, 19).is_none());
 }
 
+fn cover_hint(marked: &str) -> Option<CoverHint> {
+    let (left, right) = marked.split_once('^')?;
+    let source = format!("{left}{right}");
+    let start = left.rfind('\n').map_or(0, |i| i + 1);
+    CoverHint::new(left.len(), start, |i| source[i..].chars())
+}
+
+#[test]
+fn cover_strings_resolve_offscreen_with_split_runs_and_repeated_dates() {
+    let mut store = Store::default();
+    let mut entries = Vec::new();
+    for (x, y, text) in [
+        (10., 50., "表紙"),
+        (30., 50., "の"),
+        (40., 50., "題名"),
+        (10., 90., "2031"),
+        (60., 90., "年"),
+        (80., 90., "04"),
+        (110., 90., "月"),
+        (130., 90., "07"),
+        (160., 90., "日"),
+        (10., 140., "2031"),
+        (60., 140., "年"),
+        (80., 140., "04"),
+        (110., 140., "月"),
+        (130., 140., "25"),
+        (160., 140., "日"),
+        (10., 180., "A"),
+        (80., 180., "7"),
+        (130., 180., "7007"),
+        (10., 220., "所属：資料編集部"),
+    ] {
+        let id = [entries.len() as u8 + 1; 16];
+        store
+            .entries
+            .insert(id, Node::Text(Arc::new(test_line(text))));
+        entries.push(Entry { x, y, id });
+    }
+    store.entries.insert([100; 16], Node::Group(entries));
+    store.entries.insert([101; 16], Node::Other);
+    for page in [100, 101] {
+        store.history.pages.extend_from_slice(&[page; 16]);
+        store.history.pages.extend_from_slice(&400f32.to_le_bytes());
+        store.history.pages.extend_from_slice(&300f32.to_le_bytes());
+    }
+    let current = store.page(1).unwrap();
+    for (source, expected) in [
+        (
+            "#import \"form.typ\": cover\n#cover(\n  \"表紙の^題名\",\n  (),\n)",
+            (40., 50.),
+        ),
+        ("#cover^(\"表紙の題名\")", (10., 50.)),
+        (
+            "#cover(\n  (\"20^31\", \"04\", \"07\"), // first\n  (\"2031\", \"04\", \"25\"),\n)",
+            (30., 90.),
+        ),
+        ("#cover((\"2031\", \"0^4\", \"25\"))", (90., 140.)),
+        (
+            "#cover((group: \"^A\", team: \"7\", id: \"7007\"))",
+            (10., 180.),
+        ),
+        ("#cover((team: \"^7\", id: \"7007\"))", (80., 180.)),
+        ("#cover((team: \"7\", id: \"7007^\"))", (170., 180.)),
+        ("#cover((department: \"資料^編集部\"))", (60., 220.)),
+        (
+            "#align(center)[#text(size: 20pt, \"表紙^の題名\")]",
+            (30., 50.),
+        ),
+        ("#set document(title: \"表紙の題^名\")", (50., 50.)),
+    ] {
+        let hint = cover_hint(source).unwrap_or_else(|| panic!("missing hint for {source}"));
+        assert_eq!(
+            store.find_cover(&hint),
+            Some((0, expected.0, expected.1)),
+            "{source}"
+        );
+    }
+    for source in [
+        "#cover(\"20^31\")",
+        "#cover((\"20^31\", \"04\", \"20\"))",
+        "#cover(\"^未掲載\")",
+    ] {
+        assert!(
+            store.find_cover(&cover_hint(source).unwrap()).is_none(),
+            "{source}"
+        );
+    }
+    assert!(Arc::ptr_eq(&current, &store.page(1).unwrap()));
+}
+
+#[test]
+fn cover_lookup_leaves_nonprinting_code_and_body_sync_alone() {
+    for source in [
+        "#import \"for^m.typ\": cover",
+        "#set text(font: \"Fami^ly\")",
+        "#text(font: \"Fami^ly\")[sample]",
+        "#image(\"ima^ge.svg\")",
+        "#cover(\"題名\", // comm^ent\n  ())",
+        "#cover(\"a\\\"^b\")",
+        "#pagebreak()\n#text(\"本文^です\")",
+        "#text(size: 10pt)[表紙^です]",
+        "#cover(\"item|a^mount\")",
+    ] {
+        assert!(cover_hint(source).is_none(), "{source}");
+    }
+    assert!(cover_hint(&format!("{}#cover(\"^title\")", " ".repeat(8193))).is_none());
+}
+
 fn test_line(text: &str) -> Run {
     Run {
         text: text.into(),

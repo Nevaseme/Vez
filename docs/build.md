@@ -41,6 +41,8 @@ python builder/core.py check-package
 
 To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <version-directory> -Only Reader` in a separate process. Point `-Slot` at the directory containing `app` and `runtime`. Choose `Tools`, `Reader`, `Preview`, `Settings`, `Updates`, `Reports` or `Session` for `-Only`. Some controls, including external links, are checked only in source.
 
+`-Only Cover` checks that moving from page three back to the cover places the cursor ring on the correct title, date and named fields and leaves the source unchanged.
+
 The editor runs with a disposable profile on a private Windows desktop. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
 
 The package is in `out/release`. To build Setup and the update helper, run `./builder/Build-Manager.ps1`. Keep the helper's filename `Zed-Typst-Manager.exe` for compatibility with existing installations.

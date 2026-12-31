@@ -41,6 +41,8 @@ python builder/core.py check-package
 
 特定の画面だけを再テストするには、別の PowerShell プロセスで `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <バージョンのフォルダー> -Only Reader` を実行します。`-Slot` には `app` と `runtime` を含むフォルダー、`-Only` には `Tools`、`Reader`、`Preview`、`Settings`、`Updates`、`Reports`、`Session` のいずれかを指定します。外部サイトを開くボタンなどはコードの検査のみです。
 
+`-Only Cover` は本文の3ページ目から表紙の題名、日付、名前付きの欄などに戻り、丸の表示位置と原稿が変わっていないことを確認します。
+
 この操作には一時プロファイルと非表示のデスクトップを使います。Windows に対話型デスクトップがない場合は、エディタのクリック試験だけをスキップし、ログに警告を残します。
 
 出力先は `out/release` です。Setup と更新プログラムだけをビルドする場合は `./builder/Build-Manager.ps1` を実行します。旧版から更新できるように、更新プログラムのファイル名は `Zed-Typst-Manager.exe` のままにしてください。
