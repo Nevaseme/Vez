@@ -6,6 +6,10 @@ Use Windows x64, PowerShell 7, Git, Python 3.11+, Rustup, Visual Studio C++ tool
 
 Windows Setup and the updater require .NET Framework. Writing and reading tools run in the editor and its bundled PDF worker.
 
+The Rust launcher at `bin/vez.exe` checks the installation and selected slot on each invocation. It starts CLI versions from 0.3.13 onward directly. The manager still handles older slots after rollback. Existing launchers are migrated only when the recorded path and hash in `console.json` match.
+
+Run `cargo test --locked --manifest-path manager/Cargo.toml` to check slot selection. On Windows, `./tests/Tools.ps1` also checks rollback, isolated profiles, arguments and error responses in disposable installations.
+
 ## Local checks
 
 From the repository root, run the checks for the part you changed.
@@ -42,13 +46,13 @@ To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot 
 
 `-Only Cover` checks that moving from page three back to the cover places the cursor ring on the correct title, date and named fields and leaves the source unchanged.
 
-The editor runs with a disposable profile on a private Windows desktop. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
+The first run builds the [Rust test driver](../tests/desktop/Cargo.toml). It launches the editor with a disposable profile on a private Windows desktop, reads controls using Windows UI Automation and closes the test job to stop child processes on exit. On a runner without an interactive window station, only the editor click test is skipped, with a warning in the log.
 
 The package is in `out/release`. To build Setup and the update helper, run `./builder/Build-Manager.ps1`. Keep the helper's filename `Zed-Typst-Manager.exe` for compatibility with existing installations.
 
 ## Distribution
 
-`Manager.AppVersion` is the Vez version. The first component of the helper's assembly version identifies the updater generation. The release tag tracks the upstream Zed version and the workflow run ID. Keep the repository URL and legacy asset names stable because old clients verify them before updating.
+Set the Vez product version in [manager/Cargo.toml](../manager/Cargo.toml) and update that crate’s lockfile. Packaging compares the PE version resources in Setup and the manager. The updater version prefixes the product version with a generation number. The release tag tracks the upstream Zed version and the workflow run ID. Keep the repository URL and legacy asset names stable because old clients verify them before updating.
 
 [Build editor](../.github/workflows/build.yml) checks the stable Zed release on push, on a schedule and on manual runs. [Build inputs](../builder/core.py) determine whether to rebuild the editor, reuse it for packaging or skip publication. A manual run with `force` bypasses the compiler cache.
 

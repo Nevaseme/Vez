@@ -189,7 +189,8 @@ class Routing(unittest.TestCase):
 
     def test_changes(self):
         for mode, names in (
-            ("reuse", ("manager/Manager.cs", "manager/Maintenance.cs", "builder/Package.py",
+            ("reuse", ("manager/Cargo.toml", "manager/Cargo.lock", "manager/src/console.rs",
+                       "manager/src/installation.rs", "manager/Manager.cs", "manager/Maintenance.cs", "builder/Package.py",
                        "manager/Manager.manifest", "manager/SetupForm.cs", "manager/Explorer.cs")),
             ("build", ("src/typst_preview.rs", "patches/markdown.patch", "src/new.inc",
                        "Apply.ps1", "builder/patches.py", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),

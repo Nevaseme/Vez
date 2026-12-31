@@ -99,6 +99,8 @@ def inputs(root, paths, seed):
         path = root / name
         require(path.exists(), "Missing build input " + name)
         for item in (path.rglob("*") if path.is_dir() else [path]):
+            if item.is_relative_to(root / "manager/target"):
+                continue
             if item.is_file():
                 require(not item.is_symlink(), "Unexpected symlink " + name)
                 files[item.relative_to(root).as_posix()] = sha(item)

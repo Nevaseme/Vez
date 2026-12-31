@@ -12,8 +12,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Scratch.ps1"
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
-Add-Type -Path "$PSScriptRoot/PreviewDesktop.cs"
+. "$PSScriptRoot/PreviewDesktop.ps1"
 . "$PSScriptRoot/EditorButtons.ps1"
 $slotDir=(Resolve-Path -LiteralPath $Slot).Path
 $editor="$slotDir\app\Zed.exe"
@@ -115,24 +114,19 @@ function Test-CoverCursor {
     }
 }
 function Get-PreviewElements {
-    $nodes=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
-    foreach($node in $nodes){
-        try{$e=$node.Current;$r=$e.BoundingRectangle}
-        catch [Windows.Automation.ElementNotAvailableException]{continue}
-        if(!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0){
-            [pscustomobject]@{Enabled=$e.IsEnabled;Type=$e.ControlType.ProgrammaticName;Name=$e.Name;Height=[int]$r.Height;X=[int]($r.X+$r.Width/2);Y=[int]($r.Y+$r.Height/2)}
-        }
+    foreach($item in $app.Elements($window)){
+        if($item.Width -gt 0 -and $item.Height -gt 0){$item}
     }
 }
 function Get-PreviewMenuEntry([string]$Name){
     $state=@{clicked=$false;timer=[Diagnostics.Stopwatch]::StartNew()}
     Wait-PreviewControl "preview menu > $Name" {
         $items=@(Get-PreviewElements)
-        $menu=@($items | Where-Object Type -eq 'ControlType.MenuItem')
-        if($menu.Count){
-            $menu | Where-Object Name -eq $Name | Select-Object -First 1
-            return
-        }
+        # Native UIA also reports the system menu on a closed window menu.
+        # Only the requested item proves the preview menu has opened.
+        $entry=$items | Where-Object {$_.Type -eq 'ControlType.MenuItem' -and $_.Name -eq $Name} |
+            Select-Object -First 1
+        if($entry){return $entry}
         $tools=$items | Where-Object {$_.Type -eq 'ControlType.Button' -and $_.Name -eq 'Tools'} | Select-Object -First 1
         if(!$tools){
             if($state.timer.ElapsedMilliseconds -gt 850){
@@ -341,7 +335,7 @@ Final results
     try{
         $h=Wait-PreviewControl 'test window' { $hwnd=$app.Editor();if($hwnd -ne [IntPtr]::Zero){$hwnd} } 40
         $app.Resize(1450,820)
-        $window=[Windows.Automation.AutomationElement]::FromHandle($h)
+        $window=$h
         $null=Get-PreviewElements
         Wait-EditorButton '^Project Search$' | Out-Null
         if($updates){

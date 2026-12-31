@@ -245,18 +245,45 @@ internal static partial class Manager {
     }
     static void Shortcut(){CreateShortcut(true,false);}
     static string ShellPath {get{return Path.Combine(InstallDir,"bin","vez.exe");}}
+    sealed class ConsoleRecord {
+        public string path {get;set;}
+        public string hash {get;set;}
+        public string native {get;set;}
+    }
     static void ConsoleLauncher(){
         string bin=Path.GetDirectoryName(ShellPath);
+        string record=Path.Combine(Root,"console.json");
+        ConsoleRecord previous=null;
+        if(File.Exists(ShellPath)){
+            // Unrecognized and user-modified launchers belong to the user.
+            if(!File.Exists(record))return;
+            PlainPath(record);
+            previous=Feed.Read<ConsoleRecord>(record);
+            if(previous==null||previous.path!=ShellPath||!String.IsNullOrEmpty(previous.native))return;
+            PlainPath(ShellPath);
+            if(Feed.Hash(ShellPath)!=previous.hash)return;
+        }
         PlainPath(bin);
         Directory.CreateDirectory(bin);
         string tmp=Path.Combine(bin,Guid.NewGuid().ToString("N")+".tmp");
+        string backup=tmp+".previous";
         try{
             using(var exe=Assembly.GetExecutingAssembly().GetManifestResourceStream("vez.exe"))
             using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write))exe.CopyTo(output);
-            var hash=Feed.Hash(tmp);
-            File.Move(tmp,ShellPath);
-            // The bootstrap can outlive multiple controller updates.
-            Save("console.json",new {path=ShellPath,hash});
+            string hash=Feed.Hash(tmp);
+            if(previous==null)File.Move(tmp,ShellPath);
+            else File.Replace(tmp,ShellPath,backup);
+            try{
+                if(previous!=null&&Feed.Hash(backup)!=previous.hash)throw new IOException(Changed);
+                Save("console.json",new ConsoleRecord{path=ShellPath,hash=hash,native="1"});
+            }catch{
+                if(Feed.Hash(ShellPath)==hash){
+                    if(previous!=null)File.Replace(backup,ShellPath,null);
+                    else File.Delete(ShellPath);
+                }
+                throw;
+            }
+            if(previous!=null)File.Delete(backup);
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
     static string QuoteArgument(string value){
@@ -266,8 +293,23 @@ internal static partial class Manager {
         return "\""+System.Text.RegularExpressions.Regex.Replace(value,@"(\\*)(""|\z)",
             m=>m.Groups[1].Value+m.Groups[1].Value+(m.Groups[2].Value==""?"":"\\\""))+"\"";
     }
-    // Called by the console shim. Never run the GUI entry point, update
-    // checks or setup while a script is reading a document.
+    static int ForwardConsole(string[] args){
+        try{return RunCli(args);}
+        catch(Exception e){
+            string message=e.GetBaseException().Message;
+            if(args.Contains("--json")){
+                var diagnostic=new {severity="error",message,file=(string)null,line=(int?)null,column=(int?)null,page=(int?)null};
+                var report=new JavaScriptSerializer().Serialize(new {
+                    command=args.FirstOrDefault(),ok=false,file=(string)null,result=(object)null,diagnostics=new[]{diagnostic}
+                });
+                byte[] data=Encoding.UTF8.GetBytes(report+"\n");
+                using(var output=Console.OpenStandardOutput())output.Write(data,0,data.Length);
+            }else Console.Error.WriteLine(message);
+            return 1;
+        }
+    }
+    // Existing installations may still have the original managed console
+    // bootstrap, which calls this public entry point by name.
     public static int RunCli(string[] args){
         var s=State();
         var active=s.Active();
@@ -305,7 +347,7 @@ internal static partial class Manager {
         return (int)cli.GetMethod("Run").Invoke(null,new object[]{args,DisplayVersion(version),editor,profile});
     }
     static void EnsureShortcuts(){
-        try{if(!File.Exists(ShellPath))ConsoleLauncher();}
+        try{ConsoleLauncher();}
         catch(Exception e){WriteLog("CLI: "+e.Message);}
         // Retire only a link we own. A replacement install previously had
         // just the Manager link. Preserve access after restoring stock Zed.

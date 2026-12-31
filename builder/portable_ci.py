@@ -36,7 +36,7 @@ def suites(paths):
             selected.add("test")
         elif path.startswith("patches/") or path in {
             "Apply.ps1", "builder/core.py", "builder/patches.py", "builder/desktop_trial.py",
-            "builder/sources.py", "builder/vez.png", "builder/register-desktop.sh", "builder/package_desktop.py", "manager/Manager.cs",
+            "builder/sources.py", "builder/vez.png", "builder/register-desktop.sh", "builder/package_desktop.py", "manager/Cargo.toml",
             "tests/test_desktop_trial.py", "tests/evidence_cli.py", "manager/typst-index.inc", "manager/example.typ",
             "docs/desktop-trial.ja.md",
         }:

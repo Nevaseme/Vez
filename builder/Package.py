@@ -93,6 +93,8 @@ require(re.fullmatch(r"3\.[0-9]+\.[0-9]+\.[0-9]+",args.manager_version),"Manager
 add("app/vez.exe",root/"out/vez.exe")
 add("licenses/cli-notices.zip",root/"out/cli-notices.zip")
 add("licenses/vez-core-Cargo.lock",root/"core/Cargo.lock")
+add("licenses/manager-notices.zip",root/"out/manager-notices.zip")
+add("licenses/vez-manager-Cargo.lock",root/"manager/Cargo.lock")
 build.update(tag=args.tag,builderCommit=build.get("builderCommit",args.builder),managerVersion=args.manager_version,
              productVersion=args.manager_version.removeprefix("3."),
              packageKey=editor.package_key(build["coreKey"]),

@@ -13,7 +13,7 @@ on:
       - "builder/sources.py"
       - "builder/register-desktop.sh"
       - "builder/vez.png"
-      - "manager/Manager.cs"
+      - "manager/Cargo.toml"
       - "manager/typst-index.inc"
       - "manager/example.typ"
       - "docs/desktop-trial.ja.md"

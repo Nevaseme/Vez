@@ -63,7 +63,6 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.3.17";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -652,6 +651,11 @@ internal static partial class Manager {
     [STAThread]
     static int Main(string[] args){
         var flag=args.Length>0?args[0]:"";
+#if !SETUP
+        // Old slots expose their CLI through a managed assembly. Enter this
+        // path before any GUI, update, registry or installation work.
+        if(flag=="--forward-console")return ForwardConsole(args.Skip(1).ToArray());
+#endif
         // CI runs the actual release binary against the public feed without installing.
         if(flag=="--check-feed"){
             try{Feed.Validate(Feed.Latest());return 0;}

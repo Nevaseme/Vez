@@ -297,6 +297,22 @@ $first=$before.current.directory
 if(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\app\TypstTools.exe"){throw "Unexpected legacy writing helper"}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe")){throw 'Missing bundled compiler'}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\bin\vez.exe")){throw 'Missing CLI'}
+$consolePath="$env:ZTM_TEST_ROOT\bin\vez.exe"
+$consoleRecord="$env:ZTM_TEST_ROOT\console.json"
+$nativeHash=(Get-FileHash -LiteralPath $consolePath).Hash.ToLowerInvariant()
+$previousHash=(Get-FileHash -LiteralPath "$test\legacy.exe").Hash.ToLowerInvariant()
+if($previousHash -eq $nativeHash){throw 'Expected a distinct launcher fixture'}
+Copy-Item -LiteralPath "$test\legacy.exe" -Destination $consolePath -Force
+@{path=$consolePath;hash=$nativeHash} | ConvertTo-Json | Set-Content -LiteralPath $consoleRecord -Encoding utf8NoBOM
+Invoke-Client auto
+if((Get-FileHash -LiteralPath $consolePath).Hash -ne $previousHash){throw 'Modified a user-owned CLI'}
+@{path=$consolePath;hash=$previousHash} | ConvertTo-Json | Set-Content -LiteralPath $consoleRecord -Encoding utf8NoBOM
+Invoke-Client auto
+$record=Get-Content -Raw -LiteralPath $consoleRecord | ConvertFrom-Json
+if($record.native -cne '1' -or $record.hash -cne $nativeHash -or (Get-FileHash -LiteralPath $consolePath).Hash -ne $nativeHash){
+    throw 'Did not migrate the recognized legacy launcher'
+}
+Write-Output 'PASS migration of owned console only'
 $installedCli="$env:ZTM_TEST_ROOT\versions\$first\app\vez.exe"
 if((Get-FileHash -LiteralPath $installedCli).Hash -ne (Get-FileHash -LiteralPath "$base\out\vez.exe").Hash){throw 'Installed CLI differs from packaged executable'}
 Write-Output 'PASS installed preview tools, CLI and Tinymist'

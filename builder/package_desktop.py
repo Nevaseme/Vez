@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
-import re
+import tomllib
 import shutil
 import subprocess
 import tarfile
@@ -26,8 +26,8 @@ def locations(target):
 
 
 def version():
-    text = (ROOT / "manager/Manager.cs").read_text(encoding="utf-8")
-    return re.search(r'\bAppVersion\s*=\s*"(\d+\.\d+\.\d+)"', text)[1]
+    with (ROOT / "manager/Cargo.toml").open("rb") as manifest:
+        return tomllib.load(manifest)["package"]["version"]
 
 
 def layout(target, files, build, notices):

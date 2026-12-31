@@ -20,12 +20,12 @@ NOTICE = re.compile(
 )
 
 
-def dependencies():
-    version = subprocess.check_output(["rustc", "-vV"], cwd=CORE, encoding="utf-8")
+def dependencies(project=CORE):
+    version = subprocess.check_output(["rustc", "-vV"], cwd=project, encoding="utf-8")
     target = next(line.split(": ", 1)[1] for line in version.splitlines() if line.startswith("host: "))
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
-        cwd=CORE,
+        cwd=project,
     ))
     graph = metadata["resolve"]
     nodes = {node["id"]: node["deps"] for node in graph["nodes"]}
@@ -89,9 +89,12 @@ def write(archive, name, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    out = parser.parse_args().out
-    target, packages = dependencies()
-    with (CORE / "Cargo.lock").open("rb") as src:
+    parser.add_argument("--manager", action="store_true", help="Collect the native Windows manager dependencies")
+    args = parser.parse_args()
+    out = args.out
+    project = ROOT / "manager" if args.manager else CORE
+    target, packages = dependencies(project)
+    with (project / "Cargo.lock").open("rb") as src:
         locked = {(p["name"], p["version"], p.get("source")): p for p in tomllib.load(src)["package"]}
     rows = []
     contents = io.BytesIO()

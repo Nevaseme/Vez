@@ -1,6 +1,8 @@
 .build/
 /tests/portable/target/
+/tests/desktop/target/
 /core/target/
+/manager/target/
 out/
 *.log
 *.user

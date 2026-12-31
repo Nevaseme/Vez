@@ -191,7 +191,7 @@ function Test-ReportPopovers {
             # Allow the 150 ms entrance to finish before checking its position.
             Start-Sleep -Milliseconds 250
             $button=Wait-EditorButton '^Copy all$'
-            $bounds=$window.Current.BoundingRectangle
+            $bounds=$app.Bounds()
             if($button.Y -lt ($bounds.Top + 0.45*$bounds.Height)){throw 'Expected summary at bottom'}
             $app.Key(27)
         }else{
@@ -295,7 +295,7 @@ function Test-ReaderButtons([string]$Pdf){
             $handle=$app.Editor('reader.pdf')
             if($handle -ne [IntPtr]::Zero){$handle}
         } 40
-        $window=[Windows.Automation.AutomationElement]::FromHandle($h)
+        $window=$h
         $null=Get-PreviewElements
         $app.Resize(1980,980)
         Wait-PreviewReady
@@ -362,7 +362,7 @@ function Open-VezSettings {
         $found=$app.Editor('Settings')
         if($found -ne [IntPtr]::Zero){$found}
     } 20
-    $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    $window=$handle
     $null=Get-PreviewElements
     $app.Resize(1620,1100)
     Invoke-ButtonClick (Wait-EditorButton '^Configure Vez$')
@@ -401,12 +401,10 @@ function Test-UpdateButtons {
             if($handle -ne [IntPtr]::Zero){$handle}
         }
         if($Label -eq 'Restart to Update'){
-            $native=[Windows.Automation.AutomationElement]::FromHandle($dialog)
             $later=Wait-PreviewControl 'Later' {
-                $native.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Later'))
+                $app.Elements($dialog) | Where-Object { $_.Name -eq 'Later' -and $_.Handle } | Select-Object -First 1
             }
-            $app.ClickPromptButton([IntPtr]$later.Current.NativeWindowHandle)
+            $app.ClickPromptButton([IntPtr]::new([long]$later.Handle))
         }else{$app.CloseDialog($dialog)}
         Wait-PreviewControl "closing $Label" { $app.Popup() -eq [IntPtr]::Zero } | Out-Null
     }
@@ -492,13 +490,13 @@ function Test-SettingsButtons {
         (Get-Content -LiteralPath $json -Raw | ConvertFrom-Json).lsp.tinymist.settings.exportPdf -eq 'onDocumentHasTitle'
     } | Out-Null
     $settingsWindow=$window
-    $settingsHandle=[IntPtr]$window.Current.NativeWindowHandle
+    $settingsHandle=$window
     $known=$app.EditorWindows()
     Invoke-EditorButton '^Same folder$'
     $popup=Wait-PreviewControl 'folder input' {Get-NewEditorWindow $known $app.EditorWindows()}
     try{
         $app.UseEditorWindow($popup)
-        $window=[Windows.Automation.AutomationElement]::FromHandle($popup)
+        $window=$popup
         Wait-EditorButton '^OK$' | Out-Null
         Invoke-ButtonClick (Wait-EditorButton '^Cancel$')
         Wait-PreviewControl 'closing folder input' {$popup -notin $app.EditorWindows()} | Out-Null

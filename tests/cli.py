@@ -6,11 +6,16 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 
 base = Path(__file__).resolve().parents[1]
 build = base / ".build"
+with (base / "manager/Cargo.toml").open("rb") as manifest:
+    version = tomllib.load(manifest)["package"]["version"]
 root = Path(sys.argv[1]).resolve()
 assert root.parent == build and root.name.startswith("tools-")
+records = root / "profile"
+records.mkdir()
 work = root / "CLI 日本語"
 install = root / "Vez test"
 slot = install / "versions" / "0123456789abcdef"
@@ -27,13 +32,13 @@ for name in ("vez.exe", "vez-pdf.exe"):
 shutil.copyfile(build / "runtime/pdfium.dll", app / "pdfium.dll")
 shutil.copyfile(build / "runtime/tinymist.exe", slot / "runtime/tinymist.exe")
 state = dict(schema=1, tabs=True, installDir=str(install), current=dict(
-    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.17"))
-(root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3." + version))
+(records / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
 
 def run(*args, status=0):
     p = subprocess.run([exe, *args], cwd=work, capture_output=True, encoding="utf-8", timeout=40,
-                       env={**os.environ, "ZTM_TEST_ROOT": str(root), "TEMP": str(work), "TMP": str(work)})
+                       env={**os.environ, "ZTM_TEST_ROOT": str(records), "TEMP": str(work), "TMP": str(work)})
     assert p.returncode == status, (args, p.returncode, p.stdout, p.stderr)
     if "--json" not in args:
         return p.stdout
@@ -42,7 +47,7 @@ def run(*args, status=0):
     return data
 
 
-assert "Vez 0.3.17" in run("-V")
+assert f"Vez {version}" in run("-V")
 assert "vez COMMAND" in run("--help")
 capabilities = run("capabilities", "--json")
 assert capabilities["rules"] == "manuscript/4"
@@ -122,6 +127,52 @@ for cmd in ("open", "preview"):
     run(cmd, source, "--json")
     request = (work / "request").read_text(encoding="utf-8-sig").splitlines()
     assert request[-1] == str(work / source) and ("--vez-preview" in request) == (cmd == "preview")
-    assert request[request.index("--user-data-dir")+1] == str(root / "data")
+    assert request[request.index("--user-data-dir")+1] == str(records / "data")
     assert request[request.index("--zed")+1] == str(app / "Zed.exe")
 print("PASS console entry, shared Rust commands, UI requests, diagnostics and atomic PDF replacement")
+
+# The console installed in bin/ must resolve the selected slot for every call.
+# The CLI and client are probes inside this disposable test tree.
+def select(**updates):
+    (records / "state.json").write_text(json.dumps({**state, **updates}), encoding="utf-8-sig")
+
+
+previous = {**state["current"], "directory": "fedcba9876543210", "managerVersion": "3.0.3.14"}
+old = install / "versions" / previous["directory"] / "app"
+old.mkdir(parents=True)
+shutil.copyfile(app / "vez.exe", old / "vez.exe")
+select(previous=previous, usePrevious=True)
+assert "Vez 0.3.14" in run("-V")
+assert not run("capabilities", "--json")["companions"]["desktop"]
+select(usePrevious=True)
+run("open", source, "--json", status=1)
+for field, bad in [("tag", "v1.0.0-r00"), ("directory", "../outside"), ("manager", "a"),
+                   ("index", "b"), ("managerVersion", "3.0.3.14.0")]:
+    select(current={**state["current"], field: bad})
+    run("capabilities", "--json", status=1)
+select(installDir=str(root))
+run("open", source, "--json", status=1)
+select(tabs=False)
+assert not run("capabilities", "--json")["companions"]["desktop"]
+select(current={**state["current"], "managerVersion": "2.9.7.0"})
+legacy = run("check", source, "--json", status=1)
+assert "active version" in legacy["diagnostics"][0]["message"]
+select()
+record = records / "integration.json"
+official = root / "Zed のテスト" / "Zed.exe"
+official.parent.mkdir()
+official.touch()
+profile = "abcde123" * 4
+blocked = records / "Zed.exe"
+blocked.touch()
+record.write_text(json.dumps({"executable": str(blocked), "profile": profile}), encoding="utf-8")
+run("open", source, "--json", status=1)
+record.write_text(json.dumps({"executable": str(official), "profile": profile}), encoding="utf-8")
+run("open", source, "--json")
+request = (work / "request").read_text(encoding="utf-8").splitlines()
+assert request[request.index("--zed")+1] == str(official)
+assert request[request.index("--user-data-dir")+1] == str(records / "profiles" / profile)
+record.write_text(json.dumps({"executable": str(official), "profile": "../outside"}), encoding="utf-8")
+run("preview", source, "--json", status=1)
+assert f"Vez {version}" in run("-V")
+print("PASS native slot selection, rollback, invalid records, legacy errors and integrated profiles")

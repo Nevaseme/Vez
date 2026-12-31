@@ -3,8 +3,7 @@
 param([Parameter(Mandatory)][string]$Slot)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Scratch.ps1"
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
-Add-Type -Path "$PSScriptRoot/PreviewDesktop.cs"
+. "$PSScriptRoot/PreviewDesktop.ps1"
 $trialRoot=(Resolve-Path -LiteralPath $Slot).Path
 # The upstream stable release and Vez both use Zed.exe. Only the patched
 # dev channel's named pipe can receive requests from this client.
@@ -52,9 +51,7 @@ try{
                     $handle=$app.LaunchedWindow([IO.Path]::GetFileName($paper))
                     if($handle -ne [IntPtr]::Zero){
                         $app.Resize(1800,950)
-                        $window=[Windows.Automation.AutomationElement]::FromHandle($handle)
-                        $nodes=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
-                        $names=@($nodes | ForEach-Object {try{$_.Current.Name}catch [Windows.Automation.ElementNotAvailableException]{}})
+                        $names=@($app.Elements($handle) | ForEach-Object {$_.Name})
                         $ok=if($cmd -eq 'open'){$names -contains 'Project Search'}else{$names -contains '1 / 2'}
                     }
                     if(!$ok){Start-Sleep -Milliseconds 400}
