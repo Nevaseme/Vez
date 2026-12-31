@@ -163,7 +163,10 @@ fn scan(doc: &Document<'_>, layout: bool) -> Result<Stats> {
 
 pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
     ensure!(
-        matches!(kind, "inspect" | "layout" | "stats" | "manuscript"),
+        matches!(
+            kind,
+            "inspect" | "layout" | "stats" | "manuscript" | "sizes"
+        ),
         "Invalid PDF report type"
     );
     let file = crate::open(path)?;
@@ -176,6 +179,15 @@ pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
             return anyhow::Ok(
                 json!({"pages":doc.count,"characters":counts.characters,"words":counts.words}),
             );
+        }
+        if kind == "sizes" {
+            ensure!(doc.count <= 4096, "Too many pages for inspection");
+            let mut sizes = Vec::with_capacity(doc.count);
+            for i in 0..doc.count {
+                let page = doc.page(i)?;
+                sizes.push([page.width, page.height]);
+            }
+            return Ok(json!({"pages":doc.count,"pageSizes":sizes}));
         }
         if kind == "manuscript" {
             scan(doc, true)?;

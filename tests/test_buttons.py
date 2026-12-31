@@ -26,6 +26,7 @@ SITES = {
         "key find-entry reference-kind reference-uses reference-insert label"
     ),
     "writing_ui.rs": "key",
+    "writing_form.rs": "writing-close writing-submit",
     "writing_picker.rs": "input-cancel input-ok",
     "tinymist_tools.rs": "vez-document-status",
     "report_ui.rs": "restore-draft copy-report close-report",
@@ -154,8 +155,8 @@ class Buttons(unittest.TestCase):
             forms += re.findall(r"\bclass\s+(\w+)\s*:\s*(?:ToolForm|Form)\b",
                                 path.read_text(encoding="utf8"))
         self.assertCountEqual(forms, (
-            "ToolForm FileList TableForm ImageForm PdfNavigation Library "
-            "Notes Reader Review Picker ChemistryForm RdkitForm ResearchForm"
+            "ToolForm TableForm ImageForm PdfNavigation Library "
+            "Reader Picker ChemistryForm RdkitForm ResearchForm"
         ).split())
 
     def test_incomplete_coverage_fails(self):
@@ -179,6 +180,13 @@ class Buttons(unittest.TestCase):
         self.assertIn("writing_native::paste_figure", src("typst_tools.rs"))
         self.assertIn("writing_native::new_document", src("typst_tools.rs"))
         self.assertNotIn("writing_request(", src("typst_tools.rs"))
+        for name in ("writing_portable.rs", "writing_form.rs", "writing_sources.rs",
+                     "writing_spell.rs", "writing_corrections.rs", "writing_review.rs",
+                     "writing_export.rs", "writing_formula.rs"):
+            self.assertNotIn("windows_tools::", src(name))
+            self.assertNotIn("research::worker", src(name))
+            self.assertNotIn('#[cfg(unix)]\\n#[path = "' + name + '"]', entry)
+        self.assertNotIn("PresentationFramework", (ROOT / "builder/Build-Tools.ps1").read_text())
 
     def test_flush_before_dropping_tool_pipe(self):
         code = src("windows_tools.rs").split("input.write_all(&encoded).await?", 1)[1]

@@ -273,48 +273,10 @@ impl Index {
                             if tail.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
                                 continue;
                             }
-                            let after = tail
-                                .trim_start_matches([' ', '\u{a0}', '\u{202f}', '\u{2009}', '~']);
-                            let unit = after
-                                .split(|c: char| {
-                                    !c.is_ascii_alphabetic()
-                                        && !matches!(c, '°' | 'μ' | 'µ' | '%' | 'Ω')
-                                })
-                                .next()
-                                .unwrap_or("");
-                            if !matches!(
-                                unit,
-                                "mm" | "cm"
-                                    | "km"
-                                    | "mg"
-                                    | "kg"
-                                    | "mol"
-                                    | "mmol"
-                                    | "mL"
-                                    | "ml"
-                                    | "kPa"
-                                    | "Pa"
-                                    | "MPa"
-                                    | "Hz"
-                                    | "MHz"
-                                    | "kHz"
-                                    | "kW"
-                                    | "mW"
-                                    | "mV"
-                                    | "mA"
-                                    | "ms"
-                                    | "ns"
-                                    | "nm"
-                                    | "μm"
-                                    | "µm"
-                                    | "°C"
-                                    | "%"
-                                    | "rpm"
-                                    | "Ω"
-                            ) {
+                            let Some((unit, width)) = super::paper_lint::unit_after(tail) else {
                                 continue;
-                            }
-                            let space = after.len() != tail.len();
+                            };
+                            let space = width > 0;
                             if *seen.entry(unit.to_string()).or_insert(space) != space {
                                 self.issues.push((
                                     src.at(n.offset() + i),

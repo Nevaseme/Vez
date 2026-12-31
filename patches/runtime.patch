@@ -72,7 +72,7 @@ index c8e88968c6063679178523a4dc11ca673ea9d746..3f03f902661671ae0527c082530f8de0
          let (callback_tx, callback_rx) = oneshot::channel::<Result<Response>>();
  
 diff --git a/crates/zed/Cargo.toml b/crates/zed/Cargo.toml
-index ba87694597d8afbeb482f20884b53166a4faf57e..8b0f01a6291bc8cdd9a22c6242d51a75caa0b28d 100644
+index ba87694597d8afbeb482f20884b53166a4faf57e..d7caaadccb0f188f57bbaa424add9ad0465fab8c 100644
 --- a/crates/zed/Cargo.toml
 +++ b/crates/zed/Cargo.toml
 @@ -238,6 +238,7 @@ ztracing.workspace = true
@@ -81,15 +81,19 @@ index ba87694597d8afbeb482f20884b53166a4faf57e..8b0f01a6291bc8cdd9a22c6242d51a75
  [target.'cfg(target_os = "windows")'.dependencies]
 +raw-window-handle = "0.6"
  etw_tracing.workspace = true
- windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
+-windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
++windows = { workspace = true, features = ["Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_System_Pipes"] }
  gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
-@@ -322,3 +323,21 @@ osx_url_schemes = ["zed"]
+@@ -322,3 +323,24 @@ osx_url_schemes = ["zed"]
  
  [package.metadata.cargo-shear]
  ignored = ["profiling", "tracing"]
 +
 +[target.'cfg(any(windows, unix))'.dependencies]
++biblatex = "=0.12.0"
++yaml-rust2 = { version = "=0.8.1", default-features = false }
 +dirs.workspace = true
++zip = { version = "=9.1.3", default-features = false, features = ["deflate-flate2"] }
 +toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 +sha2.workspace = true
 +lsp.workspace = true

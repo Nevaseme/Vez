@@ -62,7 +62,7 @@ The build applies [Git patches](../patches) to a fresh Zed checkout. If a patch 
 To test the writing tools on macOS or Linux:
 
 - Put PDFium next to `vez-pdf` and Tinymist at `../runtime/tinymist` relative to the executable directory. In a macOS app bundle, put Tinymist in `Contents/MacOS`.
-- Tables, citation search, local chemical names and SMILES work without Python. Proofreading, LaTeX math conversion, reviews, notes, ZIP creation and optional research tools require standard CPython 3.12–3.14. Spell checking also requires Hunspell and a dictionary for the selected language.
+- Tables, citation search, local chemical names, SMILES, proofreading, LaTeX math conversion, reviews, notes and ZIP creation work without Python. Spelling uses Hunspell and a dictionary on macOS and Linux, and system dictionaries on Windows. Optional research tools require standard CPython 3.12–3.14.
 - Install research libraries from Writing tools when needed. To check installation, calculation and removal, run `python3 -I -B tests/portable_research.py`. It downloads libraries into a temporary directory.
 
 [tinymist.json](../builder/tinymist.json) records the Tinymist version and SHA-256 digests for each platform. When updating it, also update the [dependency notice](../licenses/DEPENDENCIES-NOTICE.txt).

@@ -17,11 +17,6 @@ foreach($resource in Get-ChildItem "$root/tools/research" -File -Filter '*.py'){
 }
 if($Test){$opts+='/define:TEST';$opts+="$root\tests\ToolTests.cs";$opts+="$root\tests\ButtonTests.cs"}
 $opts+='/reference:System.IO.Compression.dll','/reference:System.Net.Http.dll'
-$wpf=Join-Path (Split-Path $compiler) 'WPF'
-foreach($name in 'PresentationFramework','PresentationCore','WindowsBase'){
-    $opts+="/reference:$wpf\$name.dll"
-}
-$opts+='/reference:System.Xaml.dll'
 $sources = (Get-ChildItem "$root/tools" -Filter '*.cs' -File | Sort-Object Name).FullName
 & $compiler @opts @sources
 if($LASTEXITCODE){throw 'Typst tools build failed'}

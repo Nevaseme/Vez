@@ -41,6 +41,7 @@ fn read_report(path: PathBuf) -> Result<Value> {
         .as_object_mut()
         .context("Expected a report")?
         .remove("comparison");
+    value.as_object_mut().unwrap().remove("diagnosticDiff");
     Ok(value)
 }
 
@@ -56,12 +57,26 @@ fn check(
     let exe = (!source_only).then(exe).transpose()?;
     let mut options = options.clone();
     // Preserve the request on a failed compile as well. No PDF worker runs
-    // without a fresh PDF. The saved report supplies no executable or path.
+    // without a fresh PDF. Never inherit executables or external search paths.
     if saved.is_some_and(|v| v["conditions"]["layout"] == true) {
         if options.is_null() {
             options = serde_json::json!({});
         }
         options["layout"] = Value::Bool(true);
+    }
+    if saved.is_some_and(|v| v["conditions"]["strict"] == true) {
+        options["strict"] = Value::Bool(true);
+    }
+    if let Some(saved) = saved
+        && saved["conditions"]["checks"].is_array()
+    {
+        // The same closed set of check names is validated by paper::check.
+        options["checks"] = saved["conditions"]["checks"].clone();
+    }
+    if let Some(profile) = saved.and_then(|v| v["conditions"]["profile"]["path"].as_str()) {
+        // Only a bounded, non-linked, project-relative JSON file can be used.
+        // Verify its fresh hash and the whole local report before navigation.
+        options["profile"] = Value::String(profile.to_owned());
     }
     paper::check(root, main, &options, dirty, exe.as_deref())
 }
@@ -93,6 +108,7 @@ pub fn compare(
     let previous = read_report(previous)?;
     let mut current = check(root, main, options, dirty, exe, Some(&previous))?;
     current["comparison"] = paper::compare(&previous, &current)?;
+    current["diagnosticDiff"] = paper::diagnostic_diff(&previous, &current)?;
     Ok(current)
 }
 

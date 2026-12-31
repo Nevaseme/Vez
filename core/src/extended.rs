@@ -57,6 +57,7 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
         return run(parse(args)?);
     }
     let (mut json, mut unused, mut layout, mut positional) = (false, false, false, false);
+    let (mut context, mut duplicates) = (false, false);
     let mut file = None;
     let mut root = None;
     let mut bib = Vec::new();
@@ -77,6 +78,8 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
             }
             "--bib" if cmd == "refs" => bib.push(value()?),
             "--unused" if cmd == "refs" && !unused => unused = true,
+            "--context" if cmd == "refs" && !context => context = true,
+            "--duplicates" if cmd == "refs" && !duplicates => duplicates = true,
             "--layout" if cmd == "inspect" && !layout => layout = true,
             flag if flag.starts_with('-') => bail!("Invalid or repeated option for {cmd}: {flag}"),
             _ if file.is_none() && !arg.is_empty() => file = Some(Path::new(arg).canonicalize()?),
@@ -90,6 +93,18 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
             cmd == "preview",
         )?,
         "inspect" => companion::pdf(&file, if layout { "layout" } else { "inspect" })?,
+        "refs" => vez_core::references(
+            root.as_deref()
+                .or(file.parent())
+                .context("Missing project root")?,
+            &file,
+            &bib,
+            vez_core::ReferenceOptions {
+                unused,
+                context,
+                duplicates,
+            },
+        )?,
         _ => source_commands::run(
             cmd,
             root.as_deref()
@@ -131,6 +146,24 @@ pub fn display(data: &Value) {
             None => "unknown",
         };
         println!("{status} {}  {}", text(&item["key"]), text(&item["title"]));
+        for site in item["citations"].as_array().into_iter().flatten() {
+            println!(
+                "  {}:{}:{}  {}",
+                text(&site["path"]),
+                site["line"],
+                site["column"],
+                text(&site["context"]["sentence"])
+            );
+        }
+    }
+    for group in result["duplicates"].as_array().into_iter().flatten() {
+        let names = group["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| text(&e["value"]))
+            .collect::<Vec<_>>();
+        println!("{}  {}", text(&group["match"]), names.join(", "));
     }
     for item in result["bookmarks"].as_array().into_iter().flatten() {
         println!("{} {}", item["page"], text(&item["title"]));

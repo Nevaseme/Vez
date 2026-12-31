@@ -85,7 +85,9 @@ pub fn compare(previous: &Value, current: &Value) -> Result<Value> {
     for (index, report) in [previous, current].into_iter().enumerate() {
         ensure!(
             report["schema"] == 1
-                && (report["rules"] == super::paper::RULES || report["rules"] == "manuscript/1"),
+                && (report["rules"] == super::paper::RULES
+                    || report["rules"] == "manuscript/1"
+                    || report["rules"] == "manuscript/2"),
             "Unsupported manuscript report format or rules"
         );
         let findings = report["findings"]
@@ -126,6 +128,53 @@ pub fn compare(previous: &Value, current: &Value) -> Result<Value> {
     ))
 }
 
+// Compare multiplicities, not line numbers: inserting a heading must not
+// turn every later warning into a correction. Never return a message, path or
+// action from an old report. Different rules or conditions prohibit a delta.
+pub fn diagnostic_diff(previous: &Value, current: &Value) -> Result<Value> {
+    ensure!(
+        previous["main"] == current["main"],
+        "Expected the same manuscript."
+    );
+    let mut counts = BTreeMap::<[u8; 32], [usize; 2]>::new();
+    let mut totals = [0usize; 2];
+    for (i, report) in [previous, current].into_iter().enumerate() {
+        let Some(items) = report["diagnostics"].as_array() else {
+            return Ok(json!({"comparable":false}));
+        };
+        ensure!(items.len() <= 50_000, "Too many prior diagnostics.");
+        totals[i] = items.len();
+        for row in items {
+            use sha2::{Digest as _, Sha256};
+            let mut hash = Sha256::new();
+            for name in [
+                "origin", "severity", "code", "path", "page", "message", "value",
+            ] {
+                let v = &row[name];
+                ensure!(
+                    v.is_null() || v.is_string() || v.is_number(),
+                    "Invalid diagnostic field"
+                );
+                hash.update(serde_json::to_vec(v)?);
+                hash.update([0]);
+            }
+            counts.entry(hash.finalize().into()).or_default()[i] += 1;
+        }
+    }
+    let [before, after] = totals;
+    if previous["rules"] != current["rules"]
+        || previous["conditions"] != current["conditions"]
+        || previous["coverage"] != current["coverage"]
+    {
+        return Ok(json!({"comparable":false,"before":before,"after":after}));
+    }
+    let continuing: usize = counts.values().map(|[a, b]| a.min(b)).sum();
+    Ok(
+        json!({"comparable":true,"before":before,"after":after,"added":after-continuing,
+        "removed":before-continuing,"continuing":continuing}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +197,24 @@ mod tests {
             "files":{"data/測定.csv":{"kind":"csv","sha256":"a".repeat(64)}},
             "findings":findings
         })
+    }
+
+    #[test]
+    fn diagnostics_count_repetitions_and_do_not_echo_historic_input() -> Result<()> {
+        let mut old = report(&[]);
+        let mut now = old.clone();
+        old["diagnostics"] = json!([{"code":"W","path":"part.typ","line":1},{"code":"W","path":"part.typ","line":4},{"message":"untrusted"}]);
+        now["diagnostics"] = json!([{"code":"W","path":"part.typ","line":5},{"code":"X"}]);
+        assert_eq!(
+            diagnostic_diff(&old, &now)?,
+            json!({"comparable":true,"before":3,"after":2,"added":1,"removed":2,"continuing":1})
+        );
+        now["conditions"]["system"] = json!(false);
+        assert_eq!(
+            diagnostic_diff(&old, &now)?,
+            json!({"comparable":false,"before":3,"after":2})
+        );
+        Ok(())
     }
 
     #[test]

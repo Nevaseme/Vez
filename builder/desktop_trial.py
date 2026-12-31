@@ -100,7 +100,7 @@ def payload(zed, cli, tinymist, typst, pdfium, target):
         "licenses/Cargo.lock": zed / "Cargo.lock",
         "licenses/vez-core-Cargo.lock": ROOT / "core/Cargo.lock",
     }
-    for name in ("tinymist", "typst-zed", "tree-sitter-typst", "ratex"):
+    for name in ("tinymist", "typst-zed", "tree-sitter-typst", "ratex", "roman-numerals-rs"):
         path = ROOT / f"licenses/{name}-LICENSE.txt"
         files["licenses/" + path.name] = path
     for path in (zed / "assets/fonts").rglob("*.txt"):
@@ -183,17 +183,21 @@ def cli_smoke(exe, project, run):
         return (report["success"] is True and report["coverage"]["compile"] == "checked"
                 and isinstance(report["diagnostics"], list))
 
-    check("check", "--ignore-system-fonts", "--layout",
-          valid=lambda r: compiled(r) and r["rules"] == "manuscript/2" and r["pages"] == 1
-          and r["coverage"]["layout"] == "checked")
+    (project / "rules.json").write_bytes(encoded({"schema": 1, "maxPages": 1, "paper": "a4",
+                                                  "requiredHeadings": ["Trial"]}))
+    check("check", "--ignore-system-fonts", "--layout", "--profile", "rules.json",
+          valid=lambda r: compiled(r) and r["rules"] == "manuscript/3" and r["pages"] == 1
+          and r["coverage"]["layout"] == "checked" and r["coverage"]["profile"] == "checked"
+          and not any(d.get("code") in {"VEZ_PAPER_SIZE", "VEZ_HEADING_MISSING"} for d in r["diagnostics"]))
     if any(project.glob("*.pdf")):
         raise ValueError("app/vez check unexpectedly wrote a PDF")
     check("compile", "--ignore-system-fonts", "-o", output, valid=compiled)
     if not output.is_file() or not output.read_bytes().startswith(b"%PDF-"):
         raise ValueError("app/vez compile did not produce a PDF")
     check("outline", valid=lambda r: len(r["result"]["headings"]) == 1)
-    check("refs", valid=lambda r: {e["key"]: e["used"] for e in r["result"]["entries"]}
-          == {"a/b": True, "unused": False})
+    check("refs", "--context", valid=lambda r: {e["key"]: e["used"] for e in r["result"]["entries"]}
+          == {"a/b": True, "unused": False}
+          and r["result"]["entries"][0]["citations"][0]["context"]["headingPath"] == ["Trial"])
     check("inspect", "--layout", valid=lambda r: r["result"]["pages"] == 1)
     check("stats", "--ignore-system-fonts", valid=lambda r: r["result"]["characters"] > 0)
     return output

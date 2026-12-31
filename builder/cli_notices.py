@@ -2,6 +2,7 @@
 """Bundle third-party notices for a native build of the standalone Vez CLI."""
 
 import argparse
+import hashlib
 import io
 import json
 import re
@@ -65,6 +66,14 @@ def notices(pkg):
         if b"Copyright [yyyy] [name of copyright owner]" not in apache:
             raise ValueError("Expected the standard Apache-2.0 text")
         files["LICENSE-APACHE"] = apache
+    # Crates.io omits the workspace licence. The upstream commit is from
+    # .cargo_vcs_info.json: AA-Turner/roman-numerals@ec81337f99d8b557a6fce10f674c054050551444
+    if (not files and pkg["name"] == "roman-numerals-rs" and pkg["version"] == "3.1.0"
+            and pkg["license"] == "0BSD OR CC0-1.0"):
+        text = (ROOT / "licenses/roman-numerals-rs-LICENSE.txt").read_bytes()
+        if hashlib.sha256(text).hexdigest() != "c744ffc7e120b22e6620b613298dc003a2613c0ae489ee414fb1d473f24f916f":
+            raise ValueError("Expected the original roman-numerals LICENCE.rst")
+        files["LICENCE.rst"] = text
     if not files or not all(files.values()):
         raise ValueError(f"Missing license text for {pkg['name']} {pkg['version']}")
     return files

@@ -188,7 +188,6 @@ impl ReadingTab {
             })
         })
     }
-    #[cfg(unix)]
     pub(super) fn temporary<T: 'static>(
         ws: &mut Workspace,
         path: PathBuf,
@@ -196,7 +195,7 @@ impl ReadingTab {
         win: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        let item = Self::open(ws, path, true, win, cx);
+        let item = Self::open(ws, path, cx.global::<Features>().pdf_window, win, cx);
         item.update(cx, |_, cx| cx.on_release(move |_, _| drop(guard)).detach());
     }
     fn toggle(&mut self, cx: &mut Context<Self>) {

@@ -44,6 +44,15 @@ fn parse(args: &[String]) -> Result<Request> {
                 req.previous = Some(value()?.into())
             }
             "--source-only" if command == "check" && !req.source_only => req.source_only = true,
+            "--profile" if command == "check" && req.options["profile"].is_null() => {
+                req.options["profile"] = json!(value()?)
+            }
+            "--checks" if command == "check" && req.options["checks"].is_null() => {
+                req.options["checks"] = json!(value()?)
+            }
+            "--strict" if command == "check" && req.options["strict"].is_null() => {
+                req.options["strict"] = json!(true)
+            }
             "--layout" if command == "check" && req.options["layout"].is_null() => {
                 req.options["layout"] = true.into()
             }
@@ -150,6 +159,7 @@ fn run(req: Request) -> Result<(Value, bool)> {
         let previous: Value =
             serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))?;
         result["comparison"] = vez_core::compare(&previous, &result)?;
+        result["diagnosticDiff"] = vez_core::diagnostic_diff(&previous, &result)?;
     }
     Ok((result, req.json))
 }
@@ -180,6 +190,17 @@ fn display(report: &Value) {
             "{}  {}  {} → {}",
             diff["id"], diff["change"], diff["before"], diff["after"]
         );
+    }
+    let diff = &report["diagnosticDiff"];
+    if diff.is_object() {
+        if diff["comparable"] == true {
+            println!(
+                "Diagnostics +{} -{}  continuing {}",
+                diff["added"], diff["removed"], diff["continuing"]
+            );
+        } else {
+            println!("Diagnostic checks or coverage differ.");
+        }
     }
     for group in ["headings", "citations", "unresolved", "diagnostics"] {
         for row in report[group].as_array().unwrap() {

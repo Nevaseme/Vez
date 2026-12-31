@@ -15,6 +15,7 @@ def suites(paths):
         if path.startswith(("core/", "src/paper")) or path in {
             "src/compiler.rs", "builder/cli_notices.py", "builder/package_cli.py",
             "licenses/typst-zed-LICENSE.txt", "licenses/tinymist-LICENSE.txt",
+            "licenses/roman-numerals-rs-LICENSE.txt", "docs/commands.ja.md", "docs/commands.md",
             "tests/paper_bench.py", "LICENSE",
         }:
             selected.add("standalone")
@@ -22,7 +23,7 @@ def suites(paths):
                 continue
         if path.startswith("src/"):
             selected.update(("test", "desktop"))
-        elif path.startswith(("tools/research/", "tools/writing.py", "tools/rdkit_worker.py")):
+        elif path.startswith(("tools/research/", "tools/rdkit_worker.py")):
             # These sources are embedded in the editor by Apply.ps1.
             selected.update(("test", "research", "desktop"))
         elif path == "tests/portable_research.py":

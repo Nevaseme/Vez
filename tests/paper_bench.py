@@ -87,10 +87,35 @@ def benchmark(args, work, pages):
     return {"pages": pages, **{key: summary(values) for key, values in samples.items()}}
 
 
+def compare(args, work):
+    """Interleave processes on a single fixture. Drop two explicit warm-ups."""
+    source = fixture(work / "40", 40)
+    versions = [("baseline", args.baseline), ("current", args.vez)]
+    results = {name: {"bytes": path.stat().st_size} for name, path in versions}
+    for index in range(args.runs + 2):
+        for mode, flags in [("source_only", ["--source-only"]), ("full", ["--tinymist", args.tinymist]), ("help", [])]:
+            for name, path in (versions[::-1] if index % 2 else versions):
+                cmd = [path, "check", source, "--ignore-system-fonts", "--json", *flags] if flags else [path, "--help"]
+                elapsed, data = timed(mode, cmd, work)
+                if flags:
+                    report = json.loads(data)
+                    if (len(report["headings"]) != 40 or not report["ok"]
+                            or (mode == "full" and report["success"] is not True)):
+                        raise SystemExit(f"{name}: incomplete report")
+                if index >= 2:
+                    results[name].setdefault(mode, []).append(elapsed)
+    for row in results.values():
+        for mode in ("source_only", "full", "help"):
+            row[mode] = summary(row[mode])
+    return {"os": platform.system(), "arch": platform.machine(), "pages": 40, "runs": args.runs,
+            "timing": "interleaved fresh processes, OS caches retained, two warm-ups per command", **results}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vez", type=Path, required=True)
     parser.add_argument("--tinymist", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="Alternate with an earlier CLI on the same 40-page document")
     parser.add_argument("--runs", type=int, default=7)
     args = parser.parse_args()
     if args.runs < 1:
@@ -99,6 +124,10 @@ def main():
     args.tinymist = args.tinymist.resolve()
     with tempfile.TemporaryDirectory(prefix="vez-bench-") as tmp:
         work = Path(tmp).resolve()
+        if args.baseline is not None:
+            args.baseline = args.baseline.resolve()
+            print(json.dumps(compare(args, work), indent=2))
+            return
         help_ms = [timed("help", [args.vez, "--help"], work)[0] for _ in range(args.runs)]
         result = {
             "os": platform.system(), "arch": platform.machine(), "runs": args.runs,

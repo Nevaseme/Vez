@@ -54,6 +54,24 @@ mod update_schedule;
 mod vez_i18n;
 #[path = "../../src/writing_table.rs"]
 mod writing_table;
+#[path = "../../src/writing_formula.rs"]
+mod writing_formula;
+#[path = "../../src/writing_corrections.rs"]
+mod writing_corrections;
+#[path = "../../src/writing_review.rs"]
+mod writing_review;
+#[path = "../../src/paper_scan.rs"]
+mod paper_scan;
+#[path = "../../src/writing_sources.rs"]
+mod writing_sources;
+#[path = "../../src/writing_spell.rs"]
+mod writing_spell;
+#[path = "../../src/writing_export.rs"]
+mod writing_export;
+#[path = "../../src/paper_bib.rs"]
+mod paper_bib;
+#[path = "../../src/paper_lint.rs"]
+mod paper_lint;
 #[path = "../../src/writing_library.rs"]
 mod writing_library;
 

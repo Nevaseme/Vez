@@ -450,6 +450,26 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
         tr("Details", "詳細")
     )];
     let mut targets = vec![None];
+    let diff = &report["diagnosticDiff"];
+    if diff.is_object() {
+        labels.push(if diff["comparable"] == true {
+            format!(
+                "{} +{}  −{}  ·  {} {}",
+                tr("Diagnostics", "診断"),
+                diff["added"],
+                diff["removed"],
+                tr("Continuing", "継続"),
+                diff["continuing"]
+            )
+        } else {
+            tr(
+                "The checks or their coverage changed. Diagnostic counts cannot be compared.",
+                "検査の条件や対象範囲が変わったため、診断件数を比較できません。",
+            )
+            .to_owned()
+        });
+        targets.push(None);
+    }
     review_rows(report, |label, target| {
         labels.push(label);
         targets.push(target);

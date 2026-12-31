@@ -391,3 +391,39 @@ fn oversized_measurement_keeps_other_checks_available() -> Result<()> {
     assert_eq!(result["coverage"]["evidence"], "unverifiable");
     Ok(())
 }
+
+#[test]
+fn reader_rechecks_profile_and_rejects_saved_path_substitution() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let main = root.join("main.typ");
+    fs::write(&main, "= Text\nBody")?;
+    let rules = root.join("limits.json");
+    fs::write(&rules, r#"{"schema":1,"maxCharacters":10}"#)?;
+    let mut report = paper::check(
+        root,
+        &main,
+        &json!({"profile":"limits.json","strict":true}),
+        &Default::default(),
+        None,
+    )?;
+    let saved = root.join("report.json");
+    let open = || {
+        reader::inspect(
+            root,
+            &main,
+            &Value::Null,
+            &Default::default(),
+            || panic!("no compile"),
+            Some(saved.clone()),
+        )
+    };
+    fs::write(&saved, serde_json::to_vec(&report)?)?;
+    assert_eq!(open()?, report);
+    fs::write(&rules, r#"{"schema":1,"maxCharacters":11}"#)?;
+    assert!(open().is_err());
+    report["conditions"]["profile"]["path"] = json!("../limits.json");
+    fs::write(&saved, serde_json::to_vec(&report)?)?;
+    assert!(open().is_err());
+    Ok(())
+}

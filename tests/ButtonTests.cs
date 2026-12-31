@@ -10,8 +10,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
-using W=System.Windows;
-using WC=System.Windows.Controls;
 
 namespace TypstTools {
     internal class Form:System.Windows.Forms.Form {
@@ -340,48 +338,6 @@ namespace TypstTools {
             using(var f=new Writing.Picker("Writing tools",new[]{"Check spelling"})){Open(f);Cancel(f);}
             Form.Next="OK";Check(Writing.Ask("Prompt","test")=="test","Accept prompt");
             Form.Next="Cancel";Check(Writing.Ask("Prompt","test")==null,"Cancel prompt");
-            using(var f=Nested(typeof(Documents),"FileList",w)){
-                Open(f);var target=Path.Combine(w.root,"paper.zip");SaveFileDialog.Next=target;
-                Press(f,"Select all","Save ZIP…");Check(File.Exists(target),"Save ZIP");
-            }
-            using(var f=Nested(typeof(Documents),"FileList",w)){Open(f);Cancel(f);}
-            File.WriteAllText(Path.Combine(w.root,"details.md"),"## Details");
-            using(var f=new Notes(w)){
-                Open(f);Form.Next="Choose";
-                Press(f,"Heading","Bold","Italic","Code","Link note","Apply");
-                Check(f.Result.Contains("details.md"),"Insert link");
-            }
-            using(var f=new Notes(w)){Open(f);Cancel(f);}
-            w.start=2;w.end=7;
-            using(var f=new Review(w)){
-                Open(f);Press(f,"New");
-                All<CheckBox>(f).Single().Checked=true;
-                var panel=All<TableLayoutPanel>(f).Single();
-                panel.GetControlFromPosition(1,1).Text="Review";
-                panel.GetControlFromPosition(1,2).Text="Study";
-                Press(f,"Save comment","Apply to editor");Check(f.Result.Contains("Study"),"Apply suggestion");
-            }
-            using(var f=new Review(w)){
-                Open(f);var list=All<ListBox>(f).Single();list.SelectedIndex=0;
-                Press(f,"Reject / Resolve");Check(list.Items.Count==0,"Resolve");Cancel(f);
-            }
-        }
-        static void Spelling(Writing w){
-            // Apply is the one WPF tool button. Drive the real modal window
-            // once it loads, including the handler that returns the edit.
-            W.EventManager.RegisterClassHandler(typeof(W.Window),W.FrameworkElement.LoadedEvent,
-                new W.RoutedEventHandler((sender,args)=>{
-                    var window=(W.Window)sender;
-                    if(args.OriginalSource!=window||!window.Title.StartsWith("Spelling"))return;
-                    window.Opacity=0;
-                    var panel=(WC.DockPanel)window.Content;
-                    var button=panel.Children.OfType<WC.Button>().Single();
-                    panel.Children.OfType<WC.TextBox>().Single().Text="Revised";
-                    button.RaiseEvent(new W.RoutedEventArgs(WC.Button.ClickEvent));
-                    pressed.Add("Spelling/"+button.Content);
-                }));
-            Form.Next="Choose";
-            Check(Review.Start(w,"spell").Contains("Revised"),"Apply spelling change");
         }
         static void Reading(string pdf){
             using(var book=new NativePdf.Book(pdf)){
@@ -419,7 +375,6 @@ namespace TypstTools {
             CheckChemistry(w);
             CheckResearch(w);
             WritingButtons(w,pdf);
-            Spelling(w);
             Reading(pdf);
             Check(OpenFileDialog.Next==null&&Form.Next==null,"Unused dialog input");
             seen.ExceptWith(pressed);

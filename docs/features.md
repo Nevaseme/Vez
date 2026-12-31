@@ -265,7 +265,7 @@ time,signal
 <a id="citations"></a>
 ### Cite a source
 
-Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Choose **Open or attach a PDF** and select a reference. If it has no PDF, pick one to copy beside the bibliography. Existing files are preserved.
+Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Search and cite entries in BibTeX or Hayagriva YAML. Select a BibTeX file to add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Choose **Open or attach a PDF** and select a reference. If it has no PDF, pick one to copy beside the bibliography. Existing files are preserved.
 
 <a id="doi"></a>
 #### Paste a DOI
@@ -283,11 +283,11 @@ Conversion sends new DOIs to doi.org and asks you to confirm the entry and desti
 <a id="review"></a>
 ### Review a change or recover a draft
 
-1. Select text and open **Review comments and suggestions**. Enter your name, a comment and optionally a replacement. Click **Save comment**.
-2. To accept a suggestion, choose **Apply to editor**, check the source and save. Use **Reject / Resolve** to close the comment. If the passage changed, compare it before applying a suggestion.
+1. Select text and open **Review comments and suggestions**. Choose **Comment on selection** or **Suggest a replacement**. Enter your name, a comment and optionally a replacement. Click **Save**.
+2. Choose **Accept** and compare the two passages. Choose **Apply to editor**, check the source and save. Vez stops if it cannot identify the original passage. To remove a comment, choose **Delete** and confirm.
 3. Under **Save or recover draft**, choose **Save a local snapshot** or enable automatic snapshots for this session. Choose **Compare with saved file** or a dated snapshot to see a diff. **Restore to editor** puts the text back in the editor. Save only after checking it. **Stop auto-snapshots** ends periodic copies. Vez retains up to eight drafts and 16 MiB per file.
 
-Spelling languages are US and UK English, French, German, Spanish and Italian. In **Markdown notes**, use Heading, Bold, Italic, Code or Link note and choose **Apply**. For external PDF rendering Vez looks for LuaLaTeX, XeLaTeX or pdfLaTeX, or for Quarto. In a full-screen presentation use the arrow keys to change pages and **Esc** to leave full screen.
+Spelling languages are US and UK English, French, German, Spanish and Italian. In **Markdown notes**, choose Heading, Bold, Italic or Code to format a selection. Choose **Link to a note** with no selection to pick a project note. For external PDF rendering Vez looks for LuaLaTeX, XeLaTeX or pdfLaTeX, or for Quarto. In a full-screen presentation use the arrow keys to change pages and **Esc** to leave full screen.
 
 <a id="typst"></a>
 ## Fonts, templates and Tinymist

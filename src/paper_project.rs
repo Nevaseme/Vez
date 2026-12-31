@@ -81,6 +81,14 @@ pub struct Project {
     pub packages: BTreeSet<String>,
     pub package_requests: Vec<Value>,
     pub diagnostics: Vec<Value>,
+    pub bibliography: BTreeSet<String>,
+    pub declarations: usize,
+    pub lint: super::paper_lint::State,
+    pub profile: Option<super::paper_profile::Profile>,
+    fragments: usize,
+    context: bool,
+    heading_path: Vec<(usize, String)>,
+    context_size: usize,
     pub incomplete: bool,
     scanned: BTreeSet<String>,
     text: usize,
@@ -95,8 +103,26 @@ struct Snapshot<'a> {
 }
 
 impl Project {
+    #[allow(dead_code)]
     pub fn read(root: &Path, main: &Path, dirty: &Buffers, output: Option<&Path>) -> Result<Self> {
-        let mut project = Self::default();
+        Self::read_with_context(root, main, dirty, output, false, Default::default(), None)
+    }
+
+    pub fn read_with_context(
+        root: &Path,
+        main: &Path,
+        dirty: &Buffers,
+        output: Option<&Path>,
+        context: bool,
+        checks: super::paper_lint::Checks,
+        profile: Option<super::paper_profile::Profile>,
+    ) -> Result<Self> {
+        let mut project = Self {
+            context,
+            profile,
+            ..Self::default()
+        };
+        project.lint.checks = checks;
         let input = Snapshot {
             root,
             dirty,
@@ -163,10 +189,23 @@ impl Project {
         let mut row = 1usize;
         let mut col = 1usize;
         let mut cursor = 0usize;
-        let mut items = paper_scan::scan(text);
-        items.sort_by_key(|v| v.start);
+        let scan = paper_scan::with_checks(
+            text,
+            self.lint.checks,
+            self.profile.as_ref().is_some_and(|p| p.needs_text()),
+        );
+        self.declarations += scan.declarations;
+        let mut items = scan.items;
         self.items += items.len();
         ensure!(self.items <= MAX_ITEMS, "Too many manuscript items");
+        self.fragments += scan.fragments.len();
+        ensure!(
+            self.fragments <= 200_000,
+            "Too many text fragments for this profile"
+        );
+        items.extend(scan.fragments);
+        items.sort_by_key(|v| v.start);
+        let mut heading_end = 0;
         for item in items {
             // Scan each byte at most once, including on long single-line drafts.
             for c in text[cursor..item.start].chars() {
@@ -178,18 +217,66 @@ impl Project {
                 }
             }
             cursor = item.start;
+            if let Some(profile) = &mut self.profile {
+                if matches!(item.kind, "prose" | "literal") {
+                    profile.fragment(&file, text, &item, heading_end, row, col);
+                    continue;
+                }
+                if item.kind == "heading" && !item.conditional {
+                    heading_end = item.end;
+                    profile.heading(&item);
+                }
+            }
             let mut entry = json!({"path":file,"line":row,"column":col,"start":item.start,"end":item.end,
                                    "kind":item.kind,"value":item.value});
             match item.kind {
                 "heading" => {
                     entry["level"] = json!(item.level);
+                    if self.context {
+                        while self
+                            .heading_path
+                            .last()
+                            .is_some_and(|(level, _)| *level >= item.level)
+                        {
+                            self.heading_path.pop();
+                        }
+                        ensure!(self.heading_path.len() < 64, "Too many heading levels.");
+                        self.heading_path
+                            .push((item.level, item.value.chars().take(256).collect()));
+                    }
                     self.headings.push(entry);
                 }
                 "label" => self.labels.push(entry),
-                "cite" | "ref" => self.citations.push(entry),
+                "cite" | "ref" => {
+                    if item.conditional {
+                        entry["conditional"] = json!(true);
+                    }
+                    if self.context {
+                        let context = super::paper_citations::context(
+                            text,
+                            item.start,
+                            item.end,
+                            &self.heading_path,
+                        );
+                        self.context_size += serde_json::to_vec(&context)?.len();
+                        ensure!(
+                            self.context_size <= 16 << 20,
+                            "Citation contexts exceed 16 MiB."
+                        );
+                        entry["context"] = context;
+                    }
+                    self.citations.push(entry);
+                }
+                "unit"
+                | "object-label"
+                | "VEZ_FIGURE_NO_CAPTION"
+                | "VEZ_DRAFT_MARKER"
+                | "VEZ_HARDCODED_REF" => {
+                    self.lint.record(entry, &mut self.diagnostics);
+                }
                 "package" => self.package_requests.push(entry),
                 "unresolved" => {
-                    self.incomplete |= item.value != "cite";
+                    self.incomplete |= !matches!(item.value.as_str(), "cite" | "ref" | "label");
                     self.unresolved.push(entry);
                 }
                 "include" | "import" | "asset" | "bibliography" => {
@@ -202,6 +289,9 @@ impl Project {
                         continue;
                     };
                     let rel = name(input.root, &dep)?;
+                    if item.kind == "bibliography" {
+                        self.bibliography.insert(rel.clone());
+                    }
                     let edit = input.dirty.get(&dep);
                     ensure!(
                         self.files.len() < 1500 || self.files.contains_key(&rel),
@@ -298,7 +388,7 @@ pub fn revalidate_with(root: &Path, options: &Value, report: &Value) -> Result<(
         settings["fontDigests"] == super::paper_fonts::fingerprint(root, &settings["fonts"])?,
         "Font files changed since inspection"
     );
-    let mut remaining = TEXT + ASSETS;
+    let mut remaining = TEXT + ASSETS + super::paper_profile::LIMIT;
     for (key, entry) in files {
         if entry["dirty"] == true {
             continue;

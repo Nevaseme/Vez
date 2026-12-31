@@ -31,9 +31,9 @@ vez --help
 | `open` | `PATH` | `--json` | Vez でファイルやフォルダーを開く。 | `vez open .` |
 | `preview` | `SOURCE` | `--json` | 原稿を開き、F8 と同じプレビューを依頼する。 | `vez preview report.typ` |
 | `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版に成功したら PDF を作成または置換する。 | `vez compile report.typ -o draft.pdf` |
-| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
+| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
 | `inspect` | `PDF` | `--layout`, `--json` | PDF のページ数としおりを読み取る。 | `vez inspect draft.pdf --layout` |
-| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--json` | BibTeX の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
+| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--json` | BibTeX・Hayagriva YAML の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
 | `outline` | `SOURCE` | `--root`, `--json` | 見出しをファイル名、行番号、階層とともに列挙する。 | `vez outline report.typ` |
 | `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版結果からページ数、文字数、単語数を求める。 | `vez stats report.typ --json` |
 
@@ -54,8 +54,13 @@ vez --help
 | `--font-path` | — | `DIR` … | 追加なし | フォントの検索先に既存のフォルダーを加える。 |
 | `--ignore-system-fonts` | — | — | システムフォントも検索 | システムフォントの自動検索を止める。 |
 | `--layout` | — | — | 検査なし | 文字の重なりやはみ出し、紙端の図表、ページ末の見出しの候補をページ別に警告。 |
-| `--bib` | — | `BIB` … | `#bibliography("…bib")` から検出 | 指定した `.bib` だけを調べる。 |
+| `--bib` | — | `BIB` … | `#bibliography(…)` から検出 | 指定した `.bib`、`.yaml`、`.yml` だけを調べる。 |
 | `--unused` | — | — | 全件 | 引用が見つからなかった文献だけを表示。 |
+| `--context` | — | — | 省略 | 各文献の引用位置、見出しの階層、引用を含む文と前後の原稿を含める。 |
+| `--duplicates` | — | — | 全件 | キーの重複と、識別子または題名・年・筆頭著者が一致する文献をまとめる。 |
+| `--profile` | — | `NAME_OR_PATH` | なし | 投稿規定名またはプロジェクト内の JSON の相対パス。 |
+| `--checks` | — | `NAMES` | `default` | カンマ区切りで検査を選ぶ。 |
+| `--strict` | — | — | 警告を許容 | 警告があれば終了コード 1 を返す。 |
 | `--source-only` | — | — | 組版する | 原稿と依存関係を検査する。`--layout` と併用不可。 |
 | `--compare` | — | `JSON` | 比較なし | 同じメイン原稿の以前の報告と比較する。 |
 | `--tinymist` | — | `FILE` | 同梱版 | 自分で選んだ信頼できる実行ファイルを使う。 |
@@ -84,16 +89,50 @@ $report.diagnostics | Format-Table code, severity, path, line, column, page, mes
 vez check report.typ --layout --compare before.json --json > after.json
 ```
 
-`check` は `rules` が `manuscript/2` の報告を出力します。`main` と `diagnostics[].path` はプロジェクト相対です。行・Unicode 文字列の列・ページ番号は1から始まります。PDF の警告は `origin` が `vez-pdf` で、`bounds` はページ左上からポイント単位の左・上・右・下です。`pages` は検査したページ数、`coverage.layout` は `checked`、`not_run`、`unverifiable` のいずれかです。`vez: open manuscript report` は手元で検査を再実行し、一致した報告だけを開きます。
+`check` は `rules` が `manuscript/3` の報告を出力します。`main` と `diagnostics[].path` はプロジェクト相対です。行・Unicode 文字列の列・ページ番号は1から始まります。PDF の警告は `origin` が `vez-pdf` で、`bounds` はページ左上からポイント単位の左・上・右・下です。`pages` は検査したページ数、`coverage.layout` は `checked`、`not_run`、`unverifiable` のいずれかです。`vez: open manuscript report` は手元で検査を再実行し、一致した報告だけを開きます。
 
 終了コード `0` は検査完了、`1` はエラー検出、`2` は引数・実行環境の問題、`3` は検査範囲の不足です。`ok` だけで論文の正しさは判断できません。`coverage` と `findings` を読み、原典と主張の対応は著者が判断します。`@local` と `@preview` は取得済みの版を使用し、見つからない場合は `VEZ_PACKAGE_UNAVAILABLE` が出ます。
 
 `open`、`preview`、`inspect`、`refs`、`outline`、`stats` は `result` にそれぞれ依頼内容、PDF 情報、文献、見出し、組版統計を返します。`compile` は検査と入力ファイルの再照合が成功してから PDF を置き換えます。
 
+<a id="submission"></a>
+### 文献と投稿規定
+
+`refs --context` には原稿の一部や文献のパスが含まれます。AI に渡す前に共有範囲を確認してください。動的な引用を取りこぼす可能性があるときは `used` が `null` になり、`--unused` には含めません。重複候補は著者が確認します。
+
+既定の検査は `draft`、`captions`、`hardcoded-refs`、`units`、`unused-labels` です。参照のない重複ラベルも調べるには `--checks default,duplicate-labels` を指定します。`--compare` の `diagnosticDiff` は行番号の移動を無視します。検査条件や範囲が違うときは `comparable` が `false` になります。
+
+投稿先ごとの規定を `.vez/profiles/journal.json` に保存する例です。`schema` と1つ以上の検査項目が必要です。
+
+```json
+{
+  "schema": 1,
+  "minPages": 2,
+  "maxPages": 8,
+  "paper": "a4",
+  "maxCharacters": 12000,
+  "abstractHeading": "Abstract",
+  "maxAbstractCharacters": 600,
+  "requiredHeadings": ["Methods", "Results"],
+  "forbidUnusedReferences": true,
+  "forbiddenTerms": ["Example University"]
+}
+```
+
+```powershell
+vez refs report.typ --duplicates --json
+vez refs report.typ --context --json
+vez check report.typ --profile journal --strict --json
+```
+
+設定はプロジェクト内の通常ファイルに限り、上限は 64 KiB です。`conditions.profile` には相対パスと SHA-256 を記録します。用紙は `a4`、`a5`、`b5`（ISO）、`letter` に対応します。向きは問いません。ページの検査には組版と PDF ワーカーが必要で、省略した場合は `coverage.profile` が `unverifiable` になります。
+
+`profileCounts` は静的な本文の空白を除いた Unicode 文字数です。見出し、数式、コード、動的に生成した文字列は含みません。要旨は既定で Abstract、要旨、概要の見出しから同階層以上の次の見出しまでです。禁止語は原稿内の文字列やコード例でも完全一致を調べます。組版結果の匿名性や投稿規定への適合は、最後に人が確認してください。
+
 <a id="limits"></a>
 ## 結果を読むときの注意
 
 - `refs` と `outline` は文字列で指定した `include` と `import` をたどります。同じファイルは1回だけ読みます。関数が生成した見出しや引用、動的なパスは取りこぼすことがあります。`refs` は `@key`、`#cite(<key>)`、`#cite(label("a/b"))` のようにキーを直接書いた引用を認識します。未使用の判定だけで文献を削除しないでください。
-- 原稿の走査は合計32 MiB未満、最大1,500ファイル、見出しは最大20,000件です。BibTeX は1ファイル8 MiB、合計32 MiBまでです。
+- 原稿の走査は合計32 MiB未満、最大1,500ファイル、見出しは最大20,000件です。文献ファイルの合計は32 MiBまでです。
 - `stats` はページごとに先頭10万文字までの PDF テキストを読み取ります。ページ番号や文献も含みます。日本語の単語を分かち書きしないため、分量の目安には `characters` を使ってください。
 - `--layout` の検査対象は各ページの先頭6万文字と最大5万個の描画要素です。数式や装飾が重なりとして検出されることがあります。組版は120秒、エディタへの依頼は60秒でタイムアウトします。

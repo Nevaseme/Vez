@@ -22,7 +22,10 @@ function New-EvidencePaper {
         @{id='result';anchor='measured';csv='measurements.csv';row=3;column=2}
     )}
     $config | ConvertTo-Json -Depth 6 | Set-Content "$dir\main.vez.json" -Encoding utf8NoBOM
+    [IO.File]::WriteAllText("$dir\submission.json",'{"schema":1,"requiredHeadings":["Results"],"maxCharacters":100}')
     $script:pdfArgs=@(
+        '--profile'
+        'submission.json'
         if(Test-Path -LiteralPath (Join-Path (Split-Path $Cli) 'vez-pdf.exe')){'--layout'}
     )
     & $Cli check $paper --tinymist $server @pdfArgs --json > $reportPath

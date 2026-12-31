@@ -11,6 +11,7 @@ pub struct Item {
     pub start: usize,
     pub end: usize,
     pub level: usize,
+    pub conditional: bool,
 }
 
 fn inner(mut expr: ast::Expr<'_>) -> ast::Expr<'_> {
@@ -20,7 +21,7 @@ fn inner(mut expr: ast::Expr<'_>) -> ast::Expr<'_> {
     expr
 }
 
-fn callee(call: ast::FuncCall<'_>) -> &str {
+pub(super) fn callee(call: ast::FuncCall<'_>) -> &str {
     match call.callee() {
         ast::Expr::Ident(id) => id.as_str(),
         ast::Expr::FieldAccess(access) if matches!(access.target(), ast::Expr::Ident(id) if id.as_str() == "std") => {
@@ -58,11 +59,69 @@ fn label(call: ast::FuncCall<'_>) -> Option<String> {
 /// Collect candidates in source order. A dynamic target yields `unresolved` with
 /// the operation name. Unknown functions are not assumed to access the project.
 pub fn scan(text: &str) -> Vec<Item> {
+    inspect(text).items
+}
+
+#[derive(Default)]
+pub struct Scan {
+    pub items: Vec<Item>,
+    pub declarations: usize,
+    pub styled: bool,
+    // Optional, coalesced static text for submission limits. Keep this out of
+    // normal lint/outline scans and their independent item budget.
+    pub fragments: Vec<Item>,
+}
+
+pub fn inspect(text: &str) -> Scan {
+    with_checks(text, Default::default(), false)
+}
+pub fn with_checks(text: &str, checks: super::paper_lint::Checks, capture: bool) -> Scan {
+    let mut result = Scan::default();
     let tree = typst_syntax::parse(text);
-    let mut stack = vec![(LinkedNode::new(&tree), true)];
+    let mut stack = vec![(LinkedNode::new(&tree), true, false)];
     let mut items = Vec::new();
-    while let Some((node, visible)) = stack.pop() {
+    while let Some((node, visible, conditional)) = stack.pop() {
         let kind = node.kind();
+        if visible
+            && checks.active()
+            && matches!(
+                kind,
+                K::LineComment | K::BlockComment | K::Text | K::FuncCall | K::Equation
+            )
+        {
+            checks.visit(text, &node, &mut items);
+        }
+        if capture
+            && visible
+            && matches!(kind, K::Text | K::Str | K::Raw)
+            && result.fragments.len() <= 200_000
+        {
+            let span = node.range();
+            let tag = if kind == K::Text && !conditional {
+                "prose"
+            } else {
+                "literal"
+            };
+            if tag == "prose"
+                && let Some(last) = result.fragments.last_mut()
+                && last.kind == tag
+                && last.end <= span.start
+                && text[last.end..span.start]
+                    .chars()
+                    .all(|c| c.is_whitespace() && !matches!(c, '\n' | '\r'))
+            {
+                last.end = span.end;
+            } else {
+                result.fragments.push(Item {
+                    kind: tag,
+                    value: String::new(),
+                    start: span.start,
+                    end: span.end,
+                    level: 0,
+                    conditional,
+                });
+            }
+        }
         if kind == K::Raw || kind.is_trivia() {
             continue;
         }
@@ -79,7 +138,13 @@ pub fn scan(text: &str) -> Vec<Item> {
             stack.extend(node.children().rev().map(|child| {
                 let active = visible
                     && !dead.is_some_and(|expr| std::ptr::eq(expr.to_untyped(), child.get()));
-                (child, active)
+                let uncertain = conditional
+                    || matches!(kind, K::LetBinding | K::Closure | K::ForLoop | K::WhileLoop)
+                    || (kind == K::Conditional
+                        && !node
+                            .cast::<ast::Conditional>()
+                            .is_some_and(|v| matches!(inner(v.condition()), ast::Expr::Bool(_))));
+                (child, active, uncertain)
             }));
         }
         let markup = node.parent().is_some_and(|p| p.kind() == K::Markup);
@@ -97,12 +162,18 @@ pub fn scan(text: &str) -> Vec<Item> {
                 start,
                 end,
                 level,
+                conditional,
             });
         };
         match kind {
             // Runtime evaluation can hide imports even in literal strings.
             // Account for direct calls, std.eval and assigning eval to an alias.
             K::Ident if &text[start..end] == "eval" => add("unresolved", "eval".into(), 0),
+            K::SetRule => {
+                result.styled |= node
+                    .children()
+                    .any(|v| v.leaf_text().as_str() == "bibliography");
+            }
             K::Heading if visible => {
                 if let Some(heading) = node.cast::<ast::Heading>() {
                     let title = text[start..end].trim_start_matches('=').trim();
@@ -148,8 +219,8 @@ pub fn scan(text: &str) -> Vec<Item> {
                     _ => add("unresolved", name.into(), 0),
                 };
                 match name {
-                    "cite" if visible => emit(
-                        "cite",
+                    "cite" | "ref" if visible => emit(
+                        if name == "cite" { "cite" } else { "ref" },
                         match args.next().flatten() {
                             Some(ast::Expr::Label(id)) => Some(id.get().into()),
                             Some(ast::Expr::FuncCall(f)) => label(f),
@@ -158,6 +229,7 @@ pub fn scan(text: &str) -> Vec<Item> {
                     ),
                     "label" if visible && markup => emit("label", label(call)),
                     "bibliography" => {
+                        result.declarations += 1;
                         let mut args = args.peekable();
                         if args.peek().is_none() {
                             emit("bibliography", None);
@@ -186,7 +258,8 @@ pub fn scan(text: &str) -> Vec<Item> {
             _ => {}
         }
     }
-    items
+    result.items = items;
+    result
 }
 
 #[cfg(test)]

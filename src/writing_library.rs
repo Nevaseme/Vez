@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Local references. Index only requested chapters, never an entire workspace.
-use super::{preview_root, writing_files};
+use super::{paper_bib, paper_scan, preview_root, writing_files};
 use anyhow::{Context as _, Result, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -11,7 +11,6 @@ use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-use typst_syntax::{LinkedNode, SyntaxKind as K, ast};
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -31,121 +30,28 @@ impl Entry {
     }
 }
 
-pub fn doi(text: &str) -> Option<String> {
-    static ID: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?(10\.\d{4,9}/[-a-z0-9._;()/+:]+)$",
-        )
-        .unwrap()
-    });
-    let value = text.trim().trim_end_matches(['.', ',']);
-    if value.len() > 512 {
-        return None;
-    }
-    let id = ID.captures(value)?.get(1)?.as_str();
-    (!id.split('/').any(|s| matches!(s, "" | "." | ".."))).then(|| id.to_ascii_lowercase())
-}
+pub use super::paper_bib::doi;
 
-// Scan each complete record once. Quoted braces, nested fields and escaped
-// quotes must not terminate a BibTeX entry or expose a pseudo-entry inside it.
-fn field_end(text: &str, mut depth: usize, paren: bool, field: bool) -> Option<usize> {
-    let mut quoted = false;
-    let mut escape = false;
-    for (i, c) in text.char_indices() {
-        if i > 524288 {
-            return None;
-        }
-        if escape {
-            escape = false;
-            continue;
-        }
-        match c {
-            '\\' => escape = true,
-            '"' if depth == 1 => quoted = !quoted,
-            _ if quoted => {}
-            '{' => depth += 1,
-            '}' if depth > 1 => depth -= 1,
-            '}' if !paren => return Some(i),
-            ')' if depth == 1 && paren => return Some(i),
-            ',' if field && depth == 1 => return Some(i),
-            _ => {}
-        }
-    }
-    None
-}
 pub fn parse(text: &str) -> Result<Vec<Entry>> {
-    static START: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?im)^[ \t]*@([a-z]+)\s*([({])").unwrap());
-    let mut out = vec![];
-    let mut tail = text;
-    while let Some(h) = START.captures(tail) {
-        let body = &tail[h[0].len() + h.get(0).unwrap().start()..];
-        let end = field_end(body, 1, &h[2] == "(", false)
-            .context("Incomplete or oversized BibTeX entry.")?;
-        let data = &body[..end];
-        tail = &body[end + 1..];
-        if matches!(
-            h[1].to_ascii_lowercase().as_str(),
-            "comment" | "preamble" | "string"
-        ) {
-            continue;
-        }
-        let Some((key, mut fields)) = data.split_once(',') else {
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty()
-            || key.len() > 512
-            || key
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace() || "{}()".contains(c))
-        {
-            continue;
-        }
-        ensure!(out.len() < 20000, "Bibliography exceeds 20,000 entries.");
-        let mut item = Entry {
-            key: key.into(),
-            title: String::new(),
-            author: String::new(),
-            year: String::new(),
-            doi: String::new(),
-            raw: format!("@{}{{", &h[1]),
-        };
-        while !fields.is_empty() {
-            let i = field_end(fields, 1, false, true).unwrap_or(fields.len());
-            let pair = fields[..i].trim();
-            fields = fields.get(i + 1..).unwrap_or("");
-            let Some((name, val)) = pair.split_once('=') else {
-                continue;
-            };
-            let name = name.trim().to_ascii_lowercase();
-            if matches!(name.as_str(), "file" | "local-url") {
-                continue;
-            }
-            item.raw.push_str(",\n  ");
-            item.raw.push_str(pair);
-            if !matches!(name.as_str(), "title" | "author" | "year" | "doi") {
-                continue;
-            }
-            let value = val
-                .trim()
-                .trim_matches('"')
-                .replace(['{', '}'], "")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            match name.as_str() {
-                "title" => item.title = value,
-                "author" => item.author = value,
-                "year" => item.year = value,
-                "doi" => item.doi = doi(&value).unwrap_or_default(),
-                _ => {}
-            }
-        }
-        item.raw.push_str("\n}");
-        out.push(item);
-    }
-    Ok(out)
+    parse_file(Path::new("library.bib"), text, true)
+}
+fn parse_file(path: &Path, text: &str, import: bool) -> Result<Vec<Entry>> {
+    let entries = paper_bib::parse(path, text, import)?;
+    ensure!(
+        entries.len() <= 20_000,
+        "Bibliography exceeds 20,000 entries."
+    );
+    Ok(entries
+        .into_iter()
+        .map(|row| Entry {
+            key: row.key,
+            title: row.title,
+            author: row.authors.join(" and "),
+            year: row.year,
+            doi: row.doi,
+            raw: row.import,
+        })
+        .collect())
 }
 
 #[derive(Default)]
@@ -153,6 +59,7 @@ pub struct Library {
     pub targets: Vec<PathBuf>,
     pub used: BTreeSet<String>,
     pub declared: usize,
+    pub uncertain: bool,
     pub at_root: bool,
     pub styled: bool,
     pub file: PathBuf,
@@ -220,70 +127,40 @@ impl Library {
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("typ"))
             {
-                let tree = typst_syntax::parse(raw);
-                let mut stack = vec![LinkedNode::new(&tree)];
-                while let Some(n) = stack.pop() {
-                    match n.kind() {
-                        K::ModuleInclude => {
-                            if let Some(item) = n.cast::<ast::ModuleInclude>()
-                                && let ast::Expr::Str(s) = item.source()
-                                && let Some(p) = preview_root::target(&lib.root, dir, &s.get())
+                let scan = paper_scan::inspect(raw);
+                lib.declared += scan.declarations;
+                lib.styled |= scan.styled;
+                for item in scan.items {
+                    match item.kind {
+                        "include" | "import" => {
+                            if let Some(p) = preview_root::target(&lib.root, dir, &item.value)
                                 && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("typ"))
                             {
+                                ensure!(todo.len() < 4096, "Too many includes.");
                                 todo.push(p);
                             }
                         }
-                        K::SetRule => {
-                            lib.styled |= n
-                                .children()
-                                .any(|v| v.leaf_text().as_str() == "bibliography");
-                        }
-                        K::FuncCall => {
-                            let Some(first) = n.children().next() else {
-                                continue;
-                            };
-                            if first.leaf_text().as_str() == "bibliography" {
-                                lib.declared += 1;
-                                if let Some(call) = n.cast::<ast::FuncCall>() {
-                                    for arg in call.args().items() {
-                                        if let ast::Arg::Pos(ast::Expr::Str(name)) = arg {
-                                            let p =
-                                                preview_root::target(&lib.root, dir, &name.get())
-                                                    .context("Bibliography outside the project")?;
-                                            if p.extension()
-                                                .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
-                                                && !lib.targets.contains(&p)
-                                            {
-                                                lib.targets.push(p);
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if first.leaf_text().as_str() == "cite" {
-                                static LABEL: LazyLock<Regex> = LazyLock::new(|| {
-                                    Regex::new(r#"^cite\(\s*(?:<([^>]+)>|label\("([^"]+)"\))"#)
-                                        .unwrap()
-                                });
-                                if let Some(c) = LABEL.captures(&raw[n.range()]) {
-                                    lib.used.insert(
-                                        c.get(1).or_else(|| c.get(2)).unwrap().as_str().into(),
-                                    );
-                                }
+                        "bibliography" => {
+                            let p = preview_root::target(&lib.root, dir, &item.value)
+                                .context("Bibliography outside the project")?;
+                            if paper_bib::supported(&p) && !lib.targets.contains(&p) {
+                                lib.targets.push(p);
                             }
                         }
-                        K::Ref => {
-                            lib.used.insert(
-                                raw[n.range()]
-                                    .trim_start_matches('@')
-                                    .split('[')
-                                    .next()
-                                    .unwrap_or("")
-                                    .into(),
-                            );
+                        "cite" | "ref" => {
+                            lib.used.insert(item.value);
                         }
+                        "unresolved"
+                            if matches!(
+                                item.value.as_str(),
+                                "cite" | "import" | "include" | "bibliography" | "eval"
+                            ) =>
+                        {
+                            lib.uncertain = true;
+                        }
+                        "package" => lib.uncertain = true,
                         _ => {}
                     }
-                    stack.extend(n.children().rev());
                 }
             } else {
                 static KEYS: LazyLock<Regex> =
@@ -338,17 +215,15 @@ impl Library {
         if !bib.try_exists()? {
             return Ok(vec![]);
         }
-        parse(&writing_files::read(bib)?)
+        parse_file(bib, &writing_files::read(bib)?, false)
     }
     fn validate(&self, bib: &Path) -> Result<()> {
         ensure!(
             self.targets.iter().any(|p| p == bib)
-                && bib
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("bib"))
+                && paper_bib::supported(bib)
                 && preview_root::plain(&self.root, bib.parent().context("Missing folder")?)
                 && (!bib.try_exists()? || preview_root::plain(&self.root, bib) && bib.is_file()),
-            "Choose a regular .bib file inside the project."
+            "Choose a local .bib, .yaml or .yml bibliography."
         );
         ensure!(!self.dirty.contains(bib), "Save the bibliography first.");
         Ok(())
@@ -541,6 +416,12 @@ impl Library {
     }
     pub fn append(&self, bib: &Path, item: &Entry) -> Result<String> {
         self.validate(bib)?;
+        ensure!(
+            bib.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
+                && !item.raw.is_empty(),
+            "Select a .bib file to add references."
+        );
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -562,7 +443,7 @@ impl Library {
         );
         let mut contents = String::new();
         file.read_to_string(&mut contents)?;
-        let all = parse(contents.trim_start_matches('\u{feff}'))?;
+        let all = parse_file(Path::new("library.bib"), &contents, false)?;
         if let Some(e) = all.iter().find(|e| {
             !item.doi.is_empty() && e.doi == item.doi
                 || !item.title.is_empty()
@@ -647,6 +528,27 @@ mod tests {
         std::fs::write(&source, b"%PDF-1.5")?;
         assert_eq!(lib.attach(&bib, "A", &source)?, lib.pdf(&bib, "A")?);
         assert!(lib.attach(&bib, "A", &source).is_err());
+        Ok(())
+    }
+    #[test]
+    fn picker_uses_declared_hayagriva_and_never_appends_bibtex_to_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let file = root.join("main.typ");
+        let bib = root.join("refs.yml");
+        fs::write(&bib, "ref:\n  title: Sample\n  type: Book\n")?;
+        let input = json!({"root":root,"file":file,"text":"@ref #bibliography((\"refs.yml\",\"other.bib\"))","start":0,"end":0});
+        let lib = Library::inspect(input)?;
+        assert_eq!(lib.targets, [bib.clone(), root.join("other.bib")]);
+        assert_eq!(lib.entries(&bib)?[0].title, "Sample");
+        assert!(
+            lib.append(&bib, &parse("@book{a,title={Title}}")?[0])
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&bib)?,
+            "ref:\n  title: Sample\n  type: Book\n"
+        );
         Ok(())
     }
     #[test]

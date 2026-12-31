@@ -40,7 +40,10 @@ pub fn report(path: &Path, mode: &str) -> Result<Value> {
         "Expected a PDF file"
     );
     ensure!(
-        matches!(mode, "layout" | "stats" | "inspect" | "manuscript"),
+        matches!(
+            mode,
+            "layout" | "stats" | "inspect" | "manuscript" | "sizes"
+        ),
         "Unknown PDF operation"
     );
     let worker = super::preview_platform::helper("vez-pdf")?;

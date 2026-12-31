@@ -51,6 +51,28 @@ mod paper_fonts;
 mod paper_packages;
 #[path = "paper_pdf.rs"]
 mod paper_pdf;
+#[path = "writing_formula.rs"]
+mod writing_formula;
+#[path = "writing_corrections.rs"]
+mod writing_corrections;
+#[path = "writing_review.rs"]
+mod writing_review;
+#[path = "writing_sources.rs"]
+mod writing_sources;
+#[path = "writing_spell.rs"]
+mod writing_spell;
+#[path = "writing_form.rs"]
+mod writing_form;
+#[path = "writing_export.rs"]
+mod writing_export;
+#[path = "paper_bib.rs"]
+mod paper_bib;
+#[path = "paper_citations.rs"]
+mod paper_citations;
+#[path = "paper_lint.rs"]
+mod paper_lint;
+#[path = "paper_profile.rs"]
+mod paper_profile;
 #[path = "paper_project.rs"]
 mod paper_project;
 #[path = "preview_root.rs"]
@@ -108,7 +130,6 @@ mod tinymist_data;
 mod tinymist_export;
 #[path = "tinymist_portable.rs"]
 mod tinymist_portable;
-#[cfg(unix)]
 #[path = "writing_portable.rs"]
 mod writing_portable;
 #[path = "writing_picker.rs"]

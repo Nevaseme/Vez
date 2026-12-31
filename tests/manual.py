@@ -262,7 +262,9 @@ def check(files, write=False):
             require(tables.setdefault(name, counts) == counts, f"table mismatch {path}")
             for example in re.findall(r"```json\n(.*?)\n```", text, re.S):
                 data = json.loads(example)
-                if name == "commands":
+                if name == "commands" and "schema" in data and "command" not in data:
+                    require(data["schema"] == 1 and "requiredHeadings" in data, "invalid profile example")
+                elif name == "commands":
                     require(data["command"] in catalogs["commands"] and type(data["ok"]) is bool
                             and isinstance(data["diagnostics"], list), "invalid CLI example")
                 elif isinstance(data, list):

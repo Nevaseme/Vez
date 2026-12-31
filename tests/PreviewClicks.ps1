@@ -21,10 +21,12 @@ $evidence=$Only -contains 'Evidence'
 if($evidence){. "$PSScriptRoot/Manuscript.ps1"}
 $manuscript=$evidence -or $Only -contains 'Manuscript'
 if($manuscript -and $Only.Count -ne 1){throw 'Run the manuscript fixture separately'}
+$writing=$Only -contains 'Writing'
+if($writing -and $Only.Count -ne 1){throw 'Run the native writing fixture separately'}
 $cover=$Only -contains 'Cover'
 if($cover -and $Only.Count -ne 1){throw 'Run the cover fixture separately'}
 $required=@($editor,$server)
-if(!$manuscript -and !$cover){$required+="$slotDir\app\TypstTools.exe"}
+if(!$manuscript -and !$cover -and !$writing){$required+="$slotDir\app\TypstTools.exe"}
 foreach($path in $required){
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "Missing $path"}
 }
@@ -248,6 +250,9 @@ Second page
 #pagebreak()
 Final results
 '@ | Set-Content -LiteralPath $paper -NoNewline -Encoding utf8NoBOM
+    }elseif($writing){
+        '[{"bindings":{"f3":"editor::SelectAll","f4":"vez::ConvertLatexMath","f5":"workspace::Save","f6":"editor::Undo","f7":"vez::Review","f8":"vez::SpellCheck","f9":"vez::ExportDocument"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+        [IO.File]::WriteAllText($paper,'\frac{a}{b}'+[char]10)
     }elseif($evidence){
         $reportPath="$test\before.json"
         New-EvidencePaper
@@ -341,6 +346,11 @@ Final results
             }
             Test-EditorLog $log
             if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'Navigation changed the source'}
+            return
+        }
+        if($writing){
+            Test-NativeWriting
+            Test-EditorLog $log
             return
         }
         if($evidence){

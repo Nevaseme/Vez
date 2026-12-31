@@ -671,6 +671,7 @@ fn run_writing(
     let mut selection = None;
     let mut discovery = None;
     let mut preferred = None;
+    let mut writing_snapshot = None;
     let detached = mode == "new";
     let mut payload = Value::Null;
     let mut guard = None;
@@ -775,6 +776,13 @@ fn run_writing(
                 if mode == "tm-label" {
                     payload["afterAt"] = json!(b.reversed_chars_at(start).next() == Some('@'));
                 }
+            } else if matches!(
+                mode,
+                "math" | "fix" | "notes" | "links" | "review" | "spell"
+            ) {
+                writing_snapshot = Some((b.text_snapshot(), start, end));
+                payload["start"] = json!(start);
+                payload["end"] = json!(end);
             } else if calculation {
                 if feature.is_none()
                     && !research_inputs::starts_block(
@@ -1022,49 +1030,107 @@ fn run_writing(
             };
             payload["compiler"] = options;
         }
-        let res = if mode == "new" {
-            writing_native::new_document(&ws, cx).await
-        } else if matches!(mode, "grid" | "new-table") {
-            edit_table(payload, mode == "new-table", &ws, cx).await
-        } else if matches!(
-            mode,
-            "cite" | "uncited" | "reference" | "doi-cite" | "doi-only"
-        ) {
-            citation_tool(mode, payload, &ws, cx, |cx| {
-                guard
-                    .as_ref()
-                    .is_some_and(|(editor, buffer, version, path)| {
-                        let b = buffer.read(cx);
-                        editor.upgrade().is_some_and(|e| {
-                            !e.read(cx).read_only(cx)
-                                && e.read(cx).buffer().read(cx).as_singleton().as_ref()
-                                    == Some(buffer)
-                        }) && b
-                            .file()
-                            .and_then(|f| f.as_local())
-                            .map(|f| f.abs_path(cx))
-                            .as_ref()
-                            == Some(path)
-                            && &b.version() == version
-                            && !b.has_conflict()
-                            && !b.read_only()
+        let res =
+            if mode == "new" {
+                writing_native::new_document(&ws, cx).await
+            } else if matches!(mode, "grid" | "new-table") {
+                edit_table(payload, mode == "new-table", &ws, cx).await
+            } else if matches!(
+                mode,
+                "cite" | "uncited" | "reference" | "doi-cite" | "doi-only"
+            ) {
+                citation_tool(mode, payload, &ws, cx, |cx| {
+                    guard
+                        .as_ref()
+                        .is_some_and(|(editor, buffer, version, path)| {
+                            let b = buffer.read(cx);
+                            editor.upgrade().is_some_and(|e| {
+                                !e.read(cx).read_only(cx)
+                                    && e.read(cx).buffer().read(cx).as_singleton().as_ref()
+                                        == Some(buffer)
+                            }) && b
+                                .file()
+                                .and_then(|f| f.as_local())
+                                .map(|f| f.abs_path(cx))
+                                .as_ref()
+                                == Some(path)
+                                && &b.version() == version
+                                && !b.has_conflict()
+                                && !b.read_only()
+                        })
+                })
+                .await
+            } else if let Some((snap, start, end)) = writing_snapshot {
+                // Keep the UI path independent of the cost of scanning a chapter.
+                // Edits are still checked against the exact captured version below.
+                let prepared = cx
+                    .background_spawn(async move {
+                        match mode {
+                            "fix" => {
+                                let (line, at) = writing_corrections::line(
+                                    snap.reversed_chars_at(start),
+                                    snap.chars_at(start),
+                                )?;
+                                let labels = if writing_corrections::needs_labels(&line, at) {
+                                    writing_corrections::labels(
+                                        std::path::Path::new(
+                                            payload["root"].as_str().context("No folder")?,
+                                        ),
+                                        std::path::Path::new(
+                                            payload["file"].as_str().context("Missing document")?,
+                                        ),
+                                        payload["main"].as_str().map(std::path::Path::new),
+                                        &snap.text(),
+                                    )?
+                                } else {
+                                    Default::default()
+                                };
+                                payload["suggestions"] = Value::Array(
+                                    writing_corrections::suggest(&line, at, start - at, &labels),
+                                );
+                            }
+                            "math" => {
+                                let selected = snap.text_for_range(start..end).collect::<String>();
+                                let inline = writing_formula::inside_math(
+                                    snap.text_for_range(0..start).flat_map(str::chars),
+                                );
+                                payload["text"] =
+                                    Value::String(writing_formula::convert(&selected, inline)?);
+                            }
+                            "notes" | "spell" if mode == "notes" || start != end => {
+                                payload["text"] =
+                                    Value::String(snap.text_for_range(start..end).collect());
+                            }
+                            _ => {
+                                if mode == "spell" {
+                                    payload["start"] = json!(0);
+                                }
+                                payload["text"] = Value::String(snap.text());
+                            }
+                        }
+                        anyhow::Ok(payload)
                     })
-            })
-            .await
-        } else if mode == "recovery" {
-            recover_draft(payload, &ws, cx).await
-        } else if mode.starts_with("tm-") {
-            tinymist_tool(mode, payload, language_server, &ws, cx).await
-        } else {
-            #[cfg(unix)]
-            if matches!(mode, "research" | "chemistry") {
-                research_ui::show(mode, payload, &ws, cx).await
-            } else {
+                    .await;
+                match prepared {
+                    Ok(input) => writing_portable::show(mode, input, &ws, cx).await,
+                    Err(error) => Err(error),
+                }
+            } else if matches!(mode, "export" | "external") {
                 writing_portable::show(mode, payload, &ws, cx).await
-            }
-            #[cfg(windows)]
-            windows_tools::request(mode, payload).await
-        };
+            } else if mode == "recovery" {
+                recover_draft(payload, &ws, cx).await
+            } else if mode.starts_with("tm-") {
+                tinymist_tool(mode, payload, language_server, &ws, cx).await
+            } else {
+                #[cfg(unix)]
+                if matches!(mode, "research" | "chemistry") {
+                    research_ui::show(mode, payload, &ws, cx).await
+                } else {
+                    writing_portable::show(mode, payload, &ws, cx).await
+                }
+                #[cfg(windows)]
+                windows_tools::request(mode, payload).await
+            };
         let result: Result<()> = async {
             let reply = res?;
             if matches!(mode, "tm-pin" | "tm-unpin")
@@ -1138,7 +1204,8 @@ fn run_writing(
                 ensure!(
                     path.is_absolute()
                         && path.extension().is_some_and(|e| [
-                            "typ", "md", "tex", "qmd", "markdown", "png", "svg"
+                            "typ", "md", "mdx", "mdc", "mdwn", "tex", "qmd", "markdown", "png",
+                            "svg"
                         ]
                         .iter()
                         .any(|ext| e.eq_ignore_ascii_case(ext))),

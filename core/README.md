@@ -6,7 +6,7 @@
 
 [Portable Rust tests](https://github.com/Nevaseme/Vez/actions/workflows/portable.yml) の `vez-cli-OS-CPU` には、検証に成功した環境のバイナリ、対応ソースと測定結果が入ります。エディタの正式な配布状況とは別に確認してください。
 
-1. OS と CPU に合う `vez-cli-0.3.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
+1. OS と CPU に合う `vez-cli-0.4.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
 2. 展開先で `./vez --version` を試します。原稿フォルダーで `/path/to/vez check main.typ --root . --json` のように実行します。PowerShell では `& '…\vez.exe' check main.typ --root . --json` を使えます。
 3. 削除するときは展開したフォルダーを削除します。原稿や出力先の PDF は別のフォルダーに保存しておいてください。
 
@@ -19,7 +19,7 @@
 | `inspect`、`stats`、`check --layout` | PDF のしおり、ページ数、文字数・語数、レイアウト候補を取得 | デスクトップ版の PDF ワーカーと PDFium。`stats` と `check` は Tinymist も使用 |
 | `open`、`preview` | 指定したパスを開く、または指定した Typst 原稿をプレビューする | 試験用デスクトップ版のエディタと専用プロファイル |
 
-`vez capabilities --json` で使用できるコマンドと同梱ツールを確認します。`check --json` は Zed と共通の `manuscript/2` 報告です。`--layout` と `--compare` は併用でき、Zed でも同じレイアウト検査を繰り返します。`stats` と `check` は一時領域だけで組版します。独立版には PDF ワーカーとエディタは入っていません。
+`vez capabilities --json` で使用できるコマンドと同梱ツールを確認します。`check --json` は Zed と共通の `manuscript/3` 報告です。`--layout` と `--compare` は併用でき、Zed でも同じレイアウト検査を繰り返します。`stats` と `check` は一時領域だけで組版します。独立版には PDF ワーカーとエディタは入っていません。文献の検査と投稿規定の使い方は[コマンド一覧](../docs/commands.ja.md#automation)を参照してください。
 
 `@local` と `@preview` のバージョン指定に対しては、標準の Typst パッケージ格納先をデータ、キャッシュの順に探索します。`--package-path DIR`、`--package-cache-path DIR` で個別に置き換えられます。依存先を含めて一時領域へ複製し、各パッケージのツリーの SHA-256 を `conditions.packageDigests` に記録します。未取得、動的インポート、リンクや破損がある場合は `VEZ_PACKAGE_UNAVAILABLE` と終了コード 3 を返し、組版しません。検査時に暗黙のダウンロードは行いません。指定する Tinymist 自体は信頼できるものに限ってください。
 

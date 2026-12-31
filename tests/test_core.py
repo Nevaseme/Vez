@@ -130,7 +130,7 @@ class SourceBundle(unittest.TestCase):
         self.check_bundle(sources.items())
 
     def test_reject_missing_or_mismatched_sources(self):
-        for name in ("typst_preview.rs", "vez_research/writing.py", "vez_research/portable.tsv"):
+        for name in ("typst_preview.rs", "writing_formula.rs", "vez_research/portable.tsv"):
             with self.subTest(name=name):
                 target = "crates/zed/src/" + name
                 with self.assertRaisesRegex(ValueError, "Missing.*" + name):

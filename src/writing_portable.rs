@@ -1,31 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Explicit writing commands on macOS and Linux. Nothing runs on editor startup.
+//! Editor-native writing commands on all three platforms. Nothing runs on editor startup.
 use super::writing_ui::{choose_file, citation_choices_in_editor as pick, writing_label as t};
 use super::*;
 use gpui::AsyncWindowContext as Cx;
 use std::path::Path;
 type Ws = WeakEntity<Workspace>;
 
-use super::writing_picker::{ask, path_prompt, select};
+use super::writing_form::{Field, prompt};
+use super::writing_picker::{path_prompt, select};
 fn field<'a>(input: &'a Value, key: &str) -> Result<&'a str> {
     input[key].as_str().context("Missing input")
 }
-async fn local(data: Value, cx: &mut Cx) -> Result<Value> {
+async fn local(mut data: Value, cx: &mut Cx) -> Result<Value> {
     cx.background_spawn(async move {
-        research::worker(
-            include_str!("vez_research/writing.py").into(),
-            "",
-            "writing",
-            "run",
-            &data,
-        )
-        .await
+        match field(&data, "mode")? {
+            "fix" => Ok(data["suggestions"].take()),
+            "links" => writing_sources::links(
+                Path::new(field(&data, "root")?),
+                Path::new(field(&data, "file")?),
+                field(&data, "text")?,
+                data["japanese"] == true,
+            ),
+            "notes" => Ok(json!({"start":data["start"],"end":data["end"],
+                "text":format!("{}{}{}",data["wrap"][0].as_str().unwrap_or(""),
+                       field(&data,"text")?,data["wrap"][1].as_str().unwrap_or(""))})),
+            "review" => writing_review::inspect(&data),
+            "spell" => {
+                writing_spell::check(
+                    field(&data, "text")?,
+                    usize::try_from(data["start"].as_u64().context("No selection")?)?,
+                    field(&data, "language")?,
+                )
+                .await
+            }
+            _ => anyhow::bail!("Invalid writing command"),
+        }
     })
     .await
 }
 
 async fn review(mut input: Value, ws: &Ws, cx: &mut Cx) -> Result<Value> {
-    let list = local(input.clone(), cx).await?;
+    let list = local(
+        json!({"mode":"review","root":input["root"],"file":input["file"]}),
+        cx,
+    )
+    .await?;
     input["version"] = list["version"].clone();
     let rows = list["rows"].as_array().context("Invalid review")?;
     let mut labels = vec![
@@ -36,7 +55,13 @@ async fn review(mut input: Value, ws: &Ws, cx: &mut Cx) -> Result<Value> {
         format!(
             "{}   {}   {}",
             r["author"].as_str().unwrap_or(""),
-            r["comment"].as_str().unwrap_or(""),
+            r["comment"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect::<String>()
+                .replace(['\n', '\r'], " "),
             r["quote"]
                 .as_str()
                 .unwrap_or("")
@@ -71,68 +96,65 @@ async fn review(mut input: Value, ws: &Ws, cx: &mut Cx) -> Result<Value> {
         };
         input["action"] = json!(["edit", "remove", "apply"][k]);
         if k > 0 {
+            let mut fields = vec![Field::preview(
+                t("Selected text", "選択した文章"),
+                field(row, "quote")?,
+            )];
+            if let Some(comment) = row["comment"].as_str().filter(|s| !s.is_empty()) {
+                fields.push(Field::preview(t("Comment", "コメント"), comment));
+            }
+            if let Some(text) = row["replacement"].as_str() {
+                fields.push(Field::preview(
+                    t("Replacement text", "置き換える文章"),
+                    text,
+                ));
+            }
+            let action = if k == 1 {
+                t("Delete comment", "コメントを削除")
+            } else {
+                t("Apply to editor", "原稿に反映")
+            };
+            if prompt(t("Review", "レビュー"), action, fields, ws, cx)
+                .await?
+                .is_none()
+            {
+                return Ok(Value::Null);
+            }
             return local(input, cx).await;
         }
     }
-    let Some(author) = ask(
-        t("Author", "投稿者"),
-        row["author"].as_str().unwrap_or(""),
-        cx,
-    )
-    .await?
-    else {
-        return Ok(Value::Null);
+    let quote = if i >= 2 {
+        field(row, "quote")?
+    } else {
+        let start = input["start"].as_u64().context("Missing selection")? as usize;
+        let end = input["end"].as_u64().context("Missing selection")? as usize;
+        field(&input, "text")?
+            .get(start..end)
+            .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 65535)
+            .context(t("Select a short passage.", "短い文章を選択してください。"))?
     };
-    let Some(comment) = ask(
-        t("Comment", "コメント"),
-        row["comment"].as_str().unwrap_or(""),
-        cx,
-    )
-    .await?
-    else {
-        return Ok(Value::Null);
-    };
-    input["comment"] = json!(comment);
-    input["author"] = json!(author);
+    let mut fields = vec![
+        Field::preview(t("Selected text", "選択した文章"), quote),
+        Field::line(t("Author", "投稿者"), row["author"].as_str().unwrap_or("")),
+        Field::paragraph(
+            t("Comment", "コメント"),
+            row["comment"].as_str().unwrap_or(""),
+        ),
+    ];
     if suggest {
-        let Some(value) = ask(
+        fields.push(Field::paragraph(
             t("Replacement text", "置き換える文章"),
-            row["replacement"].as_str().unwrap_or(""),
-            cx,
-        )
-        .await?
-        else {
-            return Ok(Value::Null);
-        };
-        input["replacement"] = json!(value);
+            row["replacement"].as_str().unwrap_or(quote),
+        ));
     }
+    let Some(values) = prompt(t("Review", "レビュー"), t("Save", "保存"), fields, ws, cx).await?
+    else {
+        return Ok(Value::Null);
+    };
+    input["author"] = json!(values[0]);
+    input["comment"] = json!(values[1]);
+    input["replacement"] = json!(values.get(2));
     local(input, cx).await
-}
-
-async fn compile(mut cmd: smol::process::Command) -> Result<()> {
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn()?;
-    let pipe = child.stderr.take().context("Missing diagnostics")?;
-    smol::future::or(
-        async move {
-            let log = compiler::read_limited(pipe, 2 << 20).await?;
-            ensure!(
-                child.status().await?.success(),
-                "Compilation failed. {}",
-                String::from_utf8_lossy(&log)
-                    .chars()
-                    .take(1200)
-                    .collect::<String>()
-            );
-            Ok(())
-        },
-        async {
-            smol::Timer::after(Duration::from_secs(120)).await;
-            anyhow::bail!("Compilation timed out")
-        },
-    )
-    .await
 }
 
 async fn export(input: Value, file: PathBuf, root: PathBuf, ws: &Ws, cx: &mut Cx) -> Result<Value> {
@@ -158,11 +180,9 @@ async fn export(input: Value, file: PathBuf, root: PathBuf, ws: &Ws, cx: &mut Cx
         let Some(dest) = path_prompt(&root, "sources.zip", cx).await? else {
             return Ok(Value::Null);
         };
-        return local(
-            json!({"mode":"zip","files":files,"root":root,"dest":dest}),
-            cx,
-        )
-        .await;
+        cx.background_spawn(async move { writing_sources::archive(&root, &files, &dest) })
+            .await?;
+        return Ok(Value::Null);
     }
     ensure!(
         file.extension()
@@ -177,23 +197,7 @@ async fn export(input: Value, file: PathBuf, root: PathBuf, ws: &Ws, cx: &mut Cx
     let binary = preview_platform::tinymist()?;
     let target = cx
         .background_spawn(async move {
-            let stage = tempfile::Builder::new()
-                .prefix("pages-")
-                .tempdir_in(parent)?;
-            let mut cmd = compiler::command(&binary);
-            cmd.arg("compile");
-            compiler::options(&mut cmd, &root, &input["compiler"])?;
-            cmd.arg("--root")
-                .arg(&root)
-                .arg(&file)
-                .arg(stage.path().join(format!("page-{{0p}}.{ext}")))
-                .current_dir("/");
-            compile(cmd).await?;
-            ensure!(
-                std::fs::read_dir(stage.path())?.next().is_some(),
-                "No pages exported"
-            );
-            anyhow::Ok(stage.keep())
+            writing_export::pages(&binary, &root, &file, &input["compiler"], &parent, ext).await
         })
         .await?;
     cx.update(|_, cx| cx.reveal_path(&target))?;
@@ -216,25 +220,49 @@ async fn external(file: PathBuf, ws: &Ws, cx: &mut Cx) -> Result<Value> {
     } else {
         &["lualatex", "xelatex", "pdflatex"][..]
     };
-    let candidates: Vec<_> = bins
-        .iter()
-        .flat_map(|name| {
-            [
-                "/usr/bin",
-                "/usr/local/bin",
-                "/opt/homebrew/bin",
-                "/Library/TeX/texbin",
-                "/Applications/quarto/bin",
-            ]
-            .into_iter()
-            .map(move |dir| Path::new(dir).join(name))
+    #[cfg(unix)]
+    let dirs = [
+        "/usr/bin",
+        "/usr/local/bin",
+        "/opt/homebrew/bin",
+        "/Library/TeX/texbin",
+        "/Applications/quarto/bin",
+    ]
+    .map(PathBuf::from);
+    #[cfg(windows)]
+    let dirs = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|p| {
+            p.is_absolute()
+                && matches!(p.components().next(),Some(std::path::Component::Prefix(t))
+        if matches!(t.kind(),std::path::Prefix::Disk(_)))
         })
-        .filter(|p| p.is_file())
-        .collect();
-    ensure!(
-        !candidates.is_empty(),
-        "Install Quarto or a LaTeX distribution first."
-    );
+        .collect::<Vec<_>>();
+    let mut candidates = cx
+        .background_spawn(async move {
+            bins.iter()
+                .flat_map(|name| {
+                    dirs.iter()
+                        .map(move |dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+                })
+                .filter(|p| p.is_file())
+                .collect::<Vec<_>>()
+        })
+        .await;
+    if candidates.is_empty() {
+        let Some(manual) = choose_file(cx).await? else {
+            return Ok(Value::Null);
+        };
+        ensure!(
+            manual.is_absolute()
+                && manual.file_name().is_some_and(|s| bins
+                    .iter()
+                    .any(|name| s.eq_ignore_ascii_case(
+                        format!("{name}{}", std::env::consts::EXE_SUFFIX).as_str()
+                    ))),
+            "Select the Quarto or LaTeX executable."
+        );
+        candidates.push(manual);
+    }
     let Some(i) = pick(
         if quarto {
             t(
@@ -273,7 +301,7 @@ async fn external(file: PathBuf, ws: &Ws, cx: &mut Cx) -> Result<Value> {
         .arg(format!("-output-directory={}", dir.path().display()))
         .arg(file);
     }
-    cx.background_spawn(compile(cmd)).await?;
+    cx.background_spawn(writing_export::compile(cmd)).await?;
     let path = dir.path().join("preview.pdf");
     ensure!(
         path.is_file() && !path.is_symlink(),
@@ -327,7 +355,7 @@ pub(super) async fn show(
     match mode {
         "review" => return review(data, ws, cx).await,
         "spell" => {
-            let names = ["en_US", "en_GB", "fr_FR", "de_DE", "es_ES", "it_IT"];
+            let names = writing_spell::LANGUAGES;
             let Some(i) = pick(
                 t("Spelling language", "スペルチェックの言語"),
                 names.iter().map(|s| s.to_string()).collect(),
@@ -382,9 +410,7 @@ pub(super) async fn show(
                         return Ok(Value::Null);
                     };
                     ensure!(
-                        note.extension()
-                            .is_some_and(|x| x == "md" || x == "markdown")
-                            && preview_root::plain(&root, &note),
+                        writing_sources::note(&note) && preview_root::plain(&root, &note),
                         "Choose a note in this project."
                     );
                     let source = file.parent().context("Missing folder")?;
@@ -393,7 +419,11 @@ pub(super) async fn show(
                         .find(|p| note.starts_with(p))
                         .context("Missing project")?;
                     let rel = "../".repeat(source.strip_prefix(base)?.components().count())
-                        + note.strip_prefix(base)?.to_str().context("Invalid path")?;
+                        + &note
+                            .strip_prefix(base)?
+                            .to_str()
+                            .context("Invalid path")?
+                            .replace('\\', "/");
                     ensure!(
                         !rel.contains(['[', ']', '\n', '|', '#']),
                         "Unsupported note name"
@@ -403,7 +433,22 @@ pub(super) async fn show(
                 return local(data, cx).await;
             }
         }
-        "math" => return local(data, cx).await,
+        "math" => {
+            let preview = Field::preview("Typst", field(&data, "text")?);
+            if prompt(
+                t("Convert LaTeX math", "LaTeX 数式を変換"),
+                t("Replace selection", "選択範囲を置き換える"),
+                vec![preview],
+                ws,
+                cx,
+            )
+            .await?
+            .is_some()
+            {
+                return Ok(data);
+            }
+            return Ok(Value::Null);
+        }
         "fix" => (),
         _ => anyhow::bail!("Unknown writing command: {mode}"),
     }

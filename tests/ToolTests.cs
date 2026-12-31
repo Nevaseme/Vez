@@ -165,13 +165,7 @@ namespace TypstTools {
             var changed=Writing.Json.Deserialize<Dictionary<string,object>>(emoji.Edit(0,4,"A🧬B"));
             Assert((int)changed["start"]==1&&(int)changed["end"]==5&&(string)changed["text"]=="🧬","emoji edit");
             Assert(emoji.Edit(0,4,emoji.text)==null,"unchanged edit");
-            Assert(Corrections.Suggest("#strnog[abc]",4,new string[0]).Contains("#strong[abc]"),"function correction");
-            Assert(Corrections.Suggest("#strong[abc",0,new string[0]).Contains("#strong[abc]"),"delimiter");
-            Assert(Corrections.Suggest("@fig-tset",2,new[]{"fig-test"}).Contains("@fig-test"),"label correction");
-            Assert(Corrections.Suggest("$x + y",2,new string[0]).Contains("$x + y$"),"whole equation");
-            Assert(Corrections.Suggest("$πD$",2,new string[0]).Contains("$π D$"),"Greek multiplication");
-            bool rejected=false;try{Formula.Convert(@"\ce{X}");}catch(InvalidDataException){rejected=true;}
-            Assert(rejected,"unknown macros");
+            bool rejected=false;
             var grid=new GridEdit{rows=Tables.Parse("A,B,C\n\"1,2\",,3",','),caption="数値",label="tab-a",fill="EAF0FF",align="center"};
             grid.merges.Add(new[]{1,0,1,1});
             string generated=grid.Source(),body="前文\n"+generated+"\n後文";
@@ -184,14 +178,9 @@ namespace TypstTools {
             rejected=false;try{GridEdit.At(body.Replace("1,2","1,3"),body.IndexOf("#figure"),out a,out b);}catch(InvalidDataException){rejected=true;}
             Assert(rejected,"manual table edits");
             var sample=Path.Combine(root,"generated.typ");
-            Writing.Create(sample,revised+"\n\n"+String.Join("\n\n",new[]{@"\frac{a}{b}",@"\sqrt{x^2+y^2}",@"\int_0^1 x^2 \, dx"}.Select(t=>"$ "+Formula.Convert(t)+" $")));
-            Assert(File.Exists(Manuscript.Compile(sample,root,true)),"table and math compilation");
+            Writing.Create(sample,revised);
+            Assert(File.Exists(Manuscript.Compile(sample,root,true)),"table compilation");
             TestFigures(root,sample);
-            foreach(var kind in new[]{"png","svg"}){
-                string dir=Path.Combine(root,kind);
-                Documents.Pages(file,root,dir,kind);
-                Assert(Directory.GetFiles(dir,"*."+kind).Length==2,"export "+kind);
-            }
             var geometry=Path.Combine(root,"layout-test.typ");
             Writing.Create(geometry,"= A useful heading\n#place(top+left,dy:25pt)[First line]\n#place(top+left,dy:30pt)[Two lines overlap]\n#pagebreak()\n= Another page\nA regular paragraph.");
             string proof=Manuscript.Compile(geometry,root,true);
@@ -235,23 +224,7 @@ namespace TypstTools {
             Assert(Library.Append(bib,second)=="ito","DOI match");
             Assert(Library.Append(bib,Library.Parse("@article{ito, title={Other}}").Single())=="ito-2","key conflict");
             Assert(Library.Parse(Writing.Read(bib)).Count()==2,"no duplicates");
-            string archive=Path.Combine(root,"sources.zip");
-            Documents.Archive(archive,root,new[]{sample,bib});
-            using(var zip=new System.IO.Compression.ZipArchive(File.OpenRead(archive)))
-                Assert(zip.Entries.Count==2&&zip.GetEntry("refs.bib")!=null,"archive");
-            rejected=false;
-            try{Documents.Archive(Path.Combine(root,"bad.zip"),root,new[]{Path.Combine(root,"..","outside.typ")});}catch(InvalidDataException){rejected=true;}
-            Assert(rejected,"archive path");
-            var comment=new Remark{quote="beta",at=0};
-            Assert(comment.Locate("a beta")==2&&comment.Locate("a beta beta")<0&&comment.Locate("deleted")<0,"review target drift");
-            var repeated="first value, next value";
-            var anchored=new Remark{quote="value",at=6,document=Program.Hash(repeated),context=Remark.ContextAt(repeated,6,5)};
-            Assert(anchored.Locate(repeated)==6&&anchored.Locate("next value")<0,"review does not switch occurrences");
-            w.text="[[second]] [[absent]]";w.file=Path.Combine(root,"first.md");
-            Writing.Create(w.file,w.text);Writing.Create(Path.Combine(root,"second.md"),"[[first]]");
-            var links=Notes.Links(w);
-            Assert(links.Count==3&&links.Keys.Any(k=>k.StartsWith("Backlink")),"links and backlinks");
-            Console.WriteLine("PASS citations, tables, edits, math, PDF, PNG, SVG, ZIP, review, drafts and notes");
+            Console.WriteLine("PASS citations, tables, edits, PDF and drafts");
         }
 
         internal static void Run(string dir){

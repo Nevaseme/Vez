@@ -15,6 +15,33 @@ use std::{
 };
 use typst_syntax::package::{PackageManifest, PackageSpec};
 
+// Avoid loading the Windows shell and COM libraries for every CLI invocation.
+// Resolve the user's per-process package locations only on registry access.
+#[cfg(windows)]
+mod locations {
+    use std::{
+        env,
+        path::{Component, PathBuf, Prefix},
+    };
+
+    fn local(name: &str) -> Option<PathBuf> {
+        env::var_os(name).map(PathBuf::from).filter(|p| {
+            p.is_absolute()
+                && matches!(p.components().next(), Some(Component::Prefix(p))
+                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        })
+    }
+
+    pub fn data_dir() -> Option<PathBuf> {
+        local("APPDATA")
+    }
+    pub fn cache_dir() -> Option<PathBuf> {
+        local("LOCALAPPDATA")
+    }
+}
+#[cfg(not(windows))]
+use dirs as locations;
+
 const MAX_PACKAGES: usize = 128;
 const MAX_SOURCES: usize = 32 << 20;
 const MAX_ENTRIES: usize = 8192;
@@ -70,8 +97,8 @@ fn plain(meta: &fs::Metadata) -> bool {
 impl Registry {
     fn new(root: &Path, options: &Value) -> Result<Self> {
         let roots = [
-            directory(root, &options["packagePath"], dirs::data_dir)?,
-            directory(root, &options["packageCachePath"], dirs::cache_dir)?,
+            directory(root, &options["packagePath"], locations::data_dir)?,
+            directory(root, &options["packageCachePath"], locations::cache_dir)?,
         ]
         .into_iter()
         .flatten()

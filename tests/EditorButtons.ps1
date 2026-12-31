@@ -114,6 +114,50 @@ function Wait-PreviewReady([switch]$Source) {
         }
     } 50 | Out-Null
 }
+function Test-NativeWriting {
+    $known=$app.EditorWindows()
+    $app.Resize(1060,790)
+    $app.Key(114) # Select just the formula.
+    $app.Key(115)
+    Wait-EditorButton '^Replace selection$' | Out-Null
+    Invoke-EditorButton '^Cancel$'
+    if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'Cancel changed the file'}
+    $app.Key(115)
+    Invoke-EditorButton '^Replace selection$'
+    $app.Key(116)
+    Wait-PreviewControl 'saved formula' {
+        [IO.File]::ReadAllText($paper).TrimEnd() -eq '$frac(a, b)$'
+    } | Out-Null
+    Start-Sleep -Milliseconds 350
+    $app.Key(117)
+    Start-Sleep -Milliseconds 250
+    $app.Key(116)
+    Wait-PreviewControl 'undo formula in one transaction' {
+        [IO.File]::ReadAllText($paper).TrimEnd() -eq '\frac{a}{b}'
+    } | Out-Null
+    $app.Key(114)
+    $app.Key(118)
+    $row=Wait-PreviewControl 'review picker' {
+        Get-PreviewElements | Where-Object Name -match '^Suggest a replacement' | Select-Object -First 1
+    }
+    $app.Click($row.X,$row.Y)
+    Wait-EditorButton '^Save$' | Out-Null
+    Invoke-EditorButton '^Save$'
+    $path=$paper+'.vez-review.json'
+    Wait-PreviewControl 'comment file' { Test-Path -LiteralPath $path } | Out-Null
+    $saved=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if($saved[0].quote.TrimEnd() -ne '\frac{a}{b}' -or $saved[0].replacement -cne $saved[0].quote){throw 'Invalid suggestion'}
+    foreach($case in @(@(119,'^en_US$'),@(120,'^ZIP of selected files$'))){
+        $app.Key($case[0])
+        Wait-PreviewControl ('writing command '+$case[1]) {
+            Get-PreviewElements | Where-Object Name -match $case[1] | Select-Object -First 1
+        } | Out-Null
+        $app.Key(27)
+        Wait-PreviewControl 'dismiss picker' {!(Get-PreviewElements | Where-Object Name -match $case[1])} | Out-Null
+    }
+    if(@($app.EditorWindows() | Where-Object {$_ -notin $known}).Count){throw 'Unexpected writing window'}
+    Write-Host 'PASS native formula, Cancel, one-step undo, review, spelling and export with no helper'
+}
 function Test-ManuscriptCheck {
     # Dedicated test bindings, with the source still focused before F8.
     $app.Key(117) # F6, remove the escape before #include without saving.

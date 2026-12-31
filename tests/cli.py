@@ -27,7 +27,7 @@ for name in ("vez.exe", "vez-pdf.exe"):
 shutil.copyfile(build / "runtime/pdfium.dll", app / "pdfium.dll")
 shutil.copyfile(build / "runtime/tinymist.exe", slot / "runtime/tinymist.exe")
 state = dict(schema=1, tabs=True, installDir=str(install), current=dict(
-    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.13"))
+    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.14"))
 (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
 
@@ -42,10 +42,10 @@ def run(*args, status=0):
     return data
 
 
-assert "Vez 0.3.13" in run("-V")
+assert "Vez 0.3.14" in run("-V")
 assert "vez COMMAND" in run("--help")
 capabilities = run("capabilities", "--json")
-assert capabilities["rules"] == "manuscript/2"
+assert capabilities["rules"] == "manuscript/3"
 assert capabilities["companions"] == {"desktop": False, "pdf": True, "tinymist": True}, capabilities
 for cmd in ("open", "preview", "compile", "check", "inspect", "refs", "outline", "stats"):
     assert "--json" in run(cmd, "-h")
@@ -67,8 +67,17 @@ assert headings[1] == dict(title="Results", file=str(chapter), line=1, level=2)
 entries = run("refs", source, "--json")["result"]["entries"]
 assert {e["key"]: e["used"] for e in entries} == {"test": True, "a/b": True, "hidden/key": True, "unused": False}, entries
 assert [e["key"] for e in run("refs", source, "--bib", "refs.bib", "--unused", "--json")["result"]["entries"]] == ["unused"]
+context = run("refs", source, "--context", "--json")["result"]["entries"]
+assert next(e for e in context if e["key"] == "test")["citations"][0]["context"]["headingPath"] == ["Example","Results"]
+assert run("refs", source, "--duplicates", "--json")["result"]["duplicates"] == []
+(work / "rules.json").write_text(json.dumps({"schema":1, "minPages":2, "paper":"letter"}),encoding="utf-8")
+for extra in [[], ["--layout"]]:
+    result = run("check", source, "--profile", "rules.json", "--strict", "--json", *extra, status=1)
+    assert result["pages"] == 1 and result["coverage"]["profile"] == "checked", result
+    assert {"VEZ_PAGE_COUNT", "VEZ_PAPER_SIZE"} <= {d.get("code") for d in result["diagnostics"]}
+    assert result["coverage"]["layout"] == ("checked" if extra else "not_run")
 report = run("check", source, "--root", ".", "--font-path", ".", "--ignore-system-fonts", "--layout", "--json")
-assert report["pages"] == 1 and report["coverage"]["layout"] == "checked" and report["rules"] == "manuscript/2"
+assert report["pages"] == 1 and report["coverage"]["layout"] == "checked" and report["rules"] == "manuscript/3"
 assert not pdf.exists()
 (work / "saved.json").write_text(json.dumps(report), encoding="utf-8")
 assert run("check", source, "--font-path", ".", "--ignore-system-fonts", "--layout", "--compare", "saved.json", "--json")["comparison"] == []

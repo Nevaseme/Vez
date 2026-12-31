@@ -850,6 +850,9 @@ pub(super) async fn citation_tool(
         0
     };
     let bib = &lib.targets[index];
+    let writable = bib
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
     let owner = lib.clone();
     let items = cx
         .background_spawn(async move { owner.entries(&owner.targets[index]) })
@@ -879,19 +882,23 @@ pub(super) async fn citation_tool(
         if !items.is_empty() {
             actions.push(("pdf", t("Open or attach a PDF", "文献PDFを開く・添付する")));
         }
-        actions.extend([
-            ("lookup", "DOI / arXiv"),
-            ("zotero", "Zotero"),
-            (
-                "import",
-                t("Import from a .bib file", "別の .bib から取り込む"),
-            ),
-            (
+        if writable {
+            actions.extend([
+                ("lookup", "DOI / arXiv"),
+                ("zotero", "Zotero"),
+                (
+                    "import",
+                    t("Import from a .bib file", "別の .bib から取り込む"),
+                ),
+            ]);
+        }
+        if !items.is_empty() {
+            actions.push((
                 "multiple",
                 t("Cite multiple references", "複数の文献を引用"),
-            ),
-        ]);
-        if has_windows_tools() {
+            ));
+        }
+        if writable && has_windows_tools() {
             actions.push((
                 "advanced",
                 t("Windows citation manager", "Windows版の文献管理"),
@@ -901,7 +908,12 @@ pub(super) async fn citation_tool(
             .iter()
             .filter(|e| mode != "uncited" || !lib.used.contains(&e.key))
             .collect();
-        let title = if mode == "uncited" {
+        let title = if mode == "uncited" && lib.uncertain {
+            t(
+                "Possibly uncited · dynamic references may be missing",
+                "未引用の候補（動的な引用は未確認）",
+            )
+        } else if mode == "uncited" {
             t("Uncited references", "未引用の文献")
         } else {
             t(

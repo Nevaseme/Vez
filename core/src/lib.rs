@@ -22,6 +22,14 @@ mod paper_links;
 mod paper_packages;
 #[path = "../../src/paper_pdf.rs"]
 mod paper_pdf;
+#[path = "../../src/paper_bib.rs"]
+mod paper_bib;
+#[path = "../../src/paper_citations.rs"]
+mod paper_citations;
+#[path = "../../src/paper_lint.rs"]
+mod paper_lint;
+#[path = "../../src/paper_profile.rs"]
+mod paper_profile;
 #[path = "../../src/paper_project.rs"]
 mod paper_project;
 #[path = "../../src/paper_scan.rs"]
@@ -29,5 +37,8 @@ mod paper_scan;
 #[path = "../../src/paper_paths.rs"]
 mod preview_root;
 
-pub use paper::{RULES, check, compare, export, revalidate, revalidate_with, status, verify};
+pub use paper::{
+    RULES, check, compare, diagnostic_diff, export, revalidate, revalidate_with, status, verify,
+};
+pub use paper_citations::{ReferenceOptions, references};
 pub use preview_root::plain;

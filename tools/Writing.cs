@@ -199,17 +199,12 @@ namespace TypstTools {
             if(main!=null){main=Program.LocalPath(main);Program.CheckPath(root,main);}
             if(dirtyFiles!=null)dirtyFiles=dirtyFiles.Select(Program.LocalPath).ToArray();
             Program.Check(Regex.IsMatch(Extension,@"^\.(typ|tex|md|markdown|qmd|mdx|mdwn|mdc)$"),"Open a Typst, Markdown, TeX or Quarto document.");
-            if(mode=="external")return Documents.External(this);
-            if(mode=="notes"||mode=="links")return Notes.ShowFor(this,mode);
-            if(mode=="review"||mode=="spell")return Review.Start(this,mode);
-            if(mode=="export")return Documents.Export(this);
             if(mode=="cite"||mode=="reference"||mode=="uncited")return Library.Run(this,mode);
             Program.Check(Extension==".typ","Open a Typst file first.");
             if(mode=="research")return ResearchForm.Run(this);
             if(mode=="chemistry")return Molecule.Run(this);
             if(mode=="doi-only"||mode=="doi-cite")return Library.PasteDoi(this,mode=="doi-only",Library.FetchDoi);
             if(mode=="present"){Documents.Present(this);return null;}
-            if(mode=="fix"||mode=="math")return Corrections.Run(this,mode);
             if(mode=="arrange")return NativePdf.FigureBounds(this);
             if(mode=="grid")return GridEdit.Run(this);
             throw new InvalidDataException("Unknown action");

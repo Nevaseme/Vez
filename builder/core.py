@@ -23,6 +23,15 @@ CORE = ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/conpty.dll", "
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
+    "writing_formula.rs", "writing_corrections.rs", "writing_review.rs",
+    "writing_sources.rs",
+    "writing_spell.rs",
+    "writing_form.rs",
+    "writing_export.rs",
+    "paper_bib.rs", "paper_bibtex.rs", "paper_hayagriva.rs",
+    "paper_citations.rs",
+    "paper_lint.rs",
+    "paper_profile.rs",
     "paper_table.rs", "paper_links.rs", "paper_compare.rs", "paper_evidence.rs",
     "paper.rs", "paper_packages.rs", "paper_pdf.rs", "paper_project.rs", "paper_paths.rs", "paper_fonts.rs", "paper_scan.rs", "paper_compile.rs", "paper_reader.rs", "paper_ui.rs",
     "typst_preview.rs", "preview_controls.rs", "draft_recovery.rs", "typst_tools.rs", "chemistry.rs", "research.rs", "research_inputs.rs", "tool_catalog.rs", "research_selection.rs", "research_ui.rs", "writing_portable.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
@@ -33,7 +42,7 @@ PREVIEW_MODULES = (
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
-RESEARCH_FILES = ("tools/writing.py", "tools/rdkit_worker.py", *(
+RESEARCH_FILES = ("tools/rdkit_worker.py", *(
     "tools/research/" + name for name in ("portable.py", "portable.tsv", "common.py", "charts.py",
                                           "diagrams.py", "crystals.py", "spectra.py", "algebra.py")))
 EDITOR_SOURCES = tuple(

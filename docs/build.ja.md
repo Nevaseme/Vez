@@ -64,7 +64,7 @@ Vez のバージョンは `Manager.AppVersion` で指定します。更新プロ
 macOS・Linux の検証用ビルドで執筆ツールを試す場合は、次の点に注意してください。
 
 - PDFium は `vez-pdf` と同じディレクトリに置きます。Tinymist は実行ファイルのディレクトリから見て `../runtime/tinymist` に置きます。macOS のアプリバンドルでは `Contents/MacOS` に置きます。
-- 表の編集、文献の検索、辞書にある物質名や SMILES の挿入は Python を使いません。校正、LaTeX 数式の変換、レビュー、ノート、ZIP 作成、追加の研究ツールには通常版の CPython 3.12～3.14 が必要です。スペルチェックには Hunspell と対象言語の辞書も必要です。
+- 表の編集、文献の検索、辞書にある物質名や SMILES の挿入、校正、LaTeX 数式の変換、レビュー、ノート、ZIP 作成は Python を使いません。スペルチェックは macOS・Linux では Hunspell と対象言語の辞書、Windows では OS の辞書を使います。追加の研究ツールには通常版の CPython 3.12～3.14 が必要です。
 - 研究用ライブラリは執筆ツールで選んでから取得します。`python3 -I -B tests/portable_research.py` は一時ディレクトリにテスト用ライブラリを取得し、各ツールの実行と削除を確認します。通信が発生します。
 
 Tinymist のバージョンと各配布ファイルの SHA-256 は [tinymist.json](../builder/tinymist.json) にまとめています。更新時は [依存関係の表記](../licenses/DEPENDENCIES-NOTICE.txt) も合わせてください。
