@@ -24,10 +24,8 @@ $tag=$build.tag
 $versionText=$build.productVersion
 if(!$versionText -or $build.managerVersion -cne "3.$versionText"){throw 'Inconsistent Vez version'}
 if((Get-FileHash "$files\Vez-Setup.exe").Hash -ne (Get-FileHash "$files\Zed-Typst-Setup.exe").Hash){throw 'Broken recovery link'}
-foreach($file in 'Vez-Setup.exe','Zed-Typst-Manager.exe'){
-    $info=(Get-Item "$files\$file").VersionInfo
-    if($info.ProductName -cne 'Vez' -or $info.ProductVersion -cne $versionText){throw "Wrong product version for $file"}
-}
+$resourceVersion=& "$base\builder\ManagerVersion.ps1" -Directory $files
+if($resourceVersion -cne $build.managerVersion){throw 'PE resources and release version differ'}
 $baseTag=$tag -replace '-r\d+$',''
 function Set-Feed([string]$Tag,[switch]$Unprotected,[switch]$BadHash,[string]$Repository='Nevaseme/Vez'){
     $assets=foreach($f in Get-ChildItem -LiteralPath $files -File){
@@ -202,16 +200,10 @@ $legacy.current.PSObject.Properties.Remove("managerVersion")
 $legacy|ConvertTo-Json -Depth 8|Set-Content "$env:ZTM_TEST_ROOT\state.json" -Encoding utf8NoBOM
 $oldCopy="$env:ZTM_TEST_ROOT\versions\$($legacy.current.directory)\Zed-Typst-Manager.exe"
 Copy-Item $env:ZTM_TEST_MANAGER $oldCopy
-# Keep a real managed image mapped while replacing the old launcher.
+# Keep a real versioned PE image mapped while replacing the old launcher.
 $stub="$env:ZTM_TEST_ROOT\Zed-Typst-Manager.exe"
-@'
-using System.Reflection;
-[assembly: AssemblyProduct("Zed Typst")]
-[assembly: AssemblyVersion("2.4.0.0")]
-class OldLauncher { static void Main(){ System.Threading.Thread.Sleep(3000); } }
-'@ | Set-Content -LiteralPath "$test\OldLauncher.cs" -Encoding utf8NoBOM
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:winexe "/out:$stub" "$test\OldLauncher.cs"
-if($LASTEXITCODE){throw 'Legacy launcher fixture failed'}
+& "$PSScriptRoot\LegacyLauncher.ps1" -OutputFile "$test\legacy.exe"
+Copy-Item -LiteralPath "$test\legacy.exe" -Destination $stub -Force
 $mapped=Start-Process -FilePath $stub -WindowStyle Hidden -PassThru
 try{
     Invoke-Client auto
@@ -909,10 +901,8 @@ $slot='0123456789abcdef'
 $versionDir="$env:ZTM_TEST_ROOT\versions\$slot"
 [void](New-Item -ItemType Directory -Path "$versionDir\app" -Force)
 $name='Zed-Typst-Manager.exe'
-(Get-Content "$test\OldLauncher.cs" -Raw).Replace('2.4.0.0','2.0.0.0') |
-    Set-Content "$test\FirstLauncher.cs" -Encoding utf8NoBOM
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:winexe "/out:$versionDir\$name" "$test\FirstLauncher.cs"
-if($LASTEXITCODE){throw 'First Manager fixture failed'}
+& "$PSScriptRoot\LegacyLauncher.ps1" -OutputFile "$test\first-launcher.exe" -FirstManager
+Copy-Item -LiteralPath "$test\first-launcher.exe" -Destination "$versionDir\$name"
 Copy-Item -LiteralPath "$versionDir\$name" -Destination "$versionDir\app\Zed.exe"
 Copy-Item -LiteralPath "$versionDir\$name" -Destination $env:ZTM_TEST_ROOT
 $sha=(Get-FileHash "$versionDir\$name").Hash.ToLowerInvariant()

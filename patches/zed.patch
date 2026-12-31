@@ -1,5 +1,5 @@
 diff --git a/crates/zed/src/main.rs b/crates/zed/src/main.rs
-index e9ae5831e5b3413dbb68422833e7f52d7e43bb4e..2913ff232b40ea2f5e25608aa9eda935133729e6 100644
+index e9ae5831e5b3413dbb68422833e7f52d7e43bb4e..51d32f3d261c71db9ac7e8a07084e927be32a5b5 100644
 --- a/crates/zed/src/main.rs
 +++ b/crates/zed/src/main.rs
 @@ -4,6 +4,8 @@
@@ -15,7 +15,7 @@ index e9ae5831e5b3413dbb68422833e7f52d7e43bb4e..2913ff232b40ea2f5e25608aa9eda935
      util::prevent_root_execution();
  
      let args = Args::parse();
-+    #[cfg(target_os = "windows")]
++    #[cfg(any(windows, unix))]
 +    let args = { let mut args = args; if args.user_data_dir.is_none() { args.user_data_dir = typst_preview::managed_profile(); } args };
 +    VEZ_RESTORE_SESSION.store(args.vez_restore_session, std::sync::atomic::Ordering::Relaxed);
  

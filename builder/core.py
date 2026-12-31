@@ -45,7 +45,7 @@ PREVIEW_MODULES = (
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_layout.rs", "live_hit_test.rs", "live_cover.rs", "live_pages_tests.rs", "live_delta_tests.rs",
     "live_delta.rs", "live_glyphs.rs", "live_preview.rs", "live_render.rs", "live_transport.rs", "live_job.rs", "arrange.rs", "native_pdf.rs",
-    "pdf_reader.rs", "pdf_save.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "writing_assets.rs", "writing_native.rs", "compile_report.rs", "document_report.rs", "report_ui.rs", "tool_layout.rs", "preview_platform.rs", "tinymist_tools.rs", "tinymist_portable.rs", "tinymist_data.rs", "tinymist_export.rs", "typst_dap.rs", "server_activity.rs",
+    "pdf_reader.rs", "pdf_save.rs", "compiler.rs", "saved_preview.rs", "document_files.rs", "writing_picker.rs", "writing_table.rs", "writing_library.rs", "writing_ui.rs", "writing_files.rs", "writing_assets.rs", "writing_native.rs", "compile_report.rs", "document_report.rs", "report_ui.rs", "tool_layout.rs", "preview_platform.rs", "desktop_bundle.rs", "desktop_updates.rs", "desktop_release.rs", "tinymist_tools.rs", "tinymist_portable.rs", "tinymist_data.rs", "tinymist_export.rs", "typst_dap.rs", "server_activity.rs",
 )
 # Untracked modules copied into the Zed checkout. Packaging and source
 # verification must use the same list, including shared files in two crates.
@@ -68,7 +68,7 @@ EDITOR_MODULES = tuple(module for module, _ in EDITOR_SOURCES)
 EDITOR_INPUTS = (*RESEARCH_FILES, "src", "Apply.ps1", "patches", "builder/patches.py", "builder/Build-Editor.ps1", "builder/DrawIcon.ps1",
                  "builder/sources.py", "builder/core.py", ".github/workflows/build.yml")
 PACKAGE_INPUTS = ("core/src", "core/Cargo.toml", "core/Cargo.lock", "builder/Build-Cli.ps1", "builder/cli_notices.py",
-                  "manager", "licenses", "builder/Build-Manager.ps1",
+                  "manager", "licenses", "builder/Build-Manager.ps1", "builder/ManagerVersion.ps1",
                   "builder/Package.py", "builder/Runtime.ps1", "builder/tinymist.json", "builder/Package.ps1")
 
 

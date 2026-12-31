@@ -3,6 +3,9 @@
 mod bib_files;
 pub mod bib_verify;
 pub mod companion;
+#[cfg(any(unix, test))]
+#[path = "../../src/desktop_bundle.rs"]
+mod desktop_bundle;
 mod evidence_command;
 pub mod fix_command;
 use companion as preview_platform;

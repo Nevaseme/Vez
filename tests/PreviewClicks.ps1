@@ -327,8 +327,7 @@ Final results
             }else{ Copy-Item -LiteralPath $original -Destination $appPath }
         }
         $editor="$appPath\Zed.exe"
-        $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-        & $compiler /nologo /platform:x64 "/out:$install\Zed-Typst-Manager.exe" "$PSScriptRoot\UpdateProbe.cs"
+        & rustc --edition=2024 -C debuginfo=0 "$PSScriptRoot\request_probe.rs" -o "$install\Zed-Typst-Manager.exe"
         if($LASTEXITCODE){throw 'Cannot build update probe'}
         New-Item -ItemType File -Path "$install\test-installation","$install\requests.txt" | Out-Null
         '{"auto":true,"tabs":true,"current":{"directory":"0123456789abcdef","tag":"current","managerVersion":"0.1.0"},"previous":{"tag":"old","managerVersion":"3.0.0.1"}}' | Set-Content "$install\state.json" -Encoding utf8NoBOM

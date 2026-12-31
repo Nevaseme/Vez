@@ -63,7 +63,7 @@ internal sealed class Note {
     public bool error {get;set;}
 }
 internal static partial class Manager {
-    internal const string AppVersion="0.3.16";
+    internal const string AppVersion="0.3.17";
     static string DisplayVersion(Version v){
         return v.Major==3?v.Minor+"."+v.Build+"."+v.Revision:v.ToString(3);
     }
@@ -215,7 +215,7 @@ internal static partial class Manager {
                 return !File.Exists(Controller)||Feed.Hash(Controller)!=current.manager;
             // The first Manager predates Windows TLS defaults and cannot
             // fetch updates itself. Use Setup's verified full package.
-            legacy=AssemblyName.GetAssemblyName(CheckedController(current)).Version==FirstManager;
+            legacy=ReadControllerVersion(CheckedController(current))==FirstManager;
             return legacy||!File.Exists(Controller);
         }catch(IOException){return true;}
         catch(UnauthorizedAccessException){return true;}
@@ -447,7 +447,7 @@ internal static partial class Manager {
             var p=Feed.Extract(delta==null?archive:update,dir,release,delta==null?null:s.current.PathName());
             Progress(I18n.T("エディタを確認中…","Checking editor…"),97);
             CheckEditor(dir);
-            Version version=AssemblyNameForSlot(dir);
+            Version version=SlotVersion(dir);
             string nextManager=(version.Major==3?"Vez ":"Zed Typst ")+DisplayVersion(version);
             if(Integrated&&version<IntegrationMinimum)
                 throw new IOException(SeparateOnly);
@@ -591,7 +591,7 @@ internal static partial class Manager {
                     Progress(I18n.T("前の版を確認中…","Checking previous version…"),30);
                     // Keep the newer controller when the older build predates version selection.
                     if(s.previous.picked||s.usePrevious||Integrated||
-                       s.previous.manager!=s.current.manager||ControllerVersion(s.previous)<typeof(Manager).Assembly.GetName().Version)
+                       s.previous.manager!=s.current.manager||ControllerVersion(s.previous)<new Version("3."+AppVersion))
                         Choose(s,!s.usePrevious,true);
                     else{
                         ValidateSlot(s.previous);

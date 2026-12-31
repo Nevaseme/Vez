@@ -54,7 +54,7 @@ index e7882d6221dd817f02f4249a94572112d15a54b1..60112063b8baa707d6ee62e3d1f5cb75
                                                      .size(LabelSize::Small)
                                                      .italic(),
 diff --git a/crates/release_channel/src/lib.rs b/crates/release_channel/src/lib.rs
-index 91c9fc901ad44e8d21353fff3d5bad60c811c626..7237b3db4461686a68a5c6da030ef16ca17895ef 100644
+index 91c9fc901ad44e8d21353fff3d5bad60c811c626..ced9963d173ec29f37d81b82490baa91672cd2c5 100644
 --- a/crates/release_channel/src/lib.rs
 +++ b/crates/release_channel/src/lib.rs
 @@ -44,7 +44,7 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
@@ -84,6 +84,15 @@ index 91c9fc901ad44e8d21353fff3d5bad60c811c626..7237b3db4461686a68a5c6da030ef16c
                  ReleaseChannel::Nightly => "ZedIndustries.Zed.Nightly",
                  ReleaseChannel::Preview => "ZedIndustries.Zed.Preview",
                  ReleaseChannel::Stable => "ZedIndustries.Zed",
+@@ -236,7 +236,7 @@ impl ReleaseChannel {
+             // Used as the Wayland application ID and X11 WM_CLASS.
+             // Must also match the macOS bundle identifier.
+             match self {
+-                ReleaseChannel::Dev => "dev.zed.Zed-Dev",
++                ReleaseChannel::Dev => "io.github.Nevaseme.Vez",
+                 ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
+                 ReleaseChannel::Preview => "dev.zed.Zed-Preview",
+                 ReleaseChannel::Stable => "dev.zed.Zed",
 diff --git a/crates/windows_resources/src/windows_resources.rs b/crates/windows_resources/src/windows_resources.rs
 index 3cc5e5ef7aca9ad751248786240651c261651176..b049d430459d1b2927f08ad976263297c18896aa 100644
 --- a/crates/windows_resources/src/windows_resources.rs

@@ -38,7 +38,14 @@ pub(crate) fn helper(name: &str) -> std::io::Result<PathBuf> {
 /// Managed Windows uses a stable bootstrap to select the active slot and
 /// separate profile (including official-editor replacement and rollback).
 /// Never take the native client from the environment or working directory.
-fn desktop(app: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
+fn desktop(app: &Path, _launch: bool) -> Result<(PathBuf, PathBuf, PathBuf)> {
+    #[cfg(unix)]
+    if let Some(bundle) = crate::desktop_bundle::Bundle::discover(app)? {
+        if _launch {
+            bundle.prepare()?;
+        }
+        return Ok((bundle.editor, app.join("cli"), bundle.profile));
+    }
     ensure!(
         app.file_name().is_some_and(|part| part == "app"),
         "Use the CLI in a desktop package"
@@ -81,13 +88,13 @@ fn desktop(app: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
 pub fn can_open() -> bool {
     env::current_exe()
         .ok()
-        .is_some_and(|exe| exe.parent().is_some_and(|app| desktop(app).is_ok()))
+        .is_some_and(|exe| exe.parent().is_some_and(|app| desktop(app, false).is_ok()))
 }
 
 pub use super::paper_pdf::available as has_pdf;
 
 fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
-    let (editor, client, profile) = desktop(app)?;
+    let (editor, client, profile) = desktop(app, true)?;
     let mut cmd = compiler::command(&client);
     cmd.args(["--classic", "--zed"])
         .arg(editor)
@@ -105,7 +112,7 @@ fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
         cmd.env_remove(key);
     }
     #[cfg(unix)]
-    {
+    if app.ends_with("app") {
         let home = profile.join("home");
         ensure!(!home.is_symlink(), "Invalid trial profile");
         std::fs::create_dir_all(&home)?;

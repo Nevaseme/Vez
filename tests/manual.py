@@ -225,7 +225,7 @@ def check_controls(files):
             title = translations.get(label, label) if lang else label
             require(title.rstrip("…") in text, f"missing control {title} in features{lang}.md")
         commands_text = files[ROOT / f"docs/actions{lang}.md"]
-        aliases = re.findall(r'deprecated_aliases = \["([^"]+)"', read("src/updates.rs"))
+        aliases = re.findall(r'deprecated_aliases = \["([^"]+)"', read("src/updates.rs") + read("src/desktop_updates.rs"))
         require(set(aliases) == set(re.findall(r"`(zed_typst::\w+)`", commands_text)),
                 f"check legacy bindings in actions{lang}.md")
 

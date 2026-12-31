@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The editor owns the controls. The installed helper owns every mutation.
 use super::*;
+use super::desktop_updates::CheckForUpdates;
 use gpui::{Global, PromptLevel};
 use std::{path::Path, sync::atomic::AtomicBool};
 use ui::{ButtonLike, Checkbox, ToggleState, Tooltip};
@@ -9,9 +10,6 @@ use workspace::MultiWorkspace;
 actions!(
     vez,
     [
-        /// Check for a verified Vez update.
-        #[action(deprecated_aliases = ["zed_typst::CheckForUpdates"])]
-        CheckForUpdates,
         /// Restart with the prepared release.
         #[action(deprecated_aliases = ["zed_typst::RestartToUpdate"])]
         RestartToUpdate,

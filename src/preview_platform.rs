@@ -113,6 +113,10 @@ fn compiler_in(app: &Path) -> io::Result<PathBuf> {
     let slot = app
         .parent()
         .ok_or_else(|| io::Error::other("Missing Vez runtime"))?;
+    #[cfg(target_os = "linux")]
+    if app.ends_with("bin") && slot.join("share/vez/desktop.json").is_file() {
+        return Ok(executable(app, "tinymist"));
+    }
     // In a signed macOS bundle both binaries live in Contents/MacOS.
     #[cfg(target_os = "macos")]
     if app.ends_with("MacOS") && slot.ends_with("Contents") {

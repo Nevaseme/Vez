@@ -52,7 +52,7 @@ Vez のバージョンは `Manager.AppVersion` で指定します。更新プロ
 
 [Build editor](../.github/workflows/build.yml) はプッシュ時、定期実行時、手動実行時に Zed の安定版を確認します。[変更されたファイル](../builder/core.py)に応じて、本体のビルド、再パッケージ、公開のスキップを選びます。手動実行で `force` を指定するとコンパイラのキャッシュを使いません。
 
-[移植性の検証](../.github/workflows/portable.yml)では Windows、Linux、macOS で共通処理をテストします。Linux と macOS では Zed 本体、CLI、PDF 描画プロセスもビルドします。展開した[試験用パッケージ](desktop-trial.ja.md)で起動情報、アクション一覧、CLI の6コマンド、PDF 描画を確認します。画面操作や一般公開は含みません。
+[移植性の検証](../.github/workflows/portable.yml)では Windows、Linux、macOS で共通処理をテストします。Linux と macOS では Zed 本体、CLI、PDF 描画プロセスもビルドします。展開した[試験用パッケージ](desktop-trial.ja.md)で起動情報、アクション一覧、CLI の6コマンド、PDF 描画を確認します。続いて読み取り専用の配置で同梱 CLI の検出、初回プロファイル作成、既存設定の保持を検証します。対応ソースと SHA-256 を添えて、Linux x86_64 の tar.gz、macOS の Apple Silicon・Intel 向けアプリの tar.gz と DMG を `vez-desktop-candidate-*` に保存します。実機での画面操作、Developer ID 署名・公証、正式公開は別途行います。
 
 変更したファイルと試験の対応は [portable_ci.py](../builder/portable_ci.py) で管理します。手動実行は全試験が対象です。`cold` を選ぶとキャッシュを読み書きしません。通常は Windows 本体の sccache に加え、3 OS で構文解析用 Git オブジェクト、共通テストと独立 CLI の依存ライブラリを再利用します。macOS・Linux 本体は OS、CPU、Rust と上流の Cargo.lock ごとに初回のローカル sccache を各 896 MiB まで保存します。再利用時はローカルの余裕を 5 GiB に広げ、同じキーには再保存しません。
 
@@ -62,7 +62,7 @@ Vez のバージョンは `Manager.AppVersion` で指定します。更新プロ
 
 macOS・Linux の検証用ビルドで執筆ツールを試す場合は、次の点に注意してください。
 
-- PDFium は `vez-pdf` と同じディレクトリに置きます。Tinymist は実行ファイルのディレクトリから見て `../runtime/tinymist` に置きます。macOS のアプリバンドルでは `Contents/MacOS` に置きます。
+- PDFium は `vez-pdf` と同じディレクトリに置きます。Tinymist は配布候補ではほかの実行ファイルと同じ Linux の `Vez/bin` または macOS の `Vez.app/Contents/MacOS` に、分離した試用版では `app` から見て `../runtime/tinymist` に置きます。
 - 表の編集、文献の検索、辞書にある物質名や SMILES の挿入、校正、LaTeX 数式の変換、レビュー、ノート、ZIP 作成は Python を使いません。スペルチェックは macOS・Linux では Hunspell と対象言語の辞書、Windows では OS の辞書を使います。追加の研究ツールには通常版の CPython 3.12～3.14 が必要です。
 - 研究用ライブラリは執筆ツールで選んでから取得します。`python3 -I -B tests/portable_research.py` は一時ディレクトリにテスト用ライブラリを取得し、各ツールの実行と削除を確認します。通信が発生します。
 

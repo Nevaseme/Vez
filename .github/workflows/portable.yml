@@ -9,6 +9,11 @@ on:
       - "builder/portable_ci.py"
       - "tests/test_portable_ci.py"
       - "builder/desktop_trial.py"
+      - "builder/package_desktop.py"
+      - "builder/sources.py"
+      - "builder/register-desktop.sh"
+      - "builder/vez.png"
+      - "manager/Manager.cs"
       - "manager/typst-index.inc"
       - "manager/example.typ"
       - "docs/desktop-trial.ja.md"
@@ -145,7 +150,7 @@ jobs:
           vez="core/target/release/vez$exe"
           "$py" builder/cli_notices.py --out .build/cli-notices.zip
           "$py" builder/package_cli.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --notices .build/cli-notices.zip --out out/cli
-          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs src/research_inputs.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md' docs/skills/vez-manuscript/SKILL.md
+          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs src/research_inputs.rs src/desktop_bundle.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md' docs/skills/vez-manuscript/SKILL.md
           "$py" tests/paper_bench.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --runs 3 > out/cli/timing.json
           cd out/cli
           "$py" -c 'import hashlib, pathlib; [print(hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), " " + p.name) for p in sorted(pathlib.Path(".").glob("vez-cli-*"))]' > SHA256SUMS
@@ -208,6 +213,7 @@ jobs:
           git clone --quiet --depth 1 --single-branch --branch "$tag" https://github.com/zed-industries/zed.git .build/zed
           test "$(git -C .build/zed rev-parse HEAD)" = "$commit"
           echo "ZED_COMMIT_SHA=$commit" >> "$GITHUB_ENV"
+          echo "VEZ_ZED_VERSION=${tag#v}" >> "$GITHUB_ENV"
       - name: Apply the editor changes
         shell: pwsh
         run: ./Apply.ps1 -Source .build/zed
@@ -294,6 +300,7 @@ jobs:
             sccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY" || true
             echo "cached=true" >> "$GITHUB_OUTPUT"
           fi
+          cargo tree --locked -p zed -p cli --prefix none --format '{p}|{l}|{r}' --edges normal,build > ../dependencies.txt
           test -x target/release/vez-pdf
           test -x target/release/cli
           file target/release/{zed,cli,vez-pdf}
@@ -326,5 +333,19 @@ jobs:
           cargo build --locked --release --manifest-path core/Cargo.toml
           "$py" tests/portable/tinymist.py
           curl -fLsS --retry 3 --max-time 120 https://api.zed.dev/extensions/typst/0.2.2/download -o "$RUNNER_TEMP/typst.tar.gz"
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          "$py" builder/sources.py --version "$VEZ_ZED_VERSION" --target "$target"
+          "$py" builder/cli_notices.py --out "$RUNNER_TEMP/cli-notices.zip"
           "$py" builder/desktop_trial.py --zed .build/zed --cli core/target/release/vez \
-            --tinymist "$RUNNER_TEMP/tinymist" --typst "$RUNNER_TEMP/typst.tar.gz" --out "$RUNNER_TEMP/trial"
+            --tinymist "$RUNNER_TEMP/tinymist" --typst "$RUNNER_TEMP/typst.tar.gz" --out "$RUNNER_TEMP/trial" \
+            --desktop-out out/desktop --cli-notices "$RUNNER_TEMP/cli-notices.zip"
+          cp .build/source-bundle/{editor-sources.zip,dependency-sources.zip} out/desktop/
+          git archive --format=zip --output=out/desktop/vez-sources.zip HEAD
+          cd out/desktop
+          "$py" -c 'import hashlib, pathlib; [print(hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), " " + p.name) for p in sorted(pathlib.Path(".").glob("*-sources.zip"))]' > SOURCE-SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vez-desktop-candidate-${{ runner.os }}-${{ runner.arch }}
+          path: out/desktop/
+          compression-level: 0
+          if-no-files-found: error

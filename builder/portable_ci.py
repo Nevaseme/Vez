@@ -13,12 +13,14 @@ def suites(paths):
     selected = set()
     for path in paths:
         if path.startswith(("core/", "src/paper")) or path in {
-            "src/compiler.rs", "src/research_inputs.rs", "builder/cli_notices.py", "builder/package_cli.py",
+            "src/compiler.rs", "src/research_inputs.rs", "src/desktop_bundle.rs", "builder/cli_notices.py", "builder/package_cli.py",
             "licenses/typst-zed-LICENSE.txt", "licenses/tinymist-LICENSE.txt",
             "licenses/roman-numerals-rs-LICENSE.txt", "docs/commands.ja.md", "docs/commands.md",
             "tests/paper_bench.py", "docs/skills/vez-manuscript/SKILL.md", "LICENSE",
         }:
             selected.add("standalone")
+            if path in {"docs/skills/vez-manuscript/SKILL.md", "builder/cli_notices.py"}:
+                selected.add("desktop")
             if not path.startswith("src/"):
                 continue
         if path.startswith("src/"):
@@ -34,6 +36,7 @@ def suites(paths):
             selected.add("test")
         elif path.startswith("patches/") or path in {
             "Apply.ps1", "builder/core.py", "builder/patches.py", "builder/desktop_trial.py",
+            "builder/sources.py", "builder/vez.png", "builder/register-desktop.sh", "builder/package_desktop.py", "manager/Manager.cs",
             "tests/test_desktop_trial.py", "tests/evidence_cli.py", "manager/typst-index.inc", "manager/example.typ",
             "docs/desktop-trial.ja.md",
         }:

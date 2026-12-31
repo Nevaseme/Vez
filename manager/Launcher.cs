@@ -29,8 +29,24 @@ internal static partial class Manager {
             if(!CreateHardLink(Launcher,Controller,IntPtr.Zero))WriteLog("Vez link: "+Marshal.GetLastWin32Error());
         }catch(Exception e){WriteLog("Vez link: "+e.Message);}
     }
+    // 2.x used its four-part PE version. Vez stores the user-facing version
+    // in VERSIONINFO, with the update generation prefixed only in state.json.
+    static Version ReadControllerVersion(string path){
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException(Changed);
+        var info=FileVersionInfo.GetVersionInfo(path);
+        if(!String.Equals(info.OriginalFilename,Feed.Program,StringComparison.OrdinalIgnoreCase))
+            throw new IOException(Changed);
+        var file=new Version(info.FileMajorPart,info.FileMinorPart,info.FileBuildPart,info.FilePrivatePart);
+        if(info.ProductName=="Zed Typst"&&file.Major==2)return file;
+        if(info.ProductName=="Vez"&&file.Revision==0&&info.ProductVersion==file.ToString(3))
+            return new Version(3,file.Major,file.Minor,file.Build);
+        throw new IOException(Changed);
+    }
+    static Version SlotVersion(string dir){
+        return ReadControllerVersion(Path.Combine(dir,Feed.Program));
+    }
     static Version ControllerVersion(Slot slot){
-        return String.IsNullOrEmpty(slot.managerVersion)?AssemblyNameForSlot(slot.PathName()):new Version(slot.managerVersion);
+        return String.IsNullOrEmpty(slot.managerVersion)?SlotVersion(slot.PathName()):new Version(slot.managerVersion);
     }
     static string ControllerEntry(Slot slot){
         var dir=slot.PathName();
@@ -118,7 +134,7 @@ internal static partial class Manager {
             if(entry==null||!String.IsNullOrEmpty(entry.managerVersion))continue;
             try{
                 var source=old==entry.manager?Controller:download!=null&&entry==slot?download:CheckedController(entry);
-                entry.managerVersion=AssemblyName.GetAssemblyName(source).Version.ToString();
+                entry.managerVersion=ReadControllerVersion(source).ToString();
             }
             catch(Exception){if(entry==slot)throw;}
         }
@@ -133,9 +149,7 @@ internal static partial class Manager {
                 if(Feed.Hash(temp)!=slot.manager)throw new IOException(Changed);
                 if(old==null)File.Move(temp,Controller);
                 else{
-                    if((File.GetAttributes(Controller)&FileAttributes.ReparsePoint)!=0||
-                       !new[]{"Zed Typst","Vez"}.Contains(FileVersionInfo.GetVersionInfo(Controller).ProductName)||
-                       AssemblyName.GetAssemblyName(Controller).Name!="Zed-Typst-Manager")throw new IOException(Changed);
+                    ReadControllerVersion(Controller);
                     backup=Path.Combine(InstallDir,".manager-"+old+"-"+Guid.NewGuid().ToString("N")+".retired");
                     File.Replace(temp,Controller,backup);
                 }
@@ -156,7 +170,7 @@ internal static partial class Manager {
         var slot=s.current;
         if(File.Exists(Path.Combine(slot.PathName(),Feed.Program))){
             // Pre-2.5 Managers still require their original package layout.
-            var version=AssemblyNameForSlot(slot.PathName());
+            var version=SlotVersion(slot.PathName());
             if(version==FirstManager){CheckedController(slot);return false;}
             if(version<new Version(2,5,0,0))CopyMissing(CheckedController(slot),Controller);
             else CommitManager(s);

@@ -4,6 +4,8 @@
 
 #[path = "../../src/chemistry.rs"]
 mod chemistry;
+#[path = "../../src/desktop_release.rs"]
+mod desktop_release;
 #[path = "../../src/compiler.rs"]
 mod compiler;
 #[path = "../../src/live_pages.rs"]

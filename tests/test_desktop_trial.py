@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "builder"))
 import desktop_trial as trial
+import package_desktop as desktop
+import plistlib
 
 
 def fixture(*names):
@@ -82,6 +84,41 @@ class DesktopTrial(unittest.TestCase):
                     self.assertFalse(settings["auto_update"])
                     keys = json.loads(read("profile/config/keymap.json"))
                     self.assertEqual(keys[0]["bindings"]["f8"], "typst::OpenPreviewToTheSide")
+
+    def test_read_only_desktop_packages(self):
+        for target in trial.PDFIUM:
+            with self.subTest(target=target):
+                mac = target[0] == "Darwin"
+                lib = "libpdfium.dylib" if mac else "libpdfium.so"
+                files, build = self.prepare(target, lib)
+                product, folder, programs, resources = desktop.locations(target)
+                names = desktop.layout(target, files, build, b"notices")
+                root = self.root / product / folder
+                root.parent.mkdir()
+                desktop.stage(root, target, names)
+                self.assertEqual((root / programs / "vez").read_bytes(), b"rust cli")
+                for name in (*desktop.PROGRAMS, lib):
+                    self.assertTrue((root / programs / name).is_file(), name)
+                self.assertFalse((root / "profile").exists())
+                self.assertTrue((root / resources / "profile/extensions/installed/typst/extension.wasm").is_file())
+                data = json.loads((root / resources / "desktop.json").read_bytes())
+                self.assertEqual(data["format"], "vez-desktop/1")
+                self.assertEqual(data["version"], desktop.version())
+                self.assertNotIn(str(self.root).encode(), (root / resources / "BUILD.json").read_bytes())
+                if mac:
+                    info = plistlib.loads((root / "Contents/Info.plist").read_bytes())
+                    self.assertEqual(info["CFBundleIdentifier"], desktop.BUNDLE_ID)
+                    self.assertEqual(info["CFBundleExecutable"], "zed")
+                    self.assertEqual(info["CFBundleShortVersionString"], data["version"])
+                else:
+                    self.assertEqual(product, "Vez-linux-x86_64")
+                    self.assertTrue((root / "register-desktop.sh").is_file())
+
+    def test_desktop_package_rejects_path_traversal(self):
+        target = ("Linux", "x86_64")
+        with self.assertRaisesRegex(ValueError, "Invalid desktop"):
+            desktop.stage(self.root / "bad", target, {"../outside": b"no"})
+        self.assertFalse((self.root / "outside").exists())
 
     def test_bad_inputs(self):
         with self.assertRaisesRegex(ValueError, "checksum"):

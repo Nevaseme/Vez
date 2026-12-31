@@ -1,4 +1,4 @@
-"""Collect reproducible source snapshots from the actual Windows build, with no profiles."""
+"""Collect reproducible source snapshots from a native editor build, with no profiles."""
 import argparse, hashlib, json, os, re, subprocess, tarfile, tomllib, zipfile
 from pathlib import Path
 from collections import defaultdict
@@ -8,6 +8,9 @@ root=Path(__file__).resolve().parents[1]
 build=root/'.build'
 parser=argparse.ArgumentParser()
 parser.add_argument('--version',default='1.33.0')
+parser.add_argument('--target',default='x86_64-pc-windows-msvc',choices=[
+    'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu',
+    'x86_64-apple-darwin', 'aarch64-apple-darwin'])
 parser.add_argument('--audit',action='store_true')
 parser.add_argument('--editor-only',action='store_true')
 args=parser.parse_args()
@@ -48,7 +51,7 @@ for line in raw:
     if '(https://' in namever:
         rev=namever.split('#')[-1].split(')')[0]
         options=[p for p in options if p.get('source','').split('#')[-1].startswith(rev)]
-    elif ':\u005c' in namever:
+    elif ':\u005c' in namever or ' (/' in namever:
         options=[p for p in options if 'source' not in p]
     else:
         options=[p for p in options if p.get('source','').startswith('registry+')]
@@ -92,11 +95,18 @@ sha=git(src,'rev-parse','HEAD').decode().strip()
 changed=git(src,'diff','--name-only','HEAD').decode().splitlines()
 extra=list(EDITOR_MODULES)
 (out/'BUILD.json').write_text(json.dumps({'commit':sha,'version':args.version,'modified':changed+extra,
-    'target':'x86_64-pc-windows-msvc','cargoLockSha256':digest(src/'Cargo.lock')},indent=2),encoding='utf8')
+    'target':args.target,'cargoLockSha256':digest(src/'Cargo.lock')},indent=2),encoding='utf8')
 paths=[s.decode() for s in git(src,'ls-files','-z').split(b'\0') if s]+extra
 def put(z,path,name,compression=zipfile.ZIP_DEFLATED):
     if not path.is_file():raise ValueError('not a file '+str(path))
-    if path.is_symlink(): raise ValueError('symlink in Windows checkout '+str(path))
+    if path.is_symlink():
+        # Zed tracks links to its root licenses on Unix. Bundle only the
+        # contents of these tracked, in-tree documents, never an external link.
+        resolved=path.resolve(strict=True)
+        if (args.target.endswith('windows-msvc') or not path.is_relative_to(src)
+                or resolved.parent!=src.resolve() or not resolved.name.startswith('LICENSE')):
+            raise ValueError('Unexpected source symlink '+str(path))
+        path=resolved
     z.write(path,clean(name),compress_type=compression)
 with zipfile.ZipFile(out/'editor-sources.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=4) as z:
     for rel in paths:

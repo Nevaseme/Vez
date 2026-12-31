@@ -11,6 +11,6 @@ Get-Tinymist $tools.FullName
 Get-Pinned 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8230/pdfium-win-x64.tgz' "$tools\pdfium-win-x64.tgz" '87E9E231C61305FB571CD18E2FA19F9D95A2F3604BD2214A82153DA9BFAEBDFA'
 & "$PSScriptRoot\Build-Manager.ps1"
 & "$PSScriptRoot\Build-Cli.ps1"
-$managerVersion=[Reflection.AssemblyName]::GetAssemblyName("$root\out\Zed-Typst-Manager.exe").Version.ToString(4)
+$managerVersion=& "$PSScriptRoot\ManagerVersion.ps1" -Directory "$root\out"
 python "$PSScriptRoot\Package.py" --tag $Tag --builder $Builder --manager-version $managerVersion
 if($LASTEXITCODE){throw 'Cannot prepare release'}

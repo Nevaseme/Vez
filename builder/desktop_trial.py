@@ -240,7 +240,12 @@ def main():
     for flag in ("--zed", "--cli", "--tinymist", "--typst", "--out"):
         parser.add_argument(flag, required=True, type=Path)
     parser.add_argument("--pdfium", type=Path, help="Use an already downloaded pinned archive")
+    parser.add_argument("--desktop-out", type=Path, help="Also exercise native application bundles")
+    parser.add_argument("--cli-notices", type=Path, help="Audited CLI dependency notices")
+    parser.add_argument("--sign-identity", default="-", help="macOS signing identity, defaults to ad hoc")
     args = parser.parse_args()
+    if args.desktop_out and not args.cli_notices:
+        parser.error("--desktop-out requires --cli-notices")
     target = platform.system(), platform.machine()
     platform_id, _ = PDFIUM[target]
     if args.pdfium:
@@ -264,6 +269,11 @@ def main():
         smoke(work / folder, work, build["tinymist"])
         archive.replace(out / archive.name)
         print("Verified private desktop trial", archive.name)
+    if args.desktop_out:
+        import package_desktop
+        for name in ("dependency-notices.zip", "RUST-PACKAGES.tsv"):
+            files["licenses/" + name] = ROOT / ".build/source-bundle" / name
+        package_desktop.package(args.desktop_out, target, files, build, args.cli_notices, args.sign_identity)
 
 
 if __name__ == "__main__":

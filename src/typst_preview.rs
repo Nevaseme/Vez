@@ -97,6 +97,9 @@ mod report_ui;
 mod paper_ui;
 #[path = "tool_layout.rs"]
 mod tool_layout;
+#[cfg(unix)]
+#[path = "desktop_bundle.rs"]
+mod desktop_bundle;
 #[path = "preview_platform.rs"]
 mod preview_platform;
 #[path = "compiler.rs"]
@@ -147,6 +150,10 @@ use writing_ui::{edit_table, citation_tool};
 mod server_activity;
 #[path = "typst_dap.rs"]
 mod typst_dap;
+#[path = "desktop_release.rs"]
+mod desktop_release;
+#[path = "desktop_updates.rs"]
+mod desktop_updates;
 #[cfg(windows)]
 #[path = "update_schedule.rs"]
 mod update_schedule;
@@ -287,6 +294,7 @@ pub fn init(cx: &mut App) {
     typst_dap::init(cx);
     #[cfg(windows)]
     updates::schedule_updates(cx);
+    desktop_updates::init(cx);
     cx.set_global(editor::hover_popover::ReferencePreview(
         reference_hover,
         redirect_generated,
@@ -363,6 +371,29 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn managed_profile() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let bundle = desktop_bundle::Bundle::discover(exe.parent()?).unwrap_or_else(|err| {
+            eprintln!("Could not locate Vez desktop resources: {err}");
+            std::process::exit(1)
+        })?;
+        if let Err(err) = bundle.prepare() {
+            eprintln!("Could not prepare the Vez profile: {err}");
+            std::process::exit(1);
+        }
+        return Some(
+            bundle
+                .profile
+                .into_os_string()
+                .into_string()
+                .unwrap_or_else(|_| {
+                    eprintln!("Vez requires a Unicode profile path");
+                    std::process::exit(1)
+                }),
+        );
+    }
+    #[cfg(windows)]
     Some(preview_platform::integrated_paths()?.1.to_str()?.to_owned())
 }
 

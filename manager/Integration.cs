@@ -140,9 +140,6 @@ internal static partial class Manager {
         if(Feed.Hash(file)!=Feed.Read<Package>(Path.Combine(dir,"package.json")).files["app/Zed.exe"])throw new IOException(Changed);
         return file;
     }
-    static Version AssemblyNameForSlot(string dir){
-        return System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(dir,Feed.Program)).Version;
-    }
     static bool InUse(){
         try{using(File.Open(InstallPath,FileMode.Open,FileAccess.ReadWrite,FileShare.None))return false;}
         catch(IOException){return true;}
@@ -161,9 +158,23 @@ internal static partial class Manager {
         string tmp=InstallPath+"."+Guid.NewGuid().ToString("N")+".new";
         try{
             File.Copy(source,tmp);
-            if(Feed.Hash(tmp)!=next||Feed.Hash(InstallPath)!=expected)throw new IOException(Changed);
-            if(InUse())throw new IOException(I18n.T("Zed を終了してから再試行してください。","Close Zed and try again."));
-            File.Replace(tmp,InstallPath,null);
+            for(int attempt=0;;attempt++){
+                if(attempt!=0)CheckPaths();
+                PlainPath(tmp);
+                if(Feed.Hash(tmp)!=next||Feed.Hash(InstallPath)!=expected)throw new IOException(Changed);
+                if(InUse())throw new IOException(I18n.T("Zed を終了してから再試行してください。","Close Zed and try again."));
+                try{
+                    File.Replace(tmp,InstallPath,null);
+                    break;
+                }catch(IOException error){
+                    // A transient reader can arrive after the exclusive-open
+                    // check. Only retry while both original paths still exist.
+                    int reason=error.HResult&0xffff;
+                    if(attempt>=4||(reason!=32&&reason!=33&&reason!=1175)||
+                       !File.Exists(tmp)||!File.Exists(InstallPath))throw;
+                    Thread.Sleep(50<<attempt);
+                }
+            }
             if(Feed.Hash(InstallPath)!=next)throw new IOException(Changed);
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }

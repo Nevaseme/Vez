@@ -377,6 +377,17 @@ function Test-UpdateButtons {
     $scrollY=$first.Y+80
     function Invoke-Update([string]$Label,[string]$Expected){
         $file="$install\requests.txt"
+        # The helper records a request before the editor has re-enabled
+        # controls and removed its status line. Wait for two matching UIA
+        # snapshots, then click once. Never retry a potentially mutating action.
+        $sample=@{Bounds=$null}
+        Wait-PreviewControl "stable $Label" {
+            $item=Get-EditorButton "^$Label$"
+            if(!$item -or !$item.Enabled){$sample.Bounds=$null;return}
+            $bounds="$($item.X) $($item.Y) $($item.Width) $($item.Height)"
+            if($sample.Bounds -eq $bounds){return $true}
+            $sample.Bounds=$bounds
+        } | Out-Null
         $count=@(Get-Content -LiteralPath $file).Count
         Invoke-EditorButton "^$Label$"
         Wait-PreviewControl "request $Expected" {

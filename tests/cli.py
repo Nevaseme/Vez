@@ -27,7 +27,7 @@ for name in ("vez.exe", "vez-pdf.exe"):
 shutil.copyfile(build / "runtime/pdfium.dll", app / "pdfium.dll")
 shutil.copyfile(build / "runtime/tinymist.exe", slot / "runtime/tinymist.exe")
 state = dict(schema=1, tabs=True, installDir=str(install), current=dict(
-    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.16"))
+    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.17"))
 (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
 
@@ -42,7 +42,7 @@ def run(*args, status=0):
     return data
 
 
-assert "Vez 0.3.16" in run("-V")
+assert "Vez 0.3.17" in run("-V")
 assert "vez COMMAND" in run("--help")
 capabilities = run("capabilities", "--json")
 assert capabilities["rules"] == "manuscript/4"
@@ -113,10 +113,9 @@ subprocess.run([sys.executable, "-B", "-X", "utf8", base / "tests/evidence_cli.p
                cwd=work, check=True, timeout=180)
 
 # Capture the exact native client invocation without opening an editor on CI.
-probe = root / "Probe.cs"
-probe.write_text('class Probe { static void Main(string[] a){System.IO.File.WriteAllLines("request",a);} }')
-subprocess.run([Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe",
-                "/nologo", "/out:"+str(app / "bin/zed.exe"), probe], check=True)
+(work / "test-client").touch()
+subprocess.run(["rustc", "--edition=2024", "--cfg", "client", "-C", "debuginfo=0",
+                base / "tests/request_probe.rs", "-o", app / "bin/zed.exe"], check=True)
 (app / "Zed.exe").touch()
 assert all(run("capabilities", "--json")["companions"].values())
 for cmd in ("open", "preview"):
