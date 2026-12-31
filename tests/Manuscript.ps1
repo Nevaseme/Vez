@@ -22,7 +22,10 @@ function New-EvidencePaper {
         @{id='result';anchor='measured';csv='measurements.csv';row=3;column=2}
     )}
     $config | ConvertTo-Json -Depth 6 | Set-Content "$dir\main.vez.json" -Encoding utf8NoBOM
-    & $Cli check $paper --tinymist $server --json > $reportPath
+    $script:pdfArgs=@(
+        if(Test-Path -LiteralPath (Join-Path (Split-Path $Cli) 'vez-pdf.exe')){'--layout'}
+    )
+    & $Cli check $paper --tinymist $server @pdfArgs --json > $reportPath
     if($LASTEXITCODE){throw 'Could not inspect the original claims'}
     '[{"bindings":{"f8":"vez::CheckManuscript","f7":"vez::OpenManuscriptReport","f6":"vez::CompareManuscriptReport","f5":"pane::ActivatePreviousItem","f4":"workspace::Save","f2":"editor::Delete"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
 }
@@ -68,7 +71,7 @@ function Test-EvidencePaper {
         $labels=@((Get-PreviewElements).Name)
         ($labels -match 'Resolved.+speed').Count -and ($labels -match 'Resolved.+result').Count
     } 25 | Out-Null
-    $result=& $Cli check $paper --tinymist $server --json --compare $reportPath | ConvertFrom-Json
+    $result=& $Cli check $paper --tinymist $server @pdfArgs --json --compare $reportPath | ConvertFrom-Json
     if($LASTEXITCODE -or ($result.comparison | Where-Object change -eq resolved).Count -ne 2){
         throw 'CLI did not confirm both corrections'
     }

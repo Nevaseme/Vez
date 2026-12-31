@@ -163,7 +163,7 @@ fn scan(doc: &Document<'_>, layout: bool) -> Result<Stats> {
 
 pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
     ensure!(
-        matches!(kind, "inspect" | "layout" | "stats"),
+        matches!(kind, "inspect" | "layout" | "stats" | "manuscript"),
         "Invalid PDF report type"
     );
     let file = crate::open(path)?;
@@ -176,6 +176,10 @@ pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
             return anyhow::Ok(
                 json!({"pages":doc.count,"characters":counts.characters,"words":counts.words}),
             );
+        }
+        if kind == "manuscript" {
+            scan(doc, true)?;
+            return crate::pdf_inspect::manuscript(doc);
         }
         let mut outline = Outline::default();
         outline.walk(doc, null_mut(), 0)?;

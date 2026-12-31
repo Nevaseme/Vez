@@ -183,7 +183,9 @@ def cli_smoke(exe, project, run):
         return (report["success"] is True and report["coverage"]["compile"] == "checked"
                 and isinstance(report["diagnostics"], list))
 
-    check("check", "--ignore-system-fonts", valid=compiled)
+    check("check", "--ignore-system-fonts", "--layout",
+          valid=lambda r: compiled(r) and r["rules"] == "manuscript/2" and r["pages"] == 1
+          and r["coverage"]["layout"] == "checked")
     if any(project.glob("*.pdf")):
         raise ValueError("app/vez check unexpectedly wrote a PDF")
     check("compile", "--ignore-system-fonts", "-o", output, valid=compiled)

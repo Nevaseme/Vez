@@ -2,14 +2,14 @@
 
 [English](commands.md) · [基本操作](guide.ja.md) · [機能ガイド](features.ja.md) · [エディタの操作一覧](actions.ja.md) · [設定一覧](settings.ja.md)
 
-引用と測定値の根拠を検査し、Zed で報告を開く機能には、[独立 CLI](../core/README.md) を使います。このページは Windows 同梱版の手引きです。
+Windows 同梱版・macOS / Linux 試験版・[独立 CLI](../core/README.md) は原稿の検査と組版に同じ Rust 実装を使います。独立 CLI にはエディタと PDF ワーカーが含まれません。
 
 原稿のあるフォルダーから `vez check report.typ` を実行すると、PDF を書き換えずにエラーと警告を確認できます。`--json` を付けると、AI エージェントやスクリプトが修正すべきファイルと行を読み取れます。
 
 <a id="setup"></a>
 ## PowerShell で使い始める
 
-Vez 0.2.6 以降には `bin\vez.exe` が付属します。次の2行でインストール先を調べ、今のターミナルで `vez` を使えるようにします。既定の場所から移した場合も同じです。
+Vez 0.3.13 以降には `bin\vez.exe` が付属します。次の2行でインストール先を調べ、今のターミナルで `vez` を使えるようにします。既定の場所から移した場合も同じです。
 
 ```powershell
 $dir = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Nevaseme.ZedTypst').InstallLocation
@@ -23,22 +23,23 @@ vez --help
 <a id="commands"></a>
 ## コマンド
 
-`vez コマンド 引数 [オプション]` の順で実行します。引数は1つです。`SOURCE` は保存済みの `.typ`、`PDF` は `.pdf`、`PATH` は既存のファイルかフォルダーです。相対パスは現在の作業フォルダーを基準にします。空白のある名前は `"第 1 章.typ"` のように囲みます。
+`vez コマンド 引数 [オプション]` の順で実行します。パスを受け取るコマンドの引数は1つです。`SOURCE` は保存済みの `.typ`、`PDF` は `.pdf`、`PATH` は既存のファイルかフォルダーです。相対パスは現在の作業フォルダーを基準にします。空白のある名前は `"第 1 章.typ"` のように囲みます。
 
 | コマンド | 引数 | 指定できるオプション | 用途 | 例 |
 | --- | --- | --- | --- | --- |
+| `capabilities` | — | `--json` | 実行可能なコマンド、オプション、同梱ツールを調べる。 | `vez capabilities --json` |
 | `open` | `PATH` | `--json` | Vez でファイルやフォルダーを開く。 | `vez open .` |
 | `preview` | `SOURCE` | `--json` | 原稿を開き、F8 と同じプレビューを依頼する。 | `vez preview report.typ` |
-| `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--json` | 組版に成功したら PDF を作成または置換する。 | `vez compile report.typ -o draft.pdf` |
-| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
+| `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版に成功したら PDF を作成または置換する。 | `vez compile report.typ -o draft.pdf` |
+| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
 | `inspect` | `PDF` | `--layout`, `--json` | PDF のページ数としおりを読み取る。 | `vez inspect draft.pdf --layout` |
 | `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--json` | BibTeX の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
 | `outline` | `SOURCE` | `--root`, `--json` | 見出しをファイル名、行番号、階層とともに列挙する。 | `vez outline report.typ` |
-| `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--json` | 組版結果からページ数、文字数、単語数を求める。 | `vez stats report.typ --json` |
+| `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版結果からページ数、文字数、単語数を求める。 | `vez stats report.typ --json` |
 
 `open` と `preview` は Vez が有効なときに使えます。成功はエディタが要求を受け付けたことを示します。プレビューの描画完了や組版の成功を待つには適しません。信頼の確認が出たら原稿の出所を確認してください。
 
-ほかの6つはエディタを起動しません。ディスクに保存した内容を使い、未保存の編集やエディタの設定は読みません。章を分けて書いている場合、論文全体を組版するファイルを指定してください。`--root` はファイルの探索範囲を指定します。
+ほかのコマンドはエディタを起動しません。ディスクに保存した内容を使い、未保存の編集やエディタの設定は読みません。章を分けて書いている場合、論文全体を組版するファイルを指定してください。`--root` はファイルの探索範囲を指定します。
 
 <a id="options"></a>
 ## オプション
@@ -55,6 +56,11 @@ vez --help
 | `--layout` | — | — | 検査なし | 文字の重なりやはみ出し、紙端の図表、ページ末の見出しの候補をページ別に警告。 |
 | `--bib` | — | `BIB` … | `#bibliography("…bib")` から検出 | 指定した `.bib` だけを調べる。 |
 | `--unused` | — | — | 全件 | 引用が見つからなかった文献だけを表示。 |
+| `--source-only` | — | — | 組版する | 原稿と依存関係を検査する。`--layout` と併用不可。 |
+| `--compare` | — | `JSON` | 比較なし | 同じメイン原稿の以前の報告と比較する。 |
+| `--tinymist` | — | `FILE` | 同梱版 | 自分で選んだ信頼できる実行ファイルを使う。 |
+| `--package-path` | — | `DIR` | Typst のデータ領域 | インストール済みパッケージの検索先。相対指定はルート基準。 |
+| `--package-cache-path` | — | `DIR` | Typst のキャッシュ | 取得済みパッケージの検索先。相対指定はルート基準。 |
 | `--json` | — | — | 通常のテキスト | 成功時も失敗時も標準出力に UTF-8 の JSON を1件返す。 |
 | `--help` | `-h` | — | 通常実行 | `vez --help` または `vez コマンド --help`。ほかの引数は不要。 |
 | `--version` | `-V` | — | 通常実行 | `vez --version` で現在選択している Vez の版を表示。 |
@@ -68,49 +74,21 @@ vez refs chapters/report.typ --root . --bib refs.bib --bib books.bib --unused
 <a id="automation"></a>
 ## AI やスクリプトで原稿を確認する
 
-原稿を保存して `check` を実行します。失敗したら `diagnostics` の `file`、`line`、`column` を開き、修正後に再検査します。`--layout` の警告は該当ページを目視で確認してください。提出用 PDF を上書きしないように、例では確認用の `draft.pdf` に書き出します。
+最初に `vez capabilities --json` を実行します。`companions.pdf` が `true` の場合は `--layout` で組版結果も検査できます。リポジトリや報告に書かれた実行ファイルを自動で選ばず、変更前後で同じ入力変数・フォント・パッケージを使ってください。
 
 ```powershell
-$report = vez check report.typ --layout --json | ConvertFrom-Json
-$code = $LASTEXITCODE
-$report.diagnostics | Format-Table severity, file, line, column, page, message
-if ($code -eq 0) {
-    vez compile report.typ -o draft.pdf --json
-}
+vez check report.typ --layout --json > before.json
+$report = Get-Content before.json -Raw | ConvertFrom-Json
+$report.diagnostics | Format-Table code, severity, path, line, column, page, message
+# 原稿を修正して保存した後
+vez check report.typ --layout --compare before.json --json > after.json
 ```
 
-**終了コード** は `0` が成功（警告のみを含む）、`1` が組版・ファイル・起動などの失敗、`2` が引数やオプションの誤りです。通常のテキスト出力では診断を標準エラーに送ります。
+`check` は `rules` が `manuscript/2` の報告を出力します。`main` と `diagnostics[].path` はプロジェクト相対です。行・Unicode 文字列の列・ページ番号は1から始まります。PDF の警告は `origin` が `vez-pdf` で、`bounds` はページ左上からポイント単位の左・上・右・下です。`pages` は検査したページ数、`coverage.layout` は `checked`、`not_run`、`unverifiable` のいずれかです。`vez: open manuscript report` は手元で検査を再実行し、一致した報告だけを開きます。
 
-```json
-{
-  "command": "check",
-  "ok": false,
-  "file": "C:\\paper\\report.typ",
-  "result": null,
-  "diagnostics": [
-    {
-      "severity": "error",
-      "message": "unknown variable: total",
-      "file": "C:\\paper\\results.typ",
-      "line": 12,
-      "column": 6,
-      "page": null
-    }
-  ]
-}
-```
+終了コード `0` は検査完了、`1` はエラー検出、`2` は引数・実行環境の問題、`3` は検査範囲の不足です。`ok` だけで論文の正しさは判断できません。`coverage` と `findings` を読み、原典と主張の対応は著者が判断します。`@local` と `@preview` は取得済みの版を使用し、見つからない場合は `VEZ_PACKAGE_UNAVAILABLE` が出ます。
 
-一番外側の `file` は指定したファイルです。各診断の `file` はその原因があるファイルです。`severity` は `error`、`warning`、`help`、`hint` のいずれかです。行、列、PDF のページ番号は1から始まり、特定できない位置は `null` になります。列は Unicode の文字単位です。レイアウト警告は組版したページの位置を示します。
-
-| コマンド | 成功時の `result` |
-| --- | --- |
-| open / preview | `requested` に依頼した操作名。 |
-| compile | `output` に PDF の絶対パス。 |
-| check | 通常は `null`。`--layout` を付けると `pages`。 |
-| inspect | `pages` と `bookmarks` の配列。各しおりに `title` と `page`。移動先がない場合は `0`。 |
-| refs | `entries` の配列。各文献に `file`、`key`、`title`、`used`。 |
-| outline | `headings` の配列。各見出しに `file`、`line`、`level`、`title`。 |
-| stats | `pages`、空白を除く `characters`、連続した文字・数字をまとめた `words`。 |
+`open`、`preview`、`inspect`、`refs`、`outline`、`stats` は `result` にそれぞれ依頼内容、PDF 情報、文献、見出し、組版統計を返します。`compile` は検査と入力ファイルの再照合が成功してから PDF を置き換えます。
 
 <a id="limits"></a>
 ## 結果を読むときの注意

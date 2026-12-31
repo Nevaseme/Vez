@@ -55,7 +55,7 @@ index 68e607f7af0af0d52b98da66b5c8e0ebeb831963..d2688664bf3cc228b3e0bf663af0850d
          git,
          global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
 diff --git a/crates/settings_ui/src/page_data.rs b/crates/settings_ui/src/page_data.rs
-index f5af877fca052d94920cd3c451789126c7a898be..010327365b6a2bb6c2734e02e371238edc0fc31f 100644
+index f5af877fca052d94920cd3c451789126c7a898be..03966a9d422fc47d13e5206d08a951ba9fe58d0f 100644
 --- a/crates/settings_ui/src/page_data.rs
 +++ b/crates/settings_ui/src/page_data.rs
 @@ -139,6 +139,14 @@ fn general_page(cx: &App) -> SettingsPage {
@@ -73,20 +73,16 @@ index f5af877fca052d94920cd3c451789126c7a898be..010327365b6a2bb6c2734e02e371238e
              SettingsPageItem::SettingItem(SettingItem {
                  title: "Accessible Mode",
                  description: "Optimize Zed's interface for assistive technology such as screen readers. When enabled, otherwise-collapsed controls stay expanded and keyboard-reachable.",
-@@ -497,6 +505,7 @@ fn general_page(cx: &App) -> SettingsPage {
-         ]
-     }
- 
-+    #[cfg(not(target_os = "windows"))]
-     fn auto_update_section() -> [SettingsPageItem; 2] {
-         [
-             SettingsPageItem::SectionHeader("Auto Update"),
-@@ -546,7 +555,7 @@ fn general_page(cx: &App) -> SettingsPage {
+@@ -546,7 +554,11 @@ fn general_page(cx: &App) -> SettingsPage {
              workspace_restoration_section(),
              scoped_settings_section(),
              privacy_section(),
 -            auto_update_section(),
-+
++            auto_update_section().into_iter().take(if
++                cx.try_global::<crate::typst_features::Installation>().is_none()
++                && release_channel::ReleaseChannel::try_global(cx).is_some_and(|c| c.poll_for_updates())
++                && option_env!("ZED_UPDATE_EXPLANATION").is_none()
++            { 2 } else { 0 }),
              extensions_section(),
          )
          .into(),

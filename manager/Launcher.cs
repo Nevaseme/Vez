@@ -245,6 +245,13 @@ internal static partial class Manager {
             Save("console.json",new {path=ShellPath,hash});
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
+    static string QuoteArgument(string value){
+        if(!value.Contains("\"")&&!value.EndsWith("\\"))return "\""+value+"\"";
+        // Escape quotes and double only backslashes that precede a quote
+        // or the closing delimiter. No command interpreter is involved.
+        return "\""+System.Text.RegularExpressions.Regex.Replace(value,@"(\\*)(""|\z)",
+            m=>m.Groups[1].Value+m.Groups[1].Value+(m.Groups[2].Value==""?"":"\\\""))+"\"";
+    }
     // Called by the console shim. Never run the GUI entry point, update
     // checks or setup while a script is reading a document.
     public static int RunCli(string[] args){
@@ -254,15 +261,32 @@ internal static partial class Manager {
             throw new IOException("Run Vez Setup to repair the installation.");
         var version=ControllerVersion(active);
         if(version<new Version(3,0,2,6))throw new IOException("Update the active version of Vez to use the CLI.");
-        var tool=Path.Combine(active.PathName(),@"app\TypstTools.exe");
-        PlainPath(tool);
-        // Use the caller's console and argument array. No second CLR, shell
-        // quoting, pipe forwarding or startup of the Windows Forms application.
         string editor=null,profile=null;
-        if(s.tabs&&args.Length>0&&(args[0]=="open"||args[0]=="preview")){
+        if(s.tabs&&args.Length>0&&(args[0]=="open"||args[0]=="preview"||args[0]=="capabilities")){
             editor=Integrated?InstallPath:Path.Combine(active.PathName(),Feed.Editor);
             profile=Integrated?ProfilePath(ReadIntegration()):Data;
         }
+        if(version>=new Version(3,0,3,13)){
+            var exe=Path.Combine(active.PathName(),@"app\vez.exe");
+            PlainPath(exe);
+            if(!File.Exists(exe))throw new IOException("Repair Vez to restore the CLI.");
+            // Preserve the calling directory, console streams and exit code. No shell.
+            var start=new ProcessStartInfo(exe,String.Join(" ",args.Select(QuoteArgument))){UseShellExecute=false};
+            start.EnvironmentVariables["VEZ_MANAGED_VERSION"]=DisplayVersion(version);
+            start.EnvironmentVariables.Remove("VEZ_MANAGED_EDITOR");
+            start.EnvironmentVariables.Remove("VEZ_MANAGED_PROFILE");
+            if(editor!=null){
+                start.EnvironmentVariables["VEZ_MANAGED_EDITOR"]=editor;
+                start.EnvironmentVariables["VEZ_MANAGED_PROFILE"]=profile;
+            }
+            using(var child=Process.Start(start)){
+                child.WaitForExit();
+                return child.ExitCode;
+            }
+        }
+        // Rollback can select a slot predating the common Rust CLI.
+        var tool=Path.Combine(active.PathName(),@"app\TypstTools.exe");
+        PlainPath(tool);
         var cli=Assembly.LoadFrom(tool).GetType("TypstTools.VezCli",true);
         return (int)cli.GetMethod("Run").Invoke(null,new object[]{args,DisplayVersion(version),editor,profile});
     }

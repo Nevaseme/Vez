@@ -153,6 +153,7 @@ pub(super) fn project_settings(
         "exportPdf",
         "outputPath",
         "fontPaths",
+        "typstExtraArgs",
         "formatterMode",
         "lint",
         "completion",
@@ -168,7 +169,13 @@ pub(super) fn project_settings(
             } else {
                 tr("User", "ユーザー")
             };
-            let value = if field == "inputs" {
+            let value = if field == "typstExtraArgs" {
+                format!(
+                    "{} {}",
+                    setting.as_array().map_or(0, Vec::len),
+                    tr("arguments", "件の引数")
+                )
+            } else if field == "inputs" {
                 format!(
                     "{} {}",
                     setting.as_object().map_or(0, |v| v.len()),

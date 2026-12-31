@@ -75,19 +75,19 @@ def commands():
 
 
 def cli():
-    source = read("tools/VezCli.cs")
+    catalog = json.loads(read("core/src/commands.json"))
     rows = {}
-    options = re.findall(r'new Option\("([^"]+)","([^"]*)","([^"]*)",(true|false),"[^"]+"\)', source)
-    for flag, alias, argument, repeat in options:
-        rows[flag] = (code(alias) if alias else "—",
-                      (code(argument) + (" …" if repeat == "true" else "")) if argument else "—")
-    require(len(rows) == source.count("new Option(") > 0, "unparsed or duplicate option")
-    entries = re.findall(r'new Command\("(\w+)","(\w+)","([^"]+)","[^"]+"\)', source)
-    for name, argument, flags in entries:
-        require(set(flags.split()) <= rows.keys(), f"{name}: invalid option")
-        rows[name] = (code(argument), ", ".join(map(code, flags.split())))
-    require(len(rows) == source.count("new Command(") + len(options) > len(options),
-            "unparsed or duplicate CLI command")
+    for name, option in catalog["options"].items():
+        alias, value = option.get("alias"), option.get("value")
+        rows[name] = (code(alias) if alias else "—",
+                      (code(value) + (" …" if option.get("repeat") else "")) if value else "—")
+    for name, command in catalog["commands"].items():
+        flags = command["flags"]
+        require(set(flags) <= catalog["options"].keys() and len(flags) == len(set(flags)),
+                f"{name}: invalid or repeated option")
+        arg = command["argument"]
+        rows[name] = (code(arg) if arg else "—", ", ".join(map(code, flags)))
+    require(catalog["commands"] and catalog["options"], "missing CLI metadata")
     return rows
 
 
@@ -147,6 +147,7 @@ def settings():
     add(SERVER + "outputPath", "string", folders[default], [folders[p] for p in paths])
     project = read("src/project_settings.rs").split("fn project_settings(")[1]
     for key, kind in [("fontPaths", "string[]"), ("vezDisabledFonts", "string[]"),
+                      ("typstExtraArgs", "string[]"),
                       ("inputs", "object"), ("rootPath", "string")]:
         require(f'"{key}"' in project, key)
         add(SERVER + key, kind, "unset")

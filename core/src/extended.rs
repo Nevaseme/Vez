@@ -19,16 +19,9 @@ fn report(command: &str, file: &Path, mut result: Value) -> Value {
 fn rendered(args: &[String], command: &str) -> Result<(Value, bool)> {
     let mut options = args.to_owned();
     options[0] = "check".into();
-    if command == "check" {
-        let index = options
-            .iter()
-            .position(|s| s == "--layout")
-            .context("Missing --layout")?;
-        options.remove(index);
-    }
     let mut req = parse(&options)?;
     ensure!(
-        !req.source_only && req.previous.is_none(),
+        !req.source_only && req.previous.is_none() && req.options["layout"] != true,
         "This operation requires a full check without --compare"
     );
     let main = std::path::absolute(&req.main)?;
@@ -39,14 +32,7 @@ fn rendered(args: &[String], command: &str) -> Result<(Value, bool)> {
     let (mut data, json) = run(req)?;
     let ok = vez_core::status(&data) == 0;
     let result = if ok {
-        companion::pdf(
-            &pdf,
-            if command == "stats" {
-                "stats"
-            } else {
-                "layout"
-            },
-        )?
+        companion::pdf(&pdf, "stats")?
     } else {
         Value::Null
     };
@@ -64,8 +50,7 @@ fn rendered(args: &[String], command: &str) -> Result<(Value, bool)> {
 
 pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     let cmd = args.first().context(super::USAGE)?.as_str();
-    let flags = || args.iter().take_while(|s| s.as_str() != "--");
-    if cmd == "stats" || (cmd == "check" && flags().any(|s| s == "--layout")) {
+    if cmd == "stats" {
         return rendered(args, cmd);
     }
     if !matches!(cmd, "open" | "preview" | "refs" | "outline" | "inspect") {
@@ -100,7 +85,10 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     }
     let file = file.context("Missing path")?;
     let result = match cmd {
-        "open" | "preview" => companion::open(&file, cmd == "preview")?,
+        "open" | "preview" => companion::open(
+            Path::new(&source_commands::filename(&file)?),
+            cmd == "preview",
+        )?,
         "inspect" => companion::pdf(&file, if layout { "layout" } else { "inspect" })?,
         _ => source_commands::run(
             cmd,
@@ -112,7 +100,10 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
             unused,
         )?,
     };
-    Ok((report(cmd, &file, result), json))
+    Ok((
+        report(cmd, Path::new(&source_commands::filename(&file)?), result),
+        json,
+    ))
 }
 
 pub fn display(data: &Value) {

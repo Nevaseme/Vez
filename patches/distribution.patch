@@ -16,15 +16,16 @@ index d1769449c1984079a994f7334f43340b260ad1a7..5ebc77b8e0fe8411e9feef56635680dc
 +  <path fill="black" fill-rule="evenodd" d="M128 2a126 126 0 1 0 0 252a126 126 0 1 0 0-252Z M53 64h63v128H53Z M133 64h70v128h-70Z M65 90h39v10H65Z M65 116h39v10H65Z M65 142h39v10H65Z"/>
  </svg>
 diff --git a/crates/auto_update/src/auto_update.rs b/crates/auto_update/src/auto_update.rs
-index d3825d3f0f95d85ef18ce80a9cea40a62c03b958..ed8446d62dd52a8431eed2cc2a91a1f5397deb8c 100644
+index d3825d3f0f95d85ef18ce80a9cea40a62c03b958..bc07dd8cb60cc82231b4a8b54cd5d49cb6654530 100644
 --- a/crates/auto_update/src/auto_update.rs
 +++ b/crates/auto_update/src/auto_update.rs
-@@ -306,7 +306,14 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
+@@ -306,7 +306,15 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
      cx.set_global(GlobalAutoUpdate(Some(auto_updater)));
  }
  
 +pub struct ManagedUpdates {
 +    pub check: fn(&mut Window, &mut App),
++    pub about: fn(&App) -> Option<gpui::SharedString>,
 +    pub title: fn(&mut App) -> gpui::AnyElement,
 +}
 +impl Global for ManagedUpdates {}

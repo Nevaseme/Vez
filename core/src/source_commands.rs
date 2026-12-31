@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn filename(path: &Path) -> Result<String> {
+pub(crate) fn filename(path: &Path) -> Result<String> {
     let name = path.to_str().context("Invalid filename")?;
     // Rust's canonicalize adds the Win32 extended-length prefix. The existing
     // JSON interface returns ordinary absolute paths with native separators.

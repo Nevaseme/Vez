@@ -51,19 +51,28 @@ index 1601e4258be8ebb709f650b713bfe74637a7d892..22132730fe66410d29de7387fc7b6f87
      let mut paths = vec![];
      let mut urls = vec![];
 diff --git a/crates/dap/src/client.rs b/crates/dap/src/client.rs
-index c8e88968c6063679178523a4dc11ca673ea9d746..eb6f9041b45a2f7b90df81fec3df884b3cf9255f 100644
+index c8e88968c6063679178523a4dc11ca673ea9d746..3f03f902661671ae0527c082530f8de0c58ef4ee 100644
 --- a/crates/dap/src/client.rs
 +++ b/crates/dap/src/client.rs
-@@ -111,6 +111,7 @@ impl DebugAdapterClient {
+@@ -111,6 +111,16 @@ impl DebugAdapterClient {
      /// Note: This function will block until a response is sent back from the adapter
      pub async fn request<R: Request>(&self, arguments: R::Arguments) -> Result<R::Response> {
          let serialized_arguments = serde_json::to_value(arguments)?;
-+        let serialized_arguments = if matches!(R::COMMAND, "configurationDone" | "threads") && self.binary.arguments.as_slice() == ["dap"] && self.binary.command.as_deref().is_some_and(|p| std::path::Path::new(p).file_name().is_some_and(|n| n.eq_ignore_ascii_case("tinymist.exe"))) { serde_json::Value::Null } else { serialized_arguments };
++        let serialized_arguments = if matches!(R::COMMAND, "configurationDone" | "threads")
++            && self.binary.arguments.as_slice() == ["dap"]
++            && self.binary.command.as_deref().is_some_and(|p| {
++                std::path::Path::new(p).file_name().is_some_and(|n|
++                    n.eq_ignore_ascii_case("tinymist") || n.eq_ignore_ascii_case("tinymist.exe"))
++            }) {
++            serde_json::Value::Null
++        } else {
++            serialized_arguments
++        };
  
          let (callback_tx, callback_rx) = oneshot::channel::<Result<Response>>();
  
 diff --git a/crates/zed/Cargo.toml b/crates/zed/Cargo.toml
-index ba87694597d8afbeb482f20884b53166a4faf57e..1f8a9407530a5305968e4f8ac8d26ef4191de98c 100644
+index ba87694597d8afbeb482f20884b53166a4faf57e..8b0f01a6291bc8cdd9a22c6242d51a75caa0b28d 100644
 --- a/crates/zed/Cargo.toml
 +++ b/crates/zed/Cargo.toml
 @@ -238,6 +238,7 @@ ztracing.workspace = true
@@ -74,12 +83,14 @@ index ba87694597d8afbeb482f20884b53166a4faf57e..1f8a9407530a5305968e4f8ac8d26ef4
  etw_tracing.workspace = true
  windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
  gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
-@@ -322,3 +323,19 @@ osx_url_schemes = ["zed"]
+@@ -322,3 +323,21 @@ osx_url_schemes = ["zed"]
  
  [package.metadata.cargo-shear]
  ignored = ["profiling", "tracing"]
 +
 +[target.'cfg(any(windows, unix))'.dependencies]
++dirs.workspace = true
++toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 +sha2.workspace = true
 +lsp.workspace = true
 +dap.workspace = true

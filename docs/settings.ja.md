@@ -155,6 +155,7 @@
 | `lsp.tinymist.settings.syntaxOnly` | string | `auto` | `auto`, `enable`, `disable`, `onPowerSaving` | 解析を構文に限定します。一部の補完や診断が使えなくなります。 |
 | `lsp.tinymist.settings.exportPdf` | string | `never` | `never`, `onDocumentHasTitle`, `onSave`, `onType` | 順に手動、タイトルがある原稿のみ、保存時（自動保存を含む）、入力時。Low RAM では自動出力が止まります。 |
 | `lsp.tinymist.settings.outputPath` | string | `$root/$dir/$name` | `$root/$dir/$name`, `$root/target/$dir/$name` | 自動出力先を原稿の隣か target 配下にします。プロジェクトごとにフォルダーも選べます。 |
+| `lsp.tinymist.settings.typstExtraArgs` | string[] | `unset` | — | Tinymist 追加引数。原稿検査は `--package-path` と `--package-cache-path` だけを読み取ります。Live と同じ格納先にするには絶対パスを指定します。 |
 | `lsp.tinymist.settings.fontPaths` | string[] | `unset` | — | 追加のフォントフォルダー。全体には「フォントフォルダーを追加」を使い、プロジェクトごとには設定画面から追加・一時停止します。 |
 | `lsp.tinymist.settings.vezDisabledFonts` | string[] | `unset` | — | プロジェクト専用。無効にしたフォントのパスを Vez が保持します。再開は設定画面から行います。 |
 | `lsp.tinymist.settings.inputs` | object | `unset` | — | `sys.inputs` で読める文字列の組を JSON で渡します。原稿固有の値はプロジェクト側に指定します。 |

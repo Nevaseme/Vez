@@ -1,0 +1,32 @@
+{
+  "commands": {
+    "open": {"argument": "PATH", "flags": ["--json"], "help": "Open a file or folder in Vez.", "requires": "desktop"},
+    "preview": {"argument": "SOURCE", "flags": ["--json"], "help": "Open a Typst file and request its preview.", "requires": "desktop"},
+    "compile": {"argument": "SOURCE", "flags": ["--output", "--root", "--input", "--font-path", "--ignore-system-fonts", "--tinymist", "--package-path", "--package-cache-path", "--json"], "help": "Write a PDF after successful compilation."},
+    "check": {"argument": "SOURCE", "flags": ["--root", "--input", "--font-path", "--ignore-system-fonts", "--layout", "--tinymist", "--package-path", "--package-cache-path", "--source-only", "--compare", "--json"], "help": "Compile without publishing a PDF. Report diagnostics."},
+    "inspect": {"argument": "PDF", "flags": ["--layout", "--json"], "help": "Read page count and bookmarks. Optionally check layout.", "requires": "pdf"},
+    "refs": {"argument": "SOURCE", "flags": ["--root", "--bib", "--unused", "--json"], "help": "List BibTeX entries and their use in the source."},
+    "outline": {"argument": "SOURCE", "flags": ["--root", "--json"], "help": "List source headings in include order."},
+    "stats": {"argument": "SOURCE", "flags": ["--root", "--input", "--font-path", "--ignore-system-fonts", "--tinymist", "--package-path", "--package-cache-path", "--json"], "help": "Count pages, characters and words in the typeset document.", "requires": "pdf"},
+    "capabilities": {"argument": "", "flags": ["--json"], "help": "List local features, options, report rules and exit codes."}
+  },
+  "options": {
+    "--output": {"help": "Destination. Default: replace the source extension with .pdf.", "alias": "-o", "value": "PDF"},
+    "--root": {"help": "Project root. Default: the source directory.", "value": "DIR"},
+    "--input": {"help": "Pass a string in sys.inputs. Use a different key each time.", "value": "KEY=VALUE", "repeat": true},
+    "--font-path": {"help": "Search an additional font directory.", "value": "DIR", "repeat": true},
+    "--ignore-system-fonts": {"help": "Disable system font discovery."},
+    "--layout": {"help": "Report possible layout issues with page numbers."},
+    "--bib": {"help": "Use these .bib files instead of detecting bibliography calls.", "value": "BIB", "repeat": true},
+    "--unused": {"help": "List only entries without a recognized citation."},
+    "--json": {"help": "Write one UTF-8 JSON object to stdout."},
+    "--help": {"help": "Show global or command help.", "alias": "-h"},
+    "--version": {"help": "Print the active Vez version.", "alias": "-V"},
+    "--": {"help": "Treat the remaining argument as a path."},
+    "--source-only": {"help": "Check sources without compiling."},
+    "--compare": {"value": "JSON", "help": "Compare with an earlier report for the same manuscript."},
+    "--tinymist": {"value": "FILE", "help": "Use an explicitly selected Tinymist executable."},
+    "--package-path": {"value": "DIR", "help": "Read installed Typst packages here."},
+    "--package-cache-path": {"value": "DIR", "help": "Read cached Typst packages here."}
+  }
+}

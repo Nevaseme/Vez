@@ -299,7 +299,7 @@ fn init(root: &Path, helper: &Path, slot: &Path, integrated: bool, cx: &mut App)
     }
     cx.set_global(app);
     cx.set_global(settings_ui::typst_features::Installation(controls));
-    cx.set_global(auto_update::ManagedUpdates { check, title });
+    cx.set_global(auto_update::ManagedUpdates { check, title, about });
     cx.observe_new(move |workspace: &mut Workspace, _, _| {
         workspace.register_action(|_, _: &CheckForUpdates, w, cx| check(w, cx));
         workspace.register_action(|_, _: &RestartToUpdate, w, cx| {

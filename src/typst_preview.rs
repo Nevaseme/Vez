@@ -47,6 +47,10 @@ mod paper_scan;
 mod paper_compile;
 #[path = "paper_fonts.rs"]
 mod paper_fonts;
+#[path = "paper_packages.rs"]
+mod paper_packages;
+#[path = "paper_pdf.rs"]
+mod paper_pdf;
 #[path = "paper_project.rs"]
 mod paper_project;
 #[path = "preview_root.rs"]

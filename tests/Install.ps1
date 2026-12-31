@@ -307,7 +307,9 @@ if((Get-FileHash -LiteralPath $tool).Hash -ne (Get-FileHash -LiteralPath "$base\
 }
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe")){throw 'Missing bundled compiler'}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\bin\vez.exe")){throw 'Missing CLI'}
-Write-Output 'PASS installed preview tools and Tinymist'
+$installedCli="$env:ZTM_TEST_ROOT\versions\$first\app\vez.exe"
+if((Get-FileHash -LiteralPath $installedCli).Hash -ne (Get-FileHash -LiteralPath "$base\out\vez.exe").Hash){throw 'Installed CLI differs from packaged executable'}
+Write-Output 'PASS installed preview tools, CLI and Tinymist'
 if($PreviewClicks){
     # GPUI checks whether the Windows session has an interactive window station.
     Add-Type -AssemblyName System.Windows.Forms

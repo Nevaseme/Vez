@@ -54,7 +54,16 @@ fn check(
 ) -> Result<Value> {
     let source_only = saved.is_some_and(|v| v["coverage"]["compile"] == "not_run");
     let exe = (!source_only).then(exe).transpose()?;
-    paper::check(root, main, options, dirty, exe.as_deref())
+    let mut options = options.clone();
+    // Preserve the request on a failed compile as well. No PDF worker runs
+    // without a fresh PDF. The saved report supplies no executable or path.
+    if saved.is_some_and(|v| v["conditions"]["layout"] == true) {
+        if options.is_null() {
+            options = serde_json::json!({});
+        }
+        options["layout"] = Value::Bool(true);
+    }
+    paper::check(root, main, &options, dirty, exe.as_deref())
 }
 
 pub fn inspect(

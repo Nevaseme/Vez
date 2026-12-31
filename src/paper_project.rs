@@ -79,6 +79,7 @@ pub struct Project {
     pub references: Vec<Value>,
     pub unresolved: Vec<Value>,
     pub packages: BTreeSet<String>,
+    pub package_requests: Vec<Value>,
     pub diagnostics: Vec<Value>,
     pub incomplete: bool,
     scanned: BTreeSet<String>,
@@ -186,11 +187,7 @@ impl Project {
                 }
                 "label" => self.labels.push(entry),
                 "cite" | "ref" => self.citations.push(entry),
-                "package" => {
-                    self.packages.insert(item.value);
-                    self.incomplete = true;
-                    self.unresolved.push(entry);
-                }
+                "package" => self.package_requests.push(entry),
                 "unresolved" => {
                     self.incomplete |= item.value != "cite";
                     self.unresolved.push(entry);
@@ -274,7 +271,13 @@ impl Snapshot<'_> {
     }
 }
 
+#[allow(dead_code)]
 pub fn revalidate(root: &Path, report: &Value) -> Result<()> {
+    revalidate_with(root, &Value::Null, report)
+}
+
+pub fn revalidate_with(root: &Path, options: &Value, report: &Value) -> Result<()> {
+    super::paper_packages::revalidate(root, options, report)?;
     let files = report["files"]
         .as_object()
         .context("No dependencies in report")?;

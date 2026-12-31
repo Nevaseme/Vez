@@ -84,7 +84,8 @@ pub fn compare(previous: &Value, current: &Value) -> Result<Value> {
     let mut pairs: BTreeMap<&str, [Option<&Value>; 2]> = BTreeMap::new();
     for (index, report) in [previous, current].into_iter().enumerate() {
         ensure!(
-            report["schema"] == 1 && report["rules"] == "manuscript/1",
+            report["schema"] == 1
+                && (report["rules"] == super::paper::RULES || report["rules"] == "manuscript/1"),
             "Unsupported manuscript report format or rules"
         );
         let findings = report["findings"]
@@ -107,8 +108,9 @@ pub fn compare(previous: &Value, current: &Value) -> Result<Value> {
             ensure!(slot.replace(item).is_none(), "Duplicate finding ID");
         }
     }
-    let same_conditions =
-        previous["conditions"].is_object() && previous["conditions"] == current["conditions"];
+    let same_conditions = previous["rules"] == current["rules"]
+        && previous["conditions"].is_object()
+        && previous["conditions"] == current["conditions"];
     Ok(Value::Array(
         pairs
             .into_iter()

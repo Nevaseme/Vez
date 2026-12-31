@@ -541,13 +541,21 @@ impl Library {
     }
     pub fn append(&self, bib: &Path, item: &Entry) -> Result<String> {
         self.validate(bib)?;
-        let mut file = fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(bib)?;
         file.try_lock().context("The bibliography is in use.")?;
+        let result = Self::append_locked(&file, item);
+        // On Unix a concurrent fork can briefly hold a duplicate descriptor.
+        // Release the lock even on early returns, before another append starts.
+        file.unlock()?;
+        result
+    }
+
+    fn append_locked(mut file: &fs::File, item: &Entry) -> Result<String> {
         ensure!(
             file.metadata()?.len() <= 8 << 20,
             "The bibliography exceeds 8 MiB."

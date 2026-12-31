@@ -186,9 +186,10 @@ async fn inspect(
     let target = targets.into_iter().nth(index).flatten();
     let location = target.as_ref().map(|target| root.join(&target.path));
     let base = root.clone();
+    let settings = options.clone();
     let (report, summary) = cx
         .background_spawn(async move {
-            paper::revalidate(&base, &report)?;
+            paper::revalidate_with(&base, &settings, &report)?;
             let summary = if let Some(path) = location {
                 ensure!(
                     preview_root::plain(&base, &path) && path.is_file(),
@@ -467,10 +468,14 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
                 _ => title,
             };
             let target = Target::from_item(report, item);
-            let location = target
-                .as_ref()
-                .map(|t| format!("{} · ", location(t)))
-                .unwrap_or_default();
+            let location = if let Some(page) = item["page"].as_u64() {
+                format!("{} {page} · ", tr("Page", "ページ"))
+            } else {
+                target
+                    .as_ref()
+                    .map(|t| format!("{} · ", location(t)))
+                    .unwrap_or_default()
+            };
             let value = item["message"]
                 .as_str()
                 .or_else(|| item["value"].as_str())
@@ -518,9 +523,13 @@ fn details(report: &Value) -> String {
         format!("{}  {}", tr("Inputs", "入力変数"), settings["inputs"]),
         format!("{}  {}", tr("Packages", "パッケージ"), settings["packages"]),
     ];
+    if let Some(pages) = report["pages"].as_u64() {
+        lines.push(format!("{}  {pages}", tr("Pages", "ページ数")));
+    }
     for (field, title) in [
         ("structure", tr("Structure", "原稿の構成")),
         ("compile", tr("Compilation", "組版")),
+        ("layout", tr("PDF layout", "PDF レイアウト")),
         ("pageMapping", tr("Page mapping", "ページの対応")),
         ("evidence", tr("Evidence", "根拠の確認")),
     ] {
@@ -533,8 +542,12 @@ fn details(report: &Value) -> String {
     }
     review_rows(report, |label, _| lines.push(label));
     for item in report["diagnostics"].as_array().into_iter().flatten() {
+        let page = item["page"]
+            .as_u64()
+            .map(|page| format!("{} {page} · ", tr("Page", "ページ")))
+            .unwrap_or_default();
         lines.push(format!(
-            "{} · {}  {}",
+            "{page}{} · {}  {}",
             item["origin"].as_str().unwrap_or_default(),
             item["severity"].as_str().unwrap_or_default(),
             item["message"].as_str().unwrap_or_default()

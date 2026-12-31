@@ -2,7 +2,8 @@
 //! One result contract, shared by the standalone CLI and Zed. Input from a
 //! report file is never a command, a filename to open, or a source of edits.
 pub use super::paper_compare::compare;
-pub use super::paper_project::revalidate;
+#[allow(unused_imports)]
+pub use super::paper_project::{revalidate, revalidate_with};
 use super::{
     paper_compile,
     paper_project::{Buffers, Project, digest, name},
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 const SCHEMA: u32 = 1;
-const RULES: &str = "manuscript/1";
+pub const RULES: &str = "manuscript/2";
 
 fn conditions(root: &Path, options: &Value) -> Result<Value> {
     let system = options["system"].as_bool().unwrap_or(true);
@@ -86,6 +87,25 @@ fn inspect(
     let staging = exe.map(|_| tempfile::tempdir()).transpose()?;
     let dir = staging.as_ref().map(|dir| dir.path());
     let mut project = Project::read(root, &root.join(&main), dirty, dir)?;
+    let packages = (exe.is_some() && !project.package_requests.is_empty())
+        .then(tempfile::tempdir)
+        .transpose()?;
+    let package_dir = packages.as_ref().map(|dir| dir.path());
+    settings["packageDigests"] =
+        super::paper_packages::snapshot(root, options, &mut project, package_dir)?;
+    if let Some(target) = pdf {
+        let destination = target
+            .parent()
+            .context("Missing PDF destination")?
+            .canonicalize()?
+            .join(target.file_name().context("Missing output name")?);
+        super::paper_packages::validate_destination(
+            root,
+            options,
+            &settings["packageDigests"],
+            &destination,
+        )?;
+    }
     let findings = super::paper_links::inspect(root, &main, dirty, &mut project)?;
     let evidence = if findings.is_empty() {
         "not_run"
@@ -99,6 +119,12 @@ fn inspect(
     };
     settings["packages"] = json!(project.packages);
     let dirty = project.files.values().any(|entry| entry["dirty"] == true);
+    let layout = options["layout"] == true;
+    ensure!(
+        !layout || exe.is_some(),
+        "Layout inspection requires compilation"
+    );
+    settings["layout"] = json!(layout);
     let mut diagnostics = project.diagnostics;
     let mut compilation = "not_run";
     let mut success = None;
@@ -107,14 +133,25 @@ fn inspect(
         if project.incomplete {
             compilation = "unverifiable";
         } else {
-            let run = paper_compile::compile(exe, dir, &dir.join(&main), &settings, pdf)?;
+            let mut run =
+                paper_compile::compile(exe, dir, &dir.join(&main), &settings, pdf, package_dir)?;
             compilation = "checked";
             settings["tinymist"] = json!(run.version);
             success = Some(run.pdf.is_some());
-            generated = run.pdf;
-            diagnostics.extend(run.diagnostics);
+            diagnostics.append(&mut run.diagnostics);
+            generated = Some(run);
         }
     }
+    let mut pages = Value::Null;
+    let layout_coverage = if !layout {
+        "not_run"
+    } else if let Some(path) = generated.as_ref().and_then(|run| run.pdf.as_ref()) {
+        let mut data = super::paper_pdf::layout(path, &mut diagnostics)?;
+        pages = data["pages"].take();
+        "checked"
+    } else {
+        "unverifiable"
+    };
     // Keep project-relative font paths and source identities portable when
     // authors and CI open the same files in different checkout directories.
     let canonical = root.canonicalize()?;
@@ -131,17 +168,18 @@ fn inspect(
     identity.sort_all_objects();
     let revision = digest(&serde_json::to_vec(&identity)?);
     let mut result = json!({
-        "schema":SCHEMA, "rules":RULES, "revision":revision, "main":main, "dirty":dirty,
+        "schema":SCHEMA, "command": if pdf.is_some() {"compile"} else {"check"}, "rules":RULES, "pages":pages, "revision":revision, "main":main, "dirty":dirty,
         "conditions":settings, "success":success,
-        "coverage":{"compile":compilation, "structure":if project.unresolved.is_empty() {"checked"} else {"unverifiable"},
+        "coverage":{"compile":compilation,"layout":layout_coverage, "structure":if project.unresolved.is_empty() {"checked"} else {"unverifiable"},
                     "pageMapping":"not_run", "evidence":evidence},
         "findings":findings,
         "files":project.files, "headings":project.headings, "citations":project.citations,
         "labels":project.labels, "references":project.references, "unresolved":project.unresolved
     });
     result["diagnostics"] = Value::Array(diagnostics);
-    revalidate(root, &result)?;
-    if let (Some(pdf), Some(candidate)) = (pdf, generated)
+    result["ok"] = json!(status(&result) == 0);
+    revalidate_with(root, options, &result)?;
+    if let (Some(pdf), Some(candidate)) = (pdf, generated.and_then(|run| run.pdf))
         && status(&result) == 0
     {
         let dest = if pdf.exists() {
@@ -152,6 +190,12 @@ fn inspect(
                 .canonicalize()?
                 .join(pdf.file_name().context("Missing output name")?)
         };
+        super::paper_packages::validate_destination(
+            root,
+            options,
+            &result["conditions"]["packageDigests"],
+            &dest,
+        )?;
         for key in result["files"].as_object().unwrap().keys() {
             let input = canonical.join(key);
             ensure!(

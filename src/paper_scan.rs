@@ -100,6 +100,9 @@ pub fn scan(text: &str) -> Vec<Item> {
             });
         };
         match kind {
+            // Runtime evaluation can hide imports even in literal strings.
+            // Account for direct calls, std.eval and assigning eval to an alias.
+            K::Ident if &text[start..end] == "eval" => add("unresolved", "eval".into(), 0),
             K::Heading if visible => {
                 if let Some(heading) = node.cast::<ast::Heading>() {
                     let title = text[start..end].trim_start_matches('=').trim();

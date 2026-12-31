@@ -118,6 +118,11 @@ async function checkPdf(previousPdf) {
         const {issues,...layout} = report(reportPath,"layout");
         assert.deepEqual(layout,expected);
         assert.ok(Array.isArray(issues));
+        const checked = report(reportPath,"manuscript");
+        assert.equal(checked.pages,2);
+        assert.equal(checked.pageSizes.length,2);
+        assert.ok(checked.pageSizes.flat().every(v => v > 0));
+        assert.ok(checked.issues.every(hit => hit.bounds.length === 4 && hit.code.startsWith("VEZ_")));
         fs.writeFileSync(oversized, "= " + "A".repeat(1200));
         const large = await command("tinymist.exportPdf",oversized,{}, {write:false});
         fs.writeFileSync(reportPath,Buffer.from(large.data,"base64"));

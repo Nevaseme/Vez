@@ -155,6 +155,8 @@ pub struct Run {
     pub diagnostics: Vec<Value>,
     pub version: String,
     pub pdf: Option<tempfile::TempPath>,
+    // A check without an export still needs this directory during PDF inspection.
+    _scratch: tempfile::TempDir,
 }
 
 pub fn compile(
@@ -163,6 +165,7 @@ pub fn compile(
     main: &Path,
     options: &Value,
     output: Option<&Path>,
+    packages: Option<&Path>,
 ) -> Result<Run> {
     ensure!(
         root.is_absolute() && main.is_absolute(),
@@ -192,7 +195,21 @@ pub fn compile(
         .tempfile_in(staging)?
         .into_temp_path();
     let mut cmd = compiler::command(exe);
-    cmd.arg("compile").env_remove("TYPST_FONT_PATHS");
+    // The pinned registry otherwise falls back to the user's package store
+    // and may fetch a missing @preview package. Only snapshot paths are valid.
+    let cache = dir.path().join("cache");
+    std::fs::create_dir(&cache)?;
+    cmd.arg("compile")
+        .env_remove("TYPST_FONT_PATHS")
+        .arg("--package-path")
+        .arg(packages.unwrap_or(&cache))
+        .arg("--package-cache-path")
+        .arg(&cache);
+    // No external proxy or registry request on an unexpected dynamic import.
+    for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        cmd.env(key, "http://127.0.0.1:0");
+    }
+    cmd.env_remove("NO_PROXY").env_remove("no_proxy");
     compiler::options(&mut cmd, &root, options)?;
     cmd.arg("--root").arg(&root).arg(&main).arg(&*pdf);
     // The version probe and the actual compile are independent child processes.
@@ -227,6 +244,7 @@ pub fn compile(
         None
     };
     Ok(Run {
+        _scratch: dir,
         version,
         diagnostics,
         pdf,
@@ -281,7 +299,7 @@ mod tests {
         fs::write(&main, "#include \"章 1.typ\"")?;
         fs::write(&chapter, "First\n日本語🧪 #bad")?;
         let options = json!({"system":false,"inputs":{"sample":"a b=c"}});
-        let result = compile(&exe, root, &main, &options, Some(&published))?;
+        let result = compile(&exe, root, &main, &options, Some(&published), None)?;
         assert!(result.pdf.is_none());
         assert!(result.version.starts_with("tinymist "));
         assert_eq!(fs::read(&published)?, b"preserve this PDF");
@@ -296,11 +314,11 @@ mod tests {
             &chapter,
             "#set text(font: \"Missing-Font-Vez\")\n#assert(sys.inputs.sample == \"a b=c\")\nText",
         )?;
-        let result = compile(&exe, root, &main, &options, None)?;
+        let result = compile(&exe, root, &main, &options, None, None)?;
         assert!(result.pdf.is_some());
         assert_eq!(result.diagnostics[0]["severity"], "warning");
         assert_eq!(fs::read(&published)?, b"preserve this PDF");
-        let result = compile(&exe, root, &main, &options, Some(&published))?;
+        let result = compile(&exe, root, &main, &options, Some(&published), None)?;
         assert!(result.pdf.is_some());
         result.pdf.unwrap().persist(&published)?;
         assert!(fs::read(&published)?.starts_with(b"%PDF-"));

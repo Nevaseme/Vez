@@ -29,68 +29,45 @@ pub fn compiler_path() -> Result<PathBuf> {
     ))
 }
 
-fn run(cmd: &mut Command) -> Result<Vec<u8>> {
-    let mut child = cmd.spawn().context("Cannot start the bundled tool")?;
-    let stdout = child.stdout.take().context("Missing output")?;
-    let stderr = child.stderr.take().context("Missing error stream")?;
-    smol::block_on(future::or(
-        async {
-            let (data, errors) = future::try_zip(
-                compiler::read_limited(stdout, 16 << 20),
-                compiler::read_limited(stderr, 1 << 20),
-            )
-            .await?;
-            ensure!(
-                child.status().await?.success(),
-                "The bundled tool failed: {}",
-                String::from_utf8_lossy(&errors).trim()
-            );
-            Ok(data)
-        },
-        async {
-            smol::Timer::after(Duration::from_secs(60)).await;
-            bail!("The bundled tool timed out");
-        },
-    ))
+pub use super::paper_pdf::report as pdf;
+
+pub(crate) fn helper(name: &str) -> std::io::Result<PathBuf> {
+    Ok(env::current_exe()?.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX)))
 }
 
-pub fn pdf(path: &Path, mode: &str) -> Result<Value> {
+/// Managed Windows uses a stable bootstrap to select the active slot and
+/// separate profile (including official-editor replacement and rollback).
+/// Never take the native client from the environment or working directory.
+fn desktop(app: &Path) -> Result<(PathBuf, PathBuf, PathBuf)> {
     ensure!(
-        path.is_file()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
-        "Expected a PDF file"
+        app.file_name().is_some_and(|part| part == "app"),
+        "Use the CLI in a desktop package"
     );
-    ensure!(
-        matches!(mode, "layout" | "stats" | "inspect"),
-        "Unknown PDF operation"
-    );
-    let worker = env::current_exe()?.with_file_name(format!("vez-pdf{}", env::consts::EXE_SUFFIX));
-    ensure!(
-        worker.is_file(),
-        "This command requires the desktop package with vez-pdf and PDFium"
-    );
-    let data = run(compiler::command(&worker)
-        .arg("pdf-report")
-        .arg(path)
-        .arg(mode))?;
-    let result: Value = serde_json::from_slice(&data)?;
-    ensure!(
-        result["pages"].as_u64().is_some_and(|pages| pages > 0),
-        "Missing page count"
-    );
-    Ok(result)
-}
-
-fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
+    #[cfg(windows)]
+    if env::var_os("VEZ_MANAGED_VERSION").is_some() {
+        let editor = PathBuf::from(
+            env::var_os("VEZ_MANAGED_EDITOR")
+                .context("Vez is disabled. Enable it to open files.")?,
+        );
+        let profile =
+            PathBuf::from(env::var_os("VEZ_MANAGED_PROFILE").context("Missing Vez profile")?);
+        let client = binary(&app.join("bin"), "zed");
+        ensure!(
+            client.is_file()
+                && !client.is_symlink()
+                && editor.is_absolute()
+                && editor.is_file()
+                && profile.is_absolute(),
+            "Invalid managed desktop installation"
+        );
+        return Ok((editor, client, profile));
+    }
     let root = app.parent().context("Missing desktop directory")?;
     let profile = root.join("profile");
     let editor = binary(app, "zed");
     let client = binary(app, "cli");
     ensure!(
-        app.file_name().is_some_and(|part| part == "app")
-            && editor.is_file()
+        editor.is_file()
             && client.is_file()
             && profile.is_dir()
             && !profile.is_symlink()
@@ -98,6 +75,30 @@ fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
             && !profile.join("config").is_symlink(),
         "Use the CLI included in a Vez desktop trial to open the editor"
     );
+    Ok((editor, client, profile))
+}
+
+pub fn can_open() -> bool {
+    env::current_exe()
+        .ok()
+        .is_some_and(|exe| exe.parent().is_some_and(|app| desktop(app).is_ok()))
+}
+
+pub fn has_pdf() -> bool {
+    helper("vez-pdf").is_ok_and(|worker| {
+        worker.is_file()
+            && worker
+                .with_file_name(format!(
+                    "{}pdfium{}",
+                    env::consts::DLL_PREFIX,
+                    env::consts::DLL_SUFFIX
+                ))
+                .is_file()
+    })
+}
+
+fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
+    let (editor, client, profile) = desktop(app)?;
     let mut cmd = compiler::command(&client);
     cmd.args(["--classic", "--zed"])
         .arg(editor)
@@ -108,6 +109,9 @@ fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
         "ZED_SERVER_URL",
         "ZED_ASKPASS_SOCKET",
         "VEZ_OPEN_PREVIEW",
+        "VEZ_MANAGED_VERSION",
+        "VEZ_MANAGED_EDITOR",
+        "VEZ_MANAGED_PROFILE",
     ] {
         cmd.env_remove(key);
     }

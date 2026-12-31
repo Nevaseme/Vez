@@ -112,7 +112,8 @@ class DesktopTrial(unittest.TestCase):
             if action == "compile":
                 options[options.index("-o") + 1].write_bytes(b"%PDF-test")
             if action in ("check", "compile"):
-                return trial.encoded({"coverage": {"compile": "checked"}, "success": True, "diagnostics": []})
+                return trial.encoded({"coverage": {"compile": "checked", "layout": "checked"},
+                                      "rules": "manuscript/2", "pages": 1, "success": True, "diagnostics": []})
             return trial.encoded({"result": {"headings": [{"title": "Trial"}], "pages": pages, "characters": 5,
                                              "entries": [{"key": "a/b", "used": True},
                                                          {"key": "unused", "used": False}]}})

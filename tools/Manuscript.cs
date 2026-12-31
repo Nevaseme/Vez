@@ -16,27 +16,6 @@ namespace TypstTools {
     internal sealed class Manuscript {
         internal enum Purpose { Document, Outline }
         readonly Purpose purpose;
-        readonly Citations citations;
-        // Optional collector for the CLI. Reuse the same include walk and
-        // skip strings, comments and raw examples exactly as the outline does.
-        internal sealed class Citations {
-            internal readonly HashSet<string> Files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            internal readonly HashSet<string> Keys=new HashSet<string>(StringComparer.Ordinal);
-            internal bool Explicit;
-            internal readonly Regex Bibliography=new Regex(@"\bbibliography\s*\(\s*$");
-            // Vez inserts label("...") for keys such as a/b. Only recognize a
-            // complete literal first argument, without escapes or expressions.
-            readonly Regex cite=new Regex(@"\G(?:(?:@|#cite\s*\(\s*<)([\w:.-]+)|"+
-                @"#cite\s*\(\s*label\s*\(\s*""([^\s""\\]+)""\s*\)\s*[,)])");
-            internal void Read(string text,int i){
-                if(text[i]!='@'&&text[i]!='#')return;
-                int slashes=0;
-                for(int j=i-1;j>=0&&text[j]=='\\';j--)slashes++;
-                if(slashes%2!=0)return;
-                var m=cite.Match(text,i);
-                if(m.Success)Keys.Add(m.Groups[2].Success?m.Groups[2].Value:m.Groups[1].Value.TrimEnd('.'));
-            }
-        }
         readonly string source;
         readonly HashSet<string> sources=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> assets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -49,8 +28,7 @@ namespace TypstTools {
         static readonly Regex Include=new Regex(@"(?:^|[#;{(\s])(?:include|import)\s*$");
         static readonly Regex Dependency=new Regex(@"(?:include|import)\s+(?![\s""])|\b(?:read|csv|json|yaml|xml|bibliography|image)\s*\(\s*(?![\s""])|\b(?:datetime\.today|sys\.inputs)\b");
         static string Parent(string path){return Path.GetDirectoryName(path);}
-        internal Manuscript(string file,string root,Purpose purpose=Purpose.Document,Citations citations=null){
-            this.citations=citations;
+        internal Manuscript(string file,string root,Purpose purpose=Purpose.Document){
             this.root=root;
             this.source=file;
             this.purpose=purpose;
@@ -111,8 +89,7 @@ namespace TypstTools {
             }
             int row=0,start=0;
             for(int i=0;i<raw.Length;){
-                if(citations!=null)citations.Read(raw,i);
-                if(outline&&citations==null&&i==start&&Headings.Count<20000){
+                if(outline&&i==start&&Headings.Count<20000){
                     int end=raw.IndexOf('\n',i);if(end<0)end=raw.Length;
                     var h=HeadingLine.Match(raw.Substring(i,end-i));
                     if(h.Success)Headings.Add(new Heading{FileName=file,Line=row,Level=h.Groups[1].Length,
@@ -122,12 +99,6 @@ namespace TypstTools {
                 if(next>i&&raw[i]=='"'&&next-i>=2){
                     bool module=Include.IsMatch(raw.Substring(Math.Max(start,i-50),i-Math.Max(start,i-50)));
                     if(module||!outline)ScanLiteral(file,depth,raw,i,next,module);
-                    else if(citations!=null&&!citations.Explicit&&citations.Bibliography.IsMatch(raw.Substring(Math.Max(0,i-96),Math.Min(i,96)))){
-                        string path=Resolve(file,raw.Substring(i+1,next-i-2));
-                        Program.Check(path!=null&&path.EndsWith(".bib",StringComparison.OrdinalIgnoreCase),
-                            "Expected a readable .bib bibliography. Use --bib to specify a BibTeX file.");
-                        citations.Files.Add(path);
-                    }
                 }
                 if(next==i)next++;
                 for(;i<next;i++)if(raw[i]=='\n'){row++;start=i+1;}

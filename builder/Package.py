@@ -91,6 +91,9 @@ for fn in ("editor-sources.zip","dependency-sources.zip"):
     shutil.copyfile(core/fn,dest/fn)
 require(re.fullmatch(r"3\.[0-9]+\.[0-9]+\.[0-9]+",args.manager_version),"Manager version format")
 add("app/TypstTools.exe",root/"out/TypstTools.exe")
+add("app/vez.exe",root/"out/vez.exe")
+add("licenses/cli-notices.zip",root/"out/cli-notices.zip")
+add("licenses/vez-core-Cargo.lock",root/"core/Cargo.lock")
 build.update(tag=args.tag,builderCommit=build.get("builderCommit",args.builder),managerVersion=args.manager_version,
              productVersion=args.manager_version.removeprefix("3."),
              packageKey=editor.package_key(build["coreKey"]),

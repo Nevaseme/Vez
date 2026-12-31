@@ -1,12 +1,12 @@
 # Vez Core と独立 CLI
 
-メインの Typst 原稿を指定すると、章・引用位置・依存ファイルと組版診断を一つの報告にまとめます。Zed への接続、常駐サーバー、Python、.NET は不要です。従来の Windows 同梱版 `vez.exe` と区別するため、ここではビルドした実行ファイルを直接指定します。
+メインの Typst 原稿を指定すると、章・引用位置・依存ファイルと組版診断を一つの報告にまとめます。Zed への接続、常駐サーバー、Python、.NET は不要です。Windows 版 0.3.13 以降も同じ Rust 製 CLI を使います。
 
 ## 配布候補の使い方
 
 [Portable Rust tests](https://github.com/Nevaseme/Vez/actions/workflows/portable.yml) の `vez-cli-OS-CPU` には、検証に成功した環境のバイナリ、対応ソースと測定結果が入ります。エディタの正式な配布状況とは別に確認してください。
 
-1. OS と CPU に合う `vez-cli-0.2.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
+1. OS と CPU に合う `vez-cli-0.3.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
 2. 展開先で `./vez --version` を試します。原稿フォルダーで `/path/to/vez check main.typ --root . --json` のように実行します。PowerShell では `& '…\vez.exe' check main.typ --root . --json` を使えます。
 3. 削除するときは展開したフォルダーを削除します。原稿や出力先の PDF は別のフォルダーに保存しておいてください。
 
@@ -16,10 +16,12 @@
 | --- | --- | --- |
 | `outline`、`refs` | 見出しと BibTeX の使用状況。動的な引用などで判断できないキーは `used: null` として `--unused` から除外 | 独立 CLI |
 | `check`、`compile` | 原稿の検査、PDF 作成 | 独立 CLI と Tinymist。`check --source-only` は組版不要 |
-| `inspect`、`stats`、`check --layout` | PDF のしおり、ページ数、文字数・語数、レイアウト候補を取得 | 試験用デスクトップ版の PDF ワーカーと PDFium。`stats` と `check` は Tinymist も使用 |
+| `inspect`、`stats`、`check --layout` | PDF のしおり、ページ数、文字数・語数、レイアウト候補を取得 | デスクトップ版の PDF ワーカーと PDFium。`stats` と `check` は Tinymist も使用 |
 | `open`、`preview` | 指定したパスを開く、または指定した Typst 原稿をプレビューする | 試験用デスクトップ版のエディタと専用プロファイル |
 
-`check --json` は Zed で開くための報告です。`--layout` を付けると CLI 用のページ情報と診断が加わり、Zed の比較用には使えません。`stats` と `check --layout` は一時領域だけで組版します。独立版には PDF ワーカーとエディタは入っていません。既存の Windows インストーラーの `bin/vez.exe` は引き続き従来版です。
+`vez capabilities --json` で使用できるコマンドと同梱ツールを確認します。`check --json` は Zed と共通の `manuscript/2` 報告です。`--layout` と `--compare` は併用でき、Zed でも同じレイアウト検査を繰り返します。`stats` と `check` は一時領域だけで組版します。独立版には PDF ワーカーとエディタは入っていません。
+
+`@local` と `@preview` のバージョン指定に対しては、標準の Typst パッケージ格納先をデータ、キャッシュの順に探索します。`--package-path DIR`、`--package-cache-path DIR` で個別に置き換えられます。依存先を含めて一時領域へ複製し、各パッケージのツリーの SHA-256 を `conditions.packageDigests` に記録します。未取得、動的インポート、リンクや破損がある場合は `VEZ_PACKAGE_UNAVAILABLE` と終了コード 3 を返し、組版しません。検査時に暗黙のダウンロードは行いません。指定する Tinymist 自体は信頼できるものに限ってください。
 
 ## ビルドと実行
 
@@ -97,7 +99,7 @@ core/target/release/vez compile main.typ --root . -o manuscript.pdf
 
 ## 検査範囲と検証
 
-- リテラルで指定したファイルをプロジェクト内で追跡します。構文から実行時の条件分岐、別名経由の呼び出し、生成された参照のすべてを解決することはできません。認識した動的なファイル参照や外部パッケージがある場合、独立検査の組版は検証不能とします。明示したフォントディレクトリではフォントファイルの内容も照合します。システム内の全フォントのバイナリ一致は保証しません。
+- リテラルで指定したファイルをプロジェクト内で追跡します。構文から実行時の条件分岐、別名経由の呼び出し、生成された参照のすべてを解決することはできません。認識した動的なファイル参照がある場合、組版は検証不能とします。明示したフォントディレクトリではフォントファイルの内容も照合します。システム内の全フォントのバイナリ一致は保証しません。
 - 原稿は合計 32 MiB、資料は合計 512 MiB、追跡対象は 1,500 ファイルまでです。Zed で開ける報告は 16 MiB までです。
 - `VEZ_TEST_TINYMIST` に実行ファイルの絶対パスを設定し、`cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` で実エンジンを含む試験を実行します。合成原稿と原典 PDF はテスト用の一時ディレクトリに生成されます。
 - `python tests/paper_bench.py --vez core/target/release/vez --tinymist /path/to/tinymist` で 12・40 ページの検査を測定できます。

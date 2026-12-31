@@ -56,7 +56,9 @@ pub(super) fn compiler_options(
     .and_then(|lsp| lsp.settings.as_ref()) else {
         return Value::Null;
     };
-    json!({"fonts":options["fontPaths"],"system":options["systemFonts"],"inputs":options["inputs"]})
+    let [packages, cache] = compiler::package_paths(&options["typstExtraArgs"]);
+    json!({"fonts":options["fontPaths"],"system":options["systemFonts"],"inputs":options["inputs"],
+           "packagePath":packages,"packageCachePath":cache})
 }
 
 pub(super) fn has_unsaved_files(

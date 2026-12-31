@@ -20,7 +20,56 @@ pub(super) fn command(binary: &Path) -> Command {
     cmd
 }
 
+// Tinymist accepts package directories through typstExtraArgs. Extract only
+// these two path options. Never pass arbitrary project flags to a subprocess.
+#[allow(dead_code)] // Used by the Zed host.
+pub(super) fn package_paths(args: &Value) -> [Value; 2] {
+    let mut paths = [Value::Null, Value::Null];
+    let mut args = args
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let (flag, value) = arg
+            .split_once('=')
+            .map(|(f, v)| (f, Some(v)))
+            .unwrap_or((arg, None));
+        let index = match flag {
+            "--package-path" => 0,
+            "--package-cache-path" => 1,
+            _ => continue,
+        };
+        if let Some(path) = value
+            .or_else(|| args.next())
+            .filter(|p| !p.starts_with('-') && !p.trim().is_empty())
+        {
+            paths[index] = Value::String(path.into());
+        }
+    }
+    paths
+}
+
 pub(super) fn options(cmd: &mut Command, root: &Path, options: &Value) -> Result<()> {
+    for (key, flag) in [
+        ("packagePath", "--package-path"),
+        ("packageCachePath", "--package-cache-path"),
+    ] {
+        if let Some(raw) = options[key].as_str() {
+            let path =
+                root.join(raw.replace("$root", root.to_str().context("Invalid project path")?));
+            #[cfg(windows)]
+            ensure!(
+                matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_))),
+                "Select a local package directory"
+            );
+            cmd.arg(flag).arg(path);
+        }
+    }
     if options["system"] == false {
         cmd.arg("--ignore-system-fonts");
     }
@@ -66,6 +115,25 @@ pub(super) async fn read_limited(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_only_package_directories_from_server_settings() {
+        let args = serde_json::json!([
+            "--input",
+            "key=a",
+            "--package-path",
+            "dir one",
+            "--package-cache-path=cache=2",
+            "--",
+            "--package-path",
+            "unrelated"
+        ]);
+        assert_eq!(
+            package_paths(&args),
+            [serde_json::json!("dir one"), serde_json::json!("cache=2")]
+        );
+        assert_eq!(package_paths(&Value::Null), [Value::Null, Value::Null]);
+    }
 
     #[test]
     fn pipe_limit_accepts_exact_size_and_rejects_extra_bytes() {

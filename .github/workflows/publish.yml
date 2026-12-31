@@ -85,6 +85,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS_TAG: ${{ needs.authorize.outputs.release }}
         run: python builder/core.py restore $env:PREVIOUS_TAG
+      - uses: ./.github/actions/cargo-cache
+        with:
+          project: core
+          profile: release
       - id: package
         shell: pwsh
         env:
@@ -100,7 +104,7 @@ jobs:
         run: python builder/core.py check-package
       - name: Test table, image, outline and preview tools
         shell: pwsh
-        run: ./tests/Tools.ps1
+        run: ./tests/Tools.ps1 -PackagedCli
       - name: Check public HTTPS feed using the packaged Manager
         shell: pwsh
         run: |

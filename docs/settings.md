@@ -155,6 +155,7 @@ Use a relative path such as `figures/plots`. Use forward slashes and omit `..`.
 | `lsp.tinymist.settings.syntaxOnly` | string | `auto` | `auto`, `enable`, `disable`, `onPowerSaving` | Limit analysis to syntax. Some completions and diagnostics may be unavailable. |
 | `lsp.tinymist.settings.exportPdf` | string | `never` | `never`, `onDocumentHasTitle`, `onSave`, `onType` | Export manually, only for titled documents, on save (including auto-save), or on each edit. Low RAM suspends automatic export. |
 | `lsp.tinymist.settings.outputPath` | string | `$root/$dir/$name` | `$root/$dir/$name`, `$root/target/$dir/$name` | Write automatic exports beside the source or under target. Project settings also accept a custom folder. |
+| `lsp.tinymist.settings.typstExtraArgs` | string[] | `unset` | — | Extra Tinymist arguments. Manuscript checks read only `--package-path` and `--package-cache-path`. Use absolute paths to match Live preview. |
 | `lsp.tinymist.settings.fontPaths` | string[] | `unset` | — | Additional font folders. Use Add font folder for all projects, or select a project to add and pause folders there. |
 | `lsp.tinymist.settings.vezDisabledFonts` | string[] | `unset` | — | Project only. Vez keeps paused font paths here so you can re-enable them. Use the project controls. |
 | `lsp.tinymist.settings.inputs` | object | `unset` | — | JSON string pairs available through `sys.inputs`. Use a project override for a particular paper. |
