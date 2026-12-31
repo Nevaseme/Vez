@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The editor and this crate compile exactly the same manuscript checks.
+mod bib_files;
+pub mod bib_verify;
 pub mod companion;
 mod evidence_command;
+pub mod fix_command;
 use companion as preview_platform;
 pub use evidence_command::evidence;
 #[path = "../../src/compiler.rs"]

@@ -28,6 +28,9 @@ pub fn capabilities() -> Value {
     data["evidence"] = json!({"manifestSchemas":[1,2],"pdfQuoteAvailable":pdf,
         "quoteMatching":"page text layer","claimMatching":"unique static passage with one selected quantity or a qualitative PDF quote",
         "validation":"author review required"});
+    data["referenceVerification"] = json!({"online":"refs --verify","offline":"refs --verify --offline-cache",
+        "services":["Crossref","OpenAlex","PubMed","arXiv"],"requires":"system curl for online requests"});
+    data["fix"] = json!({"codes":vez_core::fix_command::CODES,"default":"dry-run","scope":"one bibliography"});
     data["networkByDefault"] = json!(false);
     data
 }

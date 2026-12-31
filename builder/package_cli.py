@@ -110,6 +110,15 @@ def verify(archive, work, build):
     if ([row["title"] for row in outline["result"]["headings"]] != ["Intro", "Results"]
             or [row["key"] for row in refs["result"]["entries"]] != ["other"]):
         raise ValueError("Archived CLI failed to resolve the included chapter or citations")
+    source = '@article{k,doi={https://doi.org/10.1234/example}}'
+    bib = work / "refs.bib"
+    bib.write_text(source, encoding="utf-8")
+    review = json.loads(run(extracted / VEZ, work, "fix", main.name, "--json"))["result"]
+    offline = json.loads(run(extracted / VEZ, work, "refs", main.name, "--verify", "--offline-cache", "--json"))
+    if (review["applied"] or len(review["edits"]) != 1 or not review["diff"]
+            or offline["result"]["entries"][0]["reason"] != "cache_miss"
+            or bib.read_text(encoding="utf-8") != source or (work / ".vez").exists()):
+        raise ValueError("Archived CLI verification or read-only fix preview failed")
 
 
 def main():
@@ -121,6 +130,10 @@ def main():
         VEZ: args.vez,
         ENGINE: args.tinymist,
         "README.md": ROOT / "core/README.md",
+        "docs/commands.md": ROOT / "docs/commands.md",
+        "docs/commands.ja.md": ROOT / "docs/commands.ja.md",
+        "docs/skills/vez-manuscript/SKILL.md": ROOT / "docs/skills/vez-manuscript/SKILL.md",
+        "builder/tinymist.json": ROOT / "builder/tinymist.json",
         "LICENSE": ROOT / "LICENSE",
         "licenses/tinymist-LICENSE.txt": ROOT / "licenses/tinymist-LICENSE.txt",
         "dependency-notices.zip": args.notices,
@@ -137,7 +150,16 @@ def main():
         for name, source in files.items():
             target = stage / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            if name == "README.md":
+                text = source.read_text(encoding="utf-8").replace("](../", "](")
+                target.write_text(text, encoding="utf-8", newline="\n")
+            elif name.startswith("docs/commands"):
+                text = source.read_text(encoding="utf-8").replace("](../core/README.md)", "](../README.md)")
+                text = re.sub(r"\]\(((?:guide|actions|features|settings)(?:\.ja)?\.md)\)",
+                              r"](https://github.com/Nevaseme/Vez/blob/main/docs/\1)", text)
+                target.write_text(text, encoding="utf-8", newline="\n")
+            else:
+                shutil.copyfile(source, target)
             if not WINDOWS and name in (VEZ, ENGINE):
                 target.chmod(0o755)
         with zipfile.ZipFile(stage / "dependency-notices.zip") as notices:

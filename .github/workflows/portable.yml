@@ -20,6 +20,7 @@ on:
       - "licenses/typst-zed-LICENSE.txt"
       - "licenses/roman-numerals-rs-LICENSE.txt"
       - "docs/commands*.md"
+      - "docs/skills/vez-manuscript/SKILL.md"
       - "licenses/tinymist-LICENSE.txt"
       - "tests/paper_bench.py"
       - "Apply.ps1"
@@ -144,7 +145,7 @@ jobs:
           vez="core/target/release/vez$exe"
           "$py" builder/cli_notices.py --out .build/cli-notices.zip
           "$py" builder/package_cli.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --notices .build/cli-notices.zip --out out/cli
-          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs src/research_inputs.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md'
+          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs src/research_inputs.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md' docs/skills/vez-manuscript/SKILL.md
           "$py" tests/paper_bench.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --runs 3 > out/cli/timing.json
           cd out/cli
           "$py" -c 'import hashlib, pathlib; [print(hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), " " + p.name) for p in sorted(pathlib.Path(".").glob("vez-cli-*"))]' > SHA256SUMS

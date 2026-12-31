@@ -149,6 +149,13 @@ fn render(args: &[String]) -> Result<(Value, bool)> {
 
 pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     let cmd = args.first().context(super::USAGE)?.as_str();
+    if cmd == "fix" {
+        let (file, result, json) = vez_core::fix_command::dispatch(&args[1..])?;
+        return Ok((
+            report(cmd, Path::new(&source_commands::filename(&file)?), result),
+            json,
+        ));
+    }
     if cmd == "render" {
         return render(args);
     }
@@ -166,6 +173,8 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     let mut file = None;
     let mut root = None;
     let mut bib = Vec::new();
+    let mut verify = false;
+    let mut options = vez_core::bib_verify::Options::default();
     let mut evidence = std::collections::BTreeMap::new();
     let mut iter = args[1..].iter();
     while let Some(arg) = iter.next() {
@@ -192,7 +201,17 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
             "--root" if matches!(cmd, "refs" | "outline" | "evidence") && root.is_none() => {
                 root = Some(value()?)
             }
-            "--bib" if cmd == "refs" => bib.push(value()?),
+            "--verify" if cmd == "refs" && !verify => verify = true,
+            "--offline-cache" if cmd == "refs" && !options.offline => options.offline = true,
+            "--suggest-fixes" if cmd == "refs" && !options.suggest => options.suggest = true,
+            "--retractions" if cmd == "refs" && !options.retractions => options.retractions = true,
+            "--bib" if cmd == "refs" => {
+                let raw = iter
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .context("Missing bibliography path")?;
+                bib.push(std::path::absolute(raw)?);
+            }
             "--unused" if cmd == "refs" && !unused => unused = true,
             "--context" if cmd == "refs" && !context => context = true,
             "--duplicates" if cmd == "refs" && !duplicates => duplicates = true,
@@ -203,6 +222,19 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
         }
     }
     let file = file.context("Missing path")?;
+    ensure!(
+        verify || !(options.suggest || options.retractions || options.offline),
+        "Verification options require refs --verify"
+    );
+    ensure!(
+        !verify || !(unused || duplicates || context),
+        "Source filters cannot be combined with --verify"
+    );
+    if !verify {
+        for path in &mut bib {
+            *path = path.canonicalize()?;
+        }
+    }
     let result = match cmd {
         "open" | "preview" => companion::open(
             Path::new(&source_commands::filename(&file)?),
@@ -219,6 +251,14 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
                 .context("Supply a citation key with --key.")?,
             evidence.get("--query").copied(),
             evidence.get("--pdf").copied(),
+        )?,
+        "refs" if verify => vez_core::bib_verify::verify(
+            root.as_deref()
+                .or(file.parent())
+                .context("Missing project root")?,
+            &file,
+            &bib,
+            options,
         )?,
         "refs" => vez_core::references(
             root.as_deref()
@@ -266,6 +306,14 @@ pub fn display(data: &Value) {
             text(&image["path"])
         );
     }
+    if data["command"] == "fix" {
+        if let Some(diff) = result["diff"].as_str().filter(|diff| !diff.is_empty()) {
+            print!("{diff}");
+        } else {
+            println!("No safe changes.");
+        }
+        return;
+    }
     if data["command"] == "evidence" {
         println!("{}  {}", text(&result["path"]), text(&result["sha256"]));
         for hit in result["matches"].as_array().into_iter().flatten() {
@@ -292,6 +340,13 @@ pub fn display(data: &Value) {
             Some(false) => "unused",
             None => "unknown",
         };
+        if let Some(status) = item["status"].as_str() {
+            println!("{status} {}  {}", text(&item["key"]), text(&item["reason"]));
+            for suggestion in item["suggestions"].as_array().into_iter().flatten() {
+                println!("  {}", suggestion);
+            }
+            continue;
+        }
         println!("{status} {}  {}", text(&item["key"]), text(&item["title"]));
         for site in item["citations"].as_array().into_iter().flatten() {
             println!(

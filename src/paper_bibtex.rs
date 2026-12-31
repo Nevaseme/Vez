@@ -6,7 +6,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 // Support the parenthesized BibTeX syntax in local libraries while retaining
 // the byte offsets for display. Only change outer record delimiters.
-fn normalize(text: &str) -> Result<Cow<'_, str>> {
+pub(crate) fn normalize(text: &str) -> Result<Cow<'_, str>> {
     let mut bytes = Cow::Borrowed(text.as_bytes());
     let mut pos = 0;
     while let Some(i) = text[pos..].find(['@', '%']) {

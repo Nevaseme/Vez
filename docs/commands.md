@@ -34,7 +34,8 @@ Use `vez COMMAND ARGUMENT [OPTIONS]`. Commands that need a file take one path. `
 | `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--render-issues`, `--pdf-standard`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | Compile and report diagnostics without keeping a PDF. | `vez check report.typ --json` |
 | `render` | `PDF` | `--pages`, `--dpi`, `--crop`, `--output`, `--json` | Save selected pages as PNG images using the bundled PDF worker. | `vez render draft.pdf --pages 1,3-5 -o images` |
 | `inspect` | `PDF` | `--layout`, `--json` | Read page count and bookmarks from a PDF. | `vez inspect draft.pdf --layout` |
-| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--json` | Check which BibTeX and Hayagriva YAML entries appear in citations. | `vez refs report.typ --unused` |
+| `fix` | `SOURCE` | `--root`, `--bib`, `--dry-run`, `--apply`, `--only`, `--expect-sha256`, `--json` | Review DOI formatting and optionally update one bibliography. | `vez fix report.typ --dry-run --json` |
+| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--verify`, `--retractions`, `--suggest-fixes`, `--offline-cache`, `--json` | Check which BibTeX and Hayagriva YAML entries appear in citations. | `vez refs report.typ --unused` |
 | `evidence` | `SOURCE` | `--root`, `--key`, `--query`, `--pdf`, `--json` | Search a local reference PDF or verify recorded excerpts. Requires the bundled PDF worker. | `vez evidence report.typ --key survey --query "control group" --json` |
 | `outline` | `SOURCE` | `--root`, `--json` | List headings with source files, lines and levels. | `vez outline report.typ` |
 | `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | Count pages, characters and words in the typeset document. | `vez stats report.typ --json` |
@@ -66,6 +67,14 @@ Separate each value from its option with a space. For entries marked `…`, repe
 | `--query` | — | `TEXT` | Verify recorded excerpts | Search the text layer of the reference PDF and return locations on up to 32 pages. |
 | `--pdf` | — | `FILE` | Recorded PDF or bibliography attachment | Specify a reference PDF relative to the project root. |
 | `--unused` | — | — | All entries | Show entries with no recognized citation. |
+| `--verify` | — | — | Off | Look up bibliographic identifiers or a title, first author surname and year online. |
+| `--retractions` | — | — | Off | Cross-check DOI retractions with OpenAlex. |
+| `--suggest-fixes` | — | — | Off | Show proposed field changes for review without writing. |
+| `--offline-cache` | — | — | Off | Use the local verification cache only. Make no requests. |
+| `--dry-run` | — | — | On | Show a unified diff without writing. |
+| `--apply` | — | — | Off | Recheck and atomically replace one bibliography. |
+| `--only` | — | `CODES` | All | Select edit codes separated by commas. |
+| `--expect-sha256` | — | `HASH` | None | Require the reviewed SHA-256 on apply. |
 | `--context` | — | — | Omit | Include each citation location, heading path, sentence and nearby source text. |
 | `--duplicates` | — | — | All entries | Group duplicate keys and entries matching by identifier or title, year and first author. |
 | `--profile` | — | `NAME_OR_PATH` | None | Use a submission profile name or project-relative JSON path. |
@@ -104,6 +113,17 @@ vez check report.typ --layout --compare before.json --json > after.json
 Exit `0` means completed, `1` indicates findings, `2` a usage or execution failure, and `3` incomplete coverage. Inspect `coverage` and `findings` even when `ok` is true. Authors decide whether sources support a claim. Both `@local` and `@preview` use installed versions. Missing packages produce `VEZ_PACKAGE_UNAVAILABLE`.
 
 `open`, `preview`, `inspect`, `refs`, `outline` and `stats` return the requested operation, PDF information, bibliography, headings or typeset counts in `result`. `compile` replaces a PDF only after a successful check and a final verification of input files.
+
+<a id="verification"></a>
+### Verify or edit bibliography files
+
+`refs --verify` and `fix` select a single `.bib`, `.yaml` or `.yml` file next to the source. If multiple files qualify, select one with `--bib`. Neither command reads the manuscript or attached PDFs. Source filters such as `--context`, `--unused` and `--duplicates` belong to ordinary `refs`.
+
+`vez refs report.typ --bib refs.bib --verify --retractions --suggest-fixes --json` contacts the relevant services among Crossref, OpenAlex, PubMed and arXiv. Requests use a DOI, PMID or arXiv ID. Only entries without an identifier can send the normalized title, first author's surname and year. The timeout is 10 seconds per entry and 60 seconds overall. Online requests need curl in the Windows system directory or `/usr/bin/curl` on macOS and Linux.
+
+Read `entries[].status` for `verified`, `mismatch`, `preprint_published`, `retracted`, `not_found` or `network_error`. A missing record alone cannot establish fabrication. Check `reason` if `complete` is false. Add `--offline-cache` to read only `.vez/cache/refs-verify.json`. The cache separates requests with and without `--retractions`. Read `checkedAtUnix` for the original lookup date. Missing records give `cache_miss`. Caches and diffs can contain bibliography details.
+
+`vez fix report.typ --bib refs.bib --json` returns `result.diff` and the original `result.sha256`. `VEZ_DOI_URL` strips resolver URLs from DOI fields and `VEZ_DOI_LINK` upgrades old URL fields to `https://doi.org/` links. Both preserve identifier case and require a literal value. Manuscript quantities and online suggestions stay unchanged. After reviewing the diff, add `--apply --expect-sha256 HASH` to the same command with the reviewed hash. See the [agent workflow](skills/vez-manuscript/SKILL.md).
 
 <a id="submission"></a>
 ### References and submission rules

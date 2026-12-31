@@ -49,7 +49,8 @@ function Test-ResearchPaper {
         Start-Sleep -Milliseconds 350
         $app.Key(115)
         Wait-PreviewControl 'saved research block with data and SVG' {
-            $text=[IO.File]::ReadAllText($paper)
+            $text=Read-PreviewFixture $paper
+            if($null -eq $text){return $false}
             $text.Contains('//|2,4') -and $text.Contains('// vez-end') -and !$text.Contains('Old result') -and $text -match 'figure-[a-f0-9]{20}\.svg'
         } | Out-Null
         $files=@(Get-ChildItem -LiteralPath "$test\paper" -Recurse -Filter '*.svg')
@@ -59,7 +60,8 @@ function Test-ResearchPaper {
         foreach($row in '^Structure$','^Use selection$','^Monochrome$','^Insert editable Typst$'){Invoke-ToolRow $row}
         $app.Key(115)
         Wait-PreviewControl 'saved structure and import' {
-            $text=[IO.File]::ReadAllText($paper)
+            $text=Read-PreviewFixture $paper
+            if($null -eq $text){return $false}
             $text.Contains('#import') -and $text.Contains('typed-smiles') -and $text.Contains('#smiles("CCO")') -and !$text.Contains($initial)
         } | Out-Null
         # Undo the expression and its import in one transaction.
@@ -68,7 +70,7 @@ function Test-ResearchPaper {
     $app.Key(116)
     Start-Sleep -Milliseconds 250
     $app.Key(115)
-    Wait-PreviewControl 'undo in one transaction' {[IO.File]::ReadAllText($paper).TrimEnd() -ceq $initial} | Out-Null
+    Wait-PreviewControl 'undo in one transaction' {([string](Read-PreviewFixture $paper)).TrimEnd() -ceq $initial} | Out-Null
     if(!$calculation){
         $app.Key(114)
         $app.Key(117)
@@ -83,7 +85,8 @@ function Test-ResearchPaper {
         Invoke-ToolRow '^Insert editable Typst$'
         $app.Key(115)
         Wait-PreviewControl 'reopened structure replaced at the caret' {
-            $text=[IO.File]::ReadAllText($paper)
+            $text=Read-PreviewFixture $paper
+            if($null -eq $text){return $false}
             $text.Contains('#mol-formula("CCO")') -and !$text.Contains('#smiles(')
         } | Out-Null
     }

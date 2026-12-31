@@ -34,7 +34,8 @@ vez --help
 | `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--render-issues`, `--pdf-standard`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
 | `render` | `PDF` | `--pages`, `--dpi`, `--crop`, `--output`, `--json` | 指定したページを PNG に書き出す。同梱の PDF ワーカーが必要。 | `vez render draft.pdf --pages 1,3-5 -o images` |
 | `inspect` | `PDF` | `--layout`, `--json` | PDF のページ数としおりを読み取る。 | `vez inspect draft.pdf --layout` |
-| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--json` | BibTeX・Hayagriva YAML の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
+| `fix` | `SOURCE` | `--root`, `--bib`, `--dry-run`, `--apply`, `--only`, `--expect-sha256`, `--json` | DOI の表記を確認し、明示した場合だけ書誌を更新する。 | `vez fix report.typ --dry-run --json` |
+| `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--verify`, `--retractions`, `--suggest-fixes`, `--offline-cache`, `--json` | BibTeX・Hayagriva YAML の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
 | `evidence` | `SOURCE` | `--root`, `--key`, `--query`, `--pdf`, `--json` | ローカルの原典 PDF を検索し、記録した抜粋を照合する。同梱の PDF ワーカーが必要。 | `vez evidence report.typ --key survey --query "control group" --json` |
 | `outline` | `SOURCE` | `--root`, `--json` | 見出しをファイル名、行番号、階層とともに列挙する。 | `vez outline report.typ` |
 | `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版結果からページ数、文字数、単語数を求める。 | `vez stats report.typ --json` |
@@ -66,6 +67,14 @@ vez --help
 | `--query` | — | `TEXT` | 登録済みの抜粋を照合 | 原典 PDF の文字層を検索し、一致位置を最大32ページ分返す。 |
 | `--pdf` | — | `FILE` | 登録済みの PDF または文献に添付した PDF | プロジェクト内の相対パスで原典 PDF を指定する。 |
 | `--unused` | — | — | 全件 | 引用が見つからなかった文献だけを表示。 |
+| `--verify` | — | — | 照合しない | 書誌の識別子、またはタイトルと第一著者姓と年を外部サービスで照合する。 |
+| `--retractions` | — | — | 省略 | DOI の撤回情報を OpenAlex でも照合する。 |
+| `--suggest-fixes` | — | — | 省略 | 確認用の変更候補を表示する。書き込みは行わない。 |
+| `--offline-cache` | — | — | 省略 | 照合済みのキャッシュだけを使う。通信しない。 |
+| `--dry-run` | — | — | 有効 | ファイルを変更せずに統合差分を表示する。 |
+| `--apply` | — | — | 無効 | 書誌を再検査して 1 ファイルを一括置換する。 |
+| `--only` | — | `CODES` | 全種類 | 適用する修正コードをカンマで区切る。 |
+| `--expect-sha256` | — | `HASH` | 省略 | 適用時に確認済みの SHA-256 との一致を要求する。 |
 | `--context` | — | — | 省略 | 各文献の引用位置、見出しの階層、引用を含む文と前後の原稿を含める。 |
 | `--duplicates` | — | — | 全件 | キーの重複と、識別子または題名・年・筆頭著者が一致する文献をまとめる。 |
 | `--profile` | — | `NAME_OR_PATH` | なし | 投稿規定名またはプロジェクト内の JSON の相対パス。 |
@@ -104,6 +113,17 @@ vez check report.typ --layout --compare before.json --json > after.json
 終了コード `0` は検査完了、`1` はエラー検出、`2` は引数・実行環境の問題、`3` は検査範囲の不足です。`ok` だけで論文の正しさは判断できません。`coverage` と `findings` を読み、原典と主張の対応は著者が判断します。`@local` と `@preview` は取得済みの版を使用し、見つからない場合は `VEZ_PACKAGE_UNAVAILABLE` が出ます。
 
 `open`、`preview`、`inspect`、`refs`、`outline`、`stats` は `result` にそれぞれ依頼内容、PDF 情報、文献、見出し、組版統計を返します。`compile` は検査と入力ファイルの再照合が成功してから PDF を置き換えます。
+
+<a id="verification"></a>
+### 書誌だけを照合・修正する
+
+`refs --verify` と `fix` は、指定した原稿と同じフォルダーにある唯一の `.bib`、`.yaml`、`.yml` を選びます。候補が複数ある場合は `--bib` を指定します。原稿本文と添付 PDF は読みません。`--context`、`--unused`、`--duplicates` は通常の `refs` で使います。
+
+`vez refs report.typ --bib refs.bib --verify --retractions --suggest-fixes --json` は、OS の curl で Crossref、OpenAlex、PubMed、arXiv の該当サービスに問い合わせます。送る書誌項目は DOI、PMID、arXiv ID のいずれかです。識別子がない場合のみ正規化したタイトル、第一著者姓、年を送ります。通信は 1 件 10 秒、全体 60 秒までです。Windows はシステムディレクトリ、macOS と Linux は `/usr/bin/curl` を使います。
+
+`entries[].status` は `verified`、`mismatch`、`preprint_published`、`retracted`、`not_found`、`network_error` のいずれかです。`not_found` だけで架空の文献と断定できません。`complete: false` なら `reason` を調べます。`--offline-cache` を加えると `.vez/cache/refs-verify.json` だけを参照します。`--retractions` の有無でキャッシュを分けます。記録時点は `checkedAtUnix`、未取得は `cache_miss` です。キャッシュと差分には書誌情報が含まれます。
+
+`vez fix report.typ --bib refs.bib --json` は `result.diff` と元ファイルの `result.sha256` を返します。`VEZ_DOI_URL` は DOI 欄の URL を識別子に、`VEZ_DOI_LINK` は URL 欄の旧リンクを `https://doi.org/` 形式に直します。大文字と小文字は保持します。対象は直接記述した値だけです。外部サービスの提案や本文の数値は適用しません。差分を確認した後でのみ、同じ引数に `--apply --expect-sha256 HASH` を追加してください。`HASH` は先ほどのハッシュに置き換えます。[執筆エージェント向けの手順](skills/vez-manuscript/SKILL.md)も参照してください。
 
 <a id="submission"></a>
 ### 文献と投稿規定

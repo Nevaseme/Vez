@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 #[path = "paper_bibtex.rs"]
-mod bibtex;
+pub(crate) mod bibtex;
 #[path = "paper_hayagriva.rs"]
 mod hayagriva;
 
@@ -99,6 +99,17 @@ pub fn doi(text: &str) -> Option<String> {
 }
 
 pub fn parse(path: &Path, text: &str, import: bool) -> Result<Vec<Record>> {
+    parse_with_identifiers(path, text, import, false)
+}
+
+// Verification must distinguish missing identifiers from malformed ones before
+// report normalization. Only a truly absent identifier permits a title query.
+pub(super) fn parse_with_identifiers(
+    path: &Path,
+    text: &str,
+    import: bool,
+    keep_raw: bool,
+) -> Result<Vec<Record>> {
     ensure!(
         supported(path),
         "Expected a .bib, .yaml or .yml bibliography."
@@ -131,6 +142,15 @@ pub fn parse(path: &Path, text: &str, import: bool) -> Result<Vec<Record>> {
         e.line = line;
         e.column = column;
         cursor = e.start;
+        if keep_raw {
+            e.pmid = e
+                .pmid
+                .strip_prefix("PMID:")
+                .unwrap_or(&e.pmid)
+                .trim()
+                .to_owned();
+            continue;
+        }
         e.doi = doi(&e.doi).unwrap_or_default();
         e.pmid = e.pmid.trim_start_matches("PMID:").trim().to_owned();
         if !e.pmid.bytes().all(|b| b.is_ascii_digit()) {

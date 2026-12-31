@@ -16,7 +16,7 @@ def suites(paths):
             "src/compiler.rs", "src/research_inputs.rs", "builder/cli_notices.py", "builder/package_cli.py",
             "licenses/typst-zed-LICENSE.txt", "licenses/tinymist-LICENSE.txt",
             "licenses/roman-numerals-rs-LICENSE.txt", "docs/commands.ja.md", "docs/commands.md",
-            "tests/paper_bench.py", "LICENSE",
+            "tests/paper_bench.py", "docs/skills/vez-manuscript/SKILL.md", "LICENSE",
         }:
             selected.add("standalone")
             if not path.startswith("src/"):

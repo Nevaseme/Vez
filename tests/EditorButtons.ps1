@@ -126,14 +126,14 @@ function Test-NativeWriting {
     Invoke-EditorButton '^Replace selection$'
     $app.Key(116)
     Wait-PreviewControl 'saved formula' {
-        [IO.File]::ReadAllText($paper).TrimEnd() -eq '$frac(a, b)$'
+        ([string](Read-PreviewFixture $paper)).TrimEnd() -eq '$frac(a, b)$'
     } | Out-Null
     Start-Sleep -Milliseconds 350
     $app.Key(117)
     Start-Sleep -Milliseconds 250
     $app.Key(116)
     Wait-PreviewControl 'undo formula in one transaction' {
-        [IO.File]::ReadAllText($paper).TrimEnd() -eq '\frac{a}{b}'
+        ([string](Read-PreviewFixture $paper)).TrimEnd() -eq '\frac{a}{b}'
     } | Out-Null
     $app.Key(114)
     $app.Key(118)

@@ -6,7 +6,7 @@
 
 [Portable Rust tests](https://github.com/Nevaseme/Vez/actions/workflows/portable.yml) の `vez-cli-OS-CPU` には、検証に成功した環境のバイナリ、対応ソースと測定結果が入ります。エディタの正式な配布状況とは別に確認してください。
 
-1. OS と CPU に合う `vez-cli-0.4.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
+1. OS と CPU に合う `vez-cli-0.5.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
 2. 展開先で `./vez --version` を試します。原稿フォルダーで `/path/to/vez check main.typ --root . --json` のように実行します。PowerShell では `& '…\vez.exe' check main.typ --root . --json` を使えます。
 3. 削除するときは展開したフォルダーを削除します。原稿や出力先の PDF は別のフォルダーに保存しておいてください。
 
@@ -14,6 +14,7 @@
 
 | コマンド | 動作 | 必要な環境 |
 | --- | --- | --- |
+| `refs --verify`、`fix` | 書誌だけを対象にした[明示的な外部照合と DOI 表記の修正](../docs/commands.ja.md#verification)。オンライン照合はシステムの curl が必要。`--offline-cache` で通信を停止 | 独立 CLI |
 | `outline`、`refs` | 見出しと BibTeX の使用状況。動的な引用などで判断できないキーは `used: null` として `--unused` から除外 | 独立 CLI |
 | `check`、`compile` | 原稿の検査、PDF 作成 | 独立 CLI と Tinymist。`check --source-only` は組版不要 |
 | `inspect`、`render`、`stats`、`check --layout` | PDF のしおり、ページ数、文字数・語数、レイアウト候補を取得し、指定ページを PNG に書き出す | デスクトップ版の PDF ワーカーと PDFium。`stats` と `check` は Tinymist も使用 |
