@@ -12,7 +12,7 @@
 | Linux | `Vez-linux-x86_64.tar.gz` | `Vez/bin/vez` | `$XDG_DATA_HOME/vez` と `$XDG_CONFIG_HOME/vez`。未指定時は `~/.local/share/vez` と `~/.config/vez` |
 
 1. macOS では `shasum -a 256 -c Vez-macos-arm64.dmg.sha256` などで対象ファイルを照合します。CI のアドホック署名はビルド試験専用です。Developer ID 署名・公証が済むまではビルド環境で確認し、OS の保護は解除しないでください。
-2. Linux では `sha256sum -c Vez-linux-x86_64.tar.gz.sha256` で照合してから展開します。`Vez/bin/zed` で起動できます。メニューに登録する場合は置き場所を決めた後で `./Vez/register-desktop.sh` を一般ユーザーで実行します。移動した場合は再登録してください。登録の解除はデータ領域の `applications/io.github.Nevaseme.Vez.desktop` の内容と所有者を確認してから、Vez が作成した項目だけを削除します。
+2. Linux では `sha256sum -c Vez-linux-x86_64.tar.gz.sha256` で照合してから展開します。`Vez/bin/zed` で起動できます。メニューに登録する場合は置き場所を決めた後で `./Vez/register-desktop.sh` を一般ユーザーで実行します。移動した場合は再登録してください。登録を解除する場合は、アプリを削除する前に同じ場所で `./Vez/register-desktop.sh --uninstall` を実行します。この操作では利用者の設定や原稿を保持します。別の配置先を指す項目、編集済みの項目、シンボリックリンクの削除は拒否します。
 3. 上表の CLI で `capabilities --json` を実行し、desktop、pdf、tinymist が有効なことを確認します。初回のエディタ起動で設定・キー割り当て・Typst 拡張をユーザー領域に用意します。既存設定は保持します。日本語のパスを含む原稿で `open` と `preview` を試し、実機で日本語入力、保存前のプレビュー、PDF 出力、通常の Zed との同時起動を確認します。
 4. 更新確認は GitHub Releases の保護済み正式版を参照します。対象 OS・CPU の新しい版が公開され、ダウンロードを選ぶと、サイズと SHA-256 の確認後にダウンロードフォルダーへ保存します。同名ファイルは上書きしません。終了後に手動でアプリを入れ替えます。Windows では管理プログラムが更新と復元を担当します。
 

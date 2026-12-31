@@ -114,6 +114,70 @@ class DesktopTrial(unittest.TestCase):
                     self.assertEqual(product, "Vez-linux-x86_64")
                     self.assertTrue((root / "register-desktop.sh").is_file())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop registration")
+    def test_registration_preserves_other_launchers_and_settings(self):
+        target = ("Linux", "x86_64")
+        files, build = self.prepare(target, "libpdfium.so")
+        root = self.root / "試験 50% (Vez)"
+        other = self.root / "Vez updated"
+        for bundle in (root, other):
+            desktop.stage(bundle, target, desktop.layout(target, files, build, b"notices"))
+        home = self.root / "test home"
+        data = home / "data"
+        folder = data / "applications"
+        entry = folder / (desktop.BUNDLE_ID + ".desktop")
+
+        def run(*args, bundle=root, ok=True, xdg=data):
+            result = subprocess.run([bundle / "register-desktop.sh", *args],
+                                    cwd=self.root, timeout=10, capture_output=True,
+                                    env={"PATH": "/usr/bin:/bin", "HOME": str(home),
+                                         "XDG_DATA_HOME": str(xdg)})
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+        run("--uninstall")
+        run("--invalid", ok=False)
+        run("--install", "--uninstall", ok=False)
+        run("--install", xdg="relative", ok=False)
+        self.assertFalse(home.exists())
+        default_entry = home / ".local/share/applications" / entry.name
+        run("--install", xdg="")
+        self.assertTrue(default_entry.exists())
+        run("--uninstall", xdg="")
+        self.assertFalse(default_entry.exists())
+        run()
+        original = entry.read_text(encoding="utf-8")
+        self.assertIn('Exec="' + str(root).replace("%", "%%") + '/bin/zed" %F\n', original)
+        self.assertIn("Icon=" + str(root / "share/vez/vez.png") + "\n", original)
+        run("--install")
+        self.assertEqual(entry.read_text(encoding="utf-8"), original)
+        run("--install", bundle=other)
+        updated = entry.read_bytes()
+        self.assertNotEqual(updated, original.encode())
+        run("--uninstall", ok=False)
+        self.assertEqual(entry.read_bytes(), updated)
+        run("--uninstall", bundle=other)
+        run("--uninstall", bundle=other)
+        self.assertFalse(entry.exists())
+        for text in ("unrelated\n", original + "Name[ja]=原稿\n"):
+            entry.write_text(text, encoding="utf-8")
+            for action in ("--install", "--uninstall"):
+                run(action, ok=False)
+                self.assertEqual(entry.read_text(encoding="utf-8"), text)
+        entry.unlink()
+        foreign = home / "other.desktop"
+        foreign.write_text(original, encoding="utf-8")
+        entry.symlink_to(foreign)
+        for action in ("--install", "--uninstall"):
+            run(action, ok=False)
+            self.assertTrue(entry.is_symlink())
+            self.assertEqual(foreign.read_text(encoding="utf-8"), original)
+        self.assertEqual(list(folder.iterdir()), [entry])
+        entry.unlink()
+        folder.rmdir()
+        folder.symlink_to(home, target_is_directory=True)
+        run("--install", ok=False)
+        self.assertFalse(entry.exists())
+
     def test_desktop_package_rejects_path_traversal(self):
         target = ("Linux", "x86_64")
         with self.assertRaisesRegex(ValueError, "Invalid desktop"):

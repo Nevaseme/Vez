@@ -147,8 +147,12 @@ def smoke(root, work, target):
         if not mac:
             run(root / "register-desktop.sh", "--install")
             entry = home / "data/applications" / (BUNDLE_ID + ".desktop")
-            if ('Exec="' + str(binary / "zed") + '" %F') not in entry.read_text(encoding="utf-8"):
+            escaped = str(binary / "zed").replace("%", "%%")
+            if f'Exec="{escaped}" %F' not in entry.read_text(encoding="utf-8").splitlines():
                 raise ValueError("Invalid desktop entry")
+            run(root / "register-desktop.sh", "--uninstall")
+            if entry.exists() or not settings.is_file():
+                raise ValueError("Desktop unregistration must preserve the profile")
     finally:
         for path in dirs:
             path.chmod(0o755)
