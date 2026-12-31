@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Resolve literal project dependencies once, in source order. The compiler
+//! sees a private snapshot, including dirty buffers, never a mixture of editions.
+use super::{paper_scan, preview_root};
+use anyhow::{Context as _, Result, ensure};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+};
+
+const TEXT: usize = 32 << 20;
+const ASSETS: usize = 512 << 20;
+const MAX_ITEMS: usize = 50_000;
+pub type Buffers = BTreeMap<PathBuf, String>;
+
+pub fn name(root: &Path, path: &Path) -> Result<String> {
+    let part = path.strip_prefix(root).context("Outside the project")?;
+    ensure!(
+        !part.as_os_str().is_empty()
+            && part.components().all(|p| matches!(p, Component::Normal(_))),
+        "Invalid project path"
+    );
+    let value = part.to_str().context("Non-Unicode project path")?;
+    ensure!(
+        !value.contains(':') && !value.chars().any(char::is_control),
+        "Invalid file name"
+    );
+    #[cfg(unix)]
+    ensure!(!value.contains('\\'), "Ambiguous project path");
+    Ok(value.replace('\\', "/"))
+}
+
+pub(super) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = File::open(path)?;
+    ensure!(file.metadata()?.is_file(), "Expected an ordinary file");
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= limit, "Manuscript exceeds inspection limit");
+    Ok(bytes)
+}
+
+pub fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+// Stream large assets directly to the snapshot. Even a source-only inspection
+// must notice changes to a referenced image or data file.
+pub(super) fn transfer(
+    mut input: impl Read,
+    mut output: impl Write,
+    budget: &mut usize,
+) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 16384];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        *budget = budget
+            .checked_sub(n)
+            .context("Project assets exceed 512 MiB")?;
+        hash.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
+    }
+    Ok(format!("{hash:x}", hash = hash.finalize()))
+}
+
+#[derive(Default)]
+pub struct Project {
+    pub files: BTreeMap<String, Value>,
+    pub headings: Vec<Value>,
+    pub citations: Vec<Value>,
+    pub labels: Vec<Value>,
+    pub references: Vec<Value>,
+    pub unresolved: Vec<Value>,
+    pub packages: BTreeSet<String>,
+    pub diagnostics: Vec<Value>,
+    pub incomplete: bool,
+    scanned: BTreeSet<String>,
+    text: usize,
+    assets: usize,
+    items: usize,
+}
+
+struct Snapshot<'a> {
+    root: &'a Path,
+    dirty: &'a Buffers,
+    output: Option<&'a Path>,
+}
+
+impl Project {
+    pub fn read(root: &Path, main: &Path, dirty: &Buffers, output: Option<&Path>) -> Result<Self> {
+        let mut project = Self::default();
+        let input = Snapshot {
+            root,
+            dirty,
+            output,
+        };
+        project.source(&input, main, 0)?;
+        let labels: BTreeSet<_> = project
+            .labels
+            .iter()
+            .map(|l| &l["value"])
+            .filter_map(Value::as_str)
+            .collect();
+        // An @reference can name a local figure or a bibliographic entry. Mark
+        // ambiguous references explicitly; only #cite is known unconditionally.
+        project.citations.retain(|entry| {
+            let local = entry["kind"] == "ref"
+                && entry["value"]
+                    .as_str()
+                    .is_some_and(|key| labels.contains(key));
+            if local {
+                project.references.push(entry.clone());
+            }
+            !local
+        });
+        Ok(project)
+    }
+
+    fn source(&mut self, input: &Snapshot<'_>, path: &Path, depth: usize) -> Result<()> {
+        let file = name(input.root, path)?;
+        if !self.scanned.insert(file.clone()) {
+            return Ok(());
+        }
+        ensure!(
+            depth < 64 && self.files.len() < 1500,
+            "Too many included sources"
+        );
+        let edit = input.dirty.get(path);
+        let raw = if let Some(text) = edit {
+            ensure!(text.len() <= TEXT - self.text, "Manuscript exceeds 32 MiB");
+            text.as_bytes().to_vec()
+        } else {
+            ensure!(
+                preview_root::plain(input.root, path) && path.is_file(),
+                "Unsafe source: {file}"
+            );
+            read_file(path, TEXT - self.text)?
+        };
+        self.text += raw.len();
+        let sha = digest(&raw);
+        if let Some(previous) = self.files.get(&file) {
+            ensure!(
+                previous["sha256"] == sha,
+                "File changed while building the snapshot: {file}"
+            );
+        } else if let Some(mut out) = input.create(&file)? {
+            out.write_all(&raw)?;
+        }
+        self.files.insert(
+            file.clone(),
+            json!({"kind":"source","sha256":sha,"dirty":edit.is_some()}),
+        );
+        let text = std::str::from_utf8(&raw).context("Expected a UTF-8 source")?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut row = 1usize;
+        let mut col = 1usize;
+        let mut cursor = 0usize;
+        let mut items = paper_scan::scan(text);
+        items.sort_by_key(|v| v.start);
+        self.items += items.len();
+        ensure!(self.items <= MAX_ITEMS, "Too many manuscript items");
+        for item in items {
+            // Scan each byte at most once, including on long single-line drafts.
+            for c in text[cursor..item.start].chars() {
+                if c == '\n' {
+                    row += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+            }
+            cursor = item.start;
+            let mut entry = json!({"path":file,"line":row,"column":col,"start":item.start,"end":item.end,
+                                   "kind":item.kind,"value":item.value});
+            match item.kind {
+                "heading" => {
+                    entry["level"] = json!(item.level);
+                    self.headings.push(entry);
+                }
+                "label" => self.labels.push(entry),
+                "cite" | "ref" => self.citations.push(entry),
+                "package" => {
+                    self.packages.insert(item.value);
+                    self.incomplete = true;
+                    self.unresolved.push(entry);
+                }
+                "unresolved" => {
+                    self.incomplete |= item.value != "cite";
+                    self.unresolved.push(entry);
+                }
+                "include" | "import" | "asset" | "bibliography" => {
+                    let Some(dep) =
+                        preview_root::target(input.root, path.parent().unwrap(), &item.value)
+                            .filter(|p| p != input.root)
+                    else {
+                        self.incomplete = true;
+                        self.unresolved.push(entry);
+                        continue;
+                    };
+                    let rel = name(input.root, &dep)?;
+                    let edit = input.dirty.get(&dep);
+                    ensure!(
+                        self.files.len() < 1500 || self.files.contains_key(&rel),
+                        "Too many dependencies"
+                    );
+                    if edit.is_none() && !dep.try_exists()? {
+                        self.files.insert(
+                            rel.clone(),
+                            json!({"kind":"missing","sha256":null,"dirty":false}),
+                        );
+                        entry["origin"] = json!("vez");
+                        entry["code"] = json!("VEZ_MISSING_DEPENDENCY");
+                        entry["severity"] = json!("error");
+                        entry["message"] = json!(format!("Missing project file: {rel}"));
+                        self.diagnostics.push(entry);
+                        continue;
+                    }
+                    if edit.is_none() && (!preview_root::plain(input.root, &dep) || !dep.is_file())
+                    {
+                        self.incomplete = true;
+                        self.unresolved.push(entry);
+                        continue;
+                    }
+                    if matches!(item.kind, "include" | "import") {
+                        self.source(input, &dep, depth + 1)?;
+                    } else if !self.files.contains_key(&rel) {
+                        let output = input.create(&rel)?;
+                        let mut remaining = ASSETS - self.assets;
+                        let mut sink = std::io::sink();
+                        let mut output = output;
+                        let writer: &mut dyn Write = match &mut output {
+                            None => &mut sink,
+                            Some(file) => file,
+                        };
+                        let hash = match edit {
+                            Some(text) => transfer(text.as_bytes(), writer, &mut remaining)?,
+                            None => transfer(File::open(&dep)?, writer, &mut remaining)?,
+                        };
+                        self.assets = ASSETS - remaining;
+                        self.files.insert(
+                            rel,
+                            json!({"kind":item.kind,"sha256":hash,"dirty":edit.is_some()}),
+                        );
+                    }
+                }
+                _ => anyhow::bail!("Unsupported scanner item"),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Snapshot<'_> {
+    fn create(&self, relative: &str) -> Result<Option<File>> {
+        let Some(dir) = self.output else {
+            return Ok(None);
+        };
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().unwrap())?;
+        Ok(Some(File::create_new(path)?))
+    }
+}
+
+pub fn revalidate(root: &Path, report: &Value) -> Result<()> {
+    let files = report["files"]
+        .as_object()
+        .context("No dependencies in report")?;
+    ensure!(
+        !files.is_empty() && files.len() <= 1500,
+        "Invalid dependency list"
+    );
+    let manifest =
+        super::paper_links::manifest(root, report["main"].as_str().context("Missing main file")?);
+    if !files.contains_key(&name(root, &manifest)?) {
+        ensure!(
+            !manifest.try_exists()?,
+            "Evidence links added since inspection"
+        );
+    }
+    let settings = &report["conditions"];
+    ensure!(
+        settings["fontDigests"] == super::paper_fonts::fingerprint(root, &settings["fonts"])?,
+        "Font files changed since inspection"
+    );
+    let mut remaining = TEXT + ASSETS;
+    for (key, entry) in files {
+        if entry["dirty"] == true {
+            continue;
+        } // Owner checks buffer versions.
+        let path = root.join(key);
+        ensure!(key == &name(root, &path)?, "Unsafe dependency");
+        if entry["kind"] == "missing" {
+            ensure!(!path.try_exists()?, "File added since inspection: {key}");
+        } else {
+            ensure!(
+                preview_root::plain(root, &path) && path.is_file(),
+                "File unavailable: {key}"
+            );
+            let hash = transfer(File::open(path)?, std::io::sink(), &mut remaining)?;
+            ensure!(
+                entry["sha256"] == hash,
+                "File changed since inspection: {key}"
+            );
+        }
+    }
+    Ok(())
+}

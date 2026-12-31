@@ -33,6 +33,22 @@ mod live_preview;
 mod figures;
 #[path = "manuscript.rs"]
 mod manuscript;
+#[path = "paper_links.rs"]
+mod paper_links;
+#[path = "paper_compare.rs"]
+mod paper_compare;
+#[path = "paper_evidence.rs"]
+mod paper_evidence;
+#[path = "paper.rs"]
+mod paper;
+#[path = "paper_scan.rs"]
+mod paper_scan;
+#[path = "paper_compile.rs"]
+mod paper_compile;
+#[path = "paper_fonts.rs"]
+mod paper_fonts;
+#[path = "paper_project.rs"]
+mod paper_project;
 #[path = "preview_root.rs"]
 mod preview_root;
 #[path = "compile_report.rs"]
@@ -41,6 +57,8 @@ mod compile_report;
 mod document_report;
 #[path = "report_ui.rs"]
 mod report_ui;
+#[path = "paper_ui.rs"]
+mod paper_ui;
 #[path = "tool_layout.rs"]
 mod tool_layout;
 #[path = "preview_platform.rs"]
@@ -154,6 +172,12 @@ actions!(
 actions!(
     vez,
     [
+        /// Inspect the active Typst manuscript, including unsaved chapters.
+        CheckManuscript,
+        /// Compare a CLI report with the active Typst manuscript before opening it.
+        OpenManuscriptReport,
+        /// Recheck the active manuscript and show changes since an earlier CLI report.
+        CompareManuscriptReport,
         OpenUserGuide,
         OpenFeatureGuide,
         OpenActionReference,
@@ -252,6 +276,15 @@ pub fn init(cx: &mut App) {
         workspace
             .status_bar()
             .update(_cx, |bar, cx| bar.add_left_item(status, window, cx));
+        workspace.register_action(|ws, _: &CheckManuscript, win, cx| {
+            paper_ui::run(ws, paper_ui::Operation::Check, win, cx);
+        });
+        workspace.register_action(|ws, _: &OpenManuscriptReport, win, cx| {
+            paper_ui::run(ws, paper_ui::Operation::Open, win, cx);
+        });
+        workspace.register_action(|ws, _: &CompareManuscriptReport, win, cx| {
+            paper_ui::run(ws, paper_ui::Operation::Compare, win, cx);
+        });
         workspace.register_action(|ws, _: &OpenPreviewToTheSide, window, cx| {
             if let Some(editor) = ws
                 .item_for_action(window, cx)

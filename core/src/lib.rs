@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The editor and this crate compile exactly the same manuscript checks.
+#[path = "../../src/compiler.rs"]
+mod compiler;
+#[path = "../../src/paper_table.rs"]
+mod figures;
+#[path = "../../src/paper.rs"]
+mod paper;
+#[path = "../../src/paper_compare.rs"]
+mod paper_compare;
+#[path = "../../src/paper_compile.rs"]
+mod paper_compile;
+#[path = "../../src/paper_evidence.rs"]
+mod paper_evidence;
+#[path = "../../src/paper_fonts.rs"]
+mod paper_fonts;
+#[path = "../../src/paper_links.rs"]
+mod paper_links;
+#[path = "../../src/paper_project.rs"]
+mod paper_project;
+#[path = "../../src/paper_scan.rs"]
+mod paper_scan;
+#[path = "../../src/paper_paths.rs"]
+mod preview_root;
+
+pub use paper::{check, compare, export, revalidate, status, verify};

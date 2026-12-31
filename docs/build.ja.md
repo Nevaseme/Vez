@@ -66,3 +66,5 @@ Tinymist のバージョンと各配布ファイルの SHA-256 は [tinymist.jso
 [Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。
 
 エディタの変更、Setup、更新プログラム、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Setup と更新プログラム](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。
+
+[独立 CLI と原稿検査](../core/README.md) のテストは、`VEZ_TEST_TINYMIST` に Tinymist の絶対パスを設定して `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` を実行します。エディタで未保存原稿の検査と章への移動を試す場合は、クリック試験を `-Only Manuscript` で実行します。CLI 報告を開いて引用と測定結果を修正し、再検査する試験は `-Only Evidence -Cli <独立版の vez.exe>` です。[試験結果と未確認項目](inspection-tests.ja.md) に確認範囲と所要時間を記録しています。

@@ -1,0 +1,92 @@
+# Vez Core と独立 CLI
+
+メインの Typst 原稿を指定すると、章・引用位置・依存ファイルと組版診断を一つの報告にまとめます。Zed への接続、常駐サーバー、Python、.NET は不要です。従来の Windows 同梱版 `vez.exe` と区別するため、ここではビルドした実行ファイルを直接指定します。
+
+## 配布候補の使い方
+
+[Portable Rust tests](https://github.com/Nevaseme/Vez/actions/workflows/portable.yml) の `vez-cli-OS-CPU` には、検証に成功した環境のバイナリ、対応ソースと測定結果が入ります。エディタの正式な配布状況とは別に確認してください。
+
+1. OS と CPU に合う `vez-cli-0.1.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
+2. 展開先で `./vez --version` を試します。原稿フォルダーで `/path/to/vez check main.typ --root . --json` のように実行します。PowerShell では `& '…\vez.exe' check main.typ --root . --json` を使えます。
+3. 削除するときは展開したフォルダーを削除します。原稿や出力先の PDF は別のフォルダーに保存しておいてください。
+
+## ビルドと実行
+
+Rust 2024 対応の Cargo でリポジトリのルートからビルドします。組版には [検証に使う Tinymist](../builder/tinymist.json) を実行ファイルと同じディレクトリに置くか、`--tinymist` で指定します。Windows では実行ファイルに `.exe` が付きます。
+
+```sh
+cargo build --release --locked --manifest-path core/Cargo.toml
+core/target/release/vez check main.typ --root . --source-only
+core/target/release/vez check main.typ --root . --json > report.json
+core/target/release/vez compile main.typ --root . -o manuscript.pdf
+```
+
+- `--root` を省略するとメイン原稿の親ディレクトリを使います。Zed でフォルダーを開いた場合は、そのフォルダーを指定します。
+- `--input group=A`、`--font-path fonts`、`--ignore-system-fonts` を Zed の Tinymist 設定に合わせます。入力名ごと、フォントディレクトリごとに指定できます。相対フォントパスの起点はプロジェクトです。
+- `check` は作業用の場所だけに出力します。`--source-only` は組版を行いません。`compile` は終了コードが 0 で、原稿と依存ファイルの再照合に通った場合だけ、指定した PDF を置き換えます。原稿の依存ファイルを出力先には指定できません。
+- JSON は UTF-8 で保存します。入力変数、指定したフォントのパス、診断中の原文を含むので、共有前に内容を確認してください。
+
+## Zed から開く
+
+信頼済みプロジェクトで同じメイン原稿を開き、コマンドパレットから `vez: open manuscript report` を実行し、JSON を選びます。現在の原稿を同じ Core で再検査し、報告と一致した場合だけ一覧を表示します。報告に書かれた実行ファイルや移動先をそのまま使用することはありません。
+
+`vez: check manuscript` では未保存の章も含めて検査できます。先頭行を選ぶと条件と件数を確認でき、診断、引用、見出しから原稿へ移動できます。検査中に対象のファイルや設定を変えた場合は、もう一度検査してください。
+
+## 報告の読み方
+
+| 項目 | 内容 |
+| --- | --- |
+| `schema`、`rules`、`revision` | 形式、検査規則、対象ファイルと条件から作った版の識別子 |
+| `main`、`files`、`dirty` | プロジェクト内の相対パス、ファイルごとの SHA-256 と未保存状態 |
+| `conditions` | ルート、フォント探索条件、入力変数、パッケージ指定、Tinymist の版 |
+| `headings`、`citations`、`labels`、`references` | 静的な位置。`cite` は明示的な引用、`ref` は参照候補。既知の本文ラベルを指すものは引用から分離 |
+| `diagnostics` | 発生元、重大度、文言、取得できた位置。Vez の診断にはコード、Tinymist の診断には補足を含む原文を付ける |
+| `success`、`coverage`、`unresolved` | 組版の成否。未実行なら `null`。項目ごとに検査済み、未実行、検証不能を区別し、静的に追跡できない参照の位置を記録 |
+
+`line`、`column` は 1 始まり。列は Unicode スカラー値で数えます。`start` と `end` がある場合は、先頭の BOM を除いた UTF-8 バイト位置で終端を含みません。改行コードは元のままです。
+
+終了コード 0 は指定した検査の完了、1 はエラー検出、2 は引数や実行環境の問題、3 は検査範囲に未解決の項目がある状態です。提出可否や引用の裏付けを判定する機能は含みません。
+
+## 引用と測定値を再検査する例
+
+メイン原稿が `main.typ` の場合、隣に `main.vez.json` を置きます。原稿の値を `#box[数値]` で囲み、その直後に一意のラベルを置きます。引用は同じ行に書きます。
+
+```typst
+反応速度は #box[3] <rate> 倍 #cite(label("a/b"))
+
+測定値は #box[2] <measured>
+```
+
+文献キー `a/b` に対応する PDF を著者が確認し、該当ページの一節と比較する数値を登録します。PDF と CSV はプロジェクトのルートからの相対パスです。行と列は 1 から数え、見出し行も含みます。
+
+```json
+{
+  "schema": 1,
+  "checks": [
+    {
+      "id": "speed", "anchor": "rate", "cite": "a/b",
+      "pdf": "source.pdf", "page": 1, "quote": "Control group: 1.3 times.",
+      "value": "1.3", "sha256": ""
+    },
+    {
+      "id": "result", "anchor": "measured",
+      "csv": "measurements.csv", "row": 3, "column": 2
+    }
+  ]
+}
+```
+
+1. `vez check main.typ --source-only --json` で `files["source.pdf"].sha256` を確認します。原典を開いて抜粋と版を確かめたら、この値を上記の空欄へ入れます。空欄のままなら未確認です。
+2. `vez check main.typ --json > before.json` で保存します。Zed の `vez: open manuscript report` で開き、候補、原稿の行、原典のページや測定表のセルを確認します。
+3. 著者が原稿を修正して保存し、`vez check main.typ --compare before.json --json > after.json` を実行します。Zed では `vez: compare manuscript report` で `before.json` を選びます。過去の報告は比較専用です。移動には現在の位置を使います。
+
+`findings` の `candidate` は数値の不一致、`consistent` は登録した値との一致、`unverifiable` は検証不能です。抜粋は著者が登録した内容です。PDF の本文抽出、文意の判断、単位の換算は行いません。ラベル、資料、数値が欠けた場合や PDF が変わった場合は理由を返します。
+
+`comparison` では `resolved`（解決）、`new`（新規）、`continuing`（継続）、`recheck`（再確認）、`removed`（登録削除）、`unchanged`（変化なし）を区別します。比較用の ID は半角英数字で始め、英数字と `._:-` を使って128文字以内で付けます。登録は128件までです。数値の確認候補は組版エラーに含めません。
+
+## 検査範囲と検証
+
+- リテラルで指定したファイルをプロジェクト内で追跡します。構文から実行時の条件分岐、別名経由の呼び出し、生成された参照のすべてを解決することはできません。認識した動的なファイル参照や外部パッケージがある場合、独立検査の組版は検証不能とします。明示したフォントディレクトリではフォントファイルの内容も照合します。システム内の全フォントのバイナリ一致は保証しません。
+- 原稿は合計 32 MiB、資料は合計 512 MiB、追跡対象は 1,500 ファイルまでです。Zed で開ける報告は 16 MiB までです。
+- `VEZ_TEST_TINYMIST` に実行ファイルの絶対パスを設定し、`cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` で実エンジンを含む試験を実行します。合成原稿と原典 PDF はテスト用の一時ディレクトリに生成されます。
+- `python tests/paper_bench.py --vez core/target/release/vez --tinymist /path/to/tinymist` で 12・40 ページの検査を測定できます。

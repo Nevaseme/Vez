@@ -5,6 +5,7 @@
 param(
     [Parameter(Mandatory)][string]$Slot,
     [string[]]$Only,
+    [string]$Cli,
     [ValidateRange(900,4096)][int]$PreviewWidth=2200,
     [ValidateRange(760,4096)][int]$PreviewHeight=1050
 )
@@ -16,7 +17,13 @@ Add-Type -Path "$PSScriptRoot/PreviewDesktop.cs"
 $slotDir=(Resolve-Path -LiteralPath $Slot).Path
 $editor="$slotDir\app\Zed.exe"
 $server="$slotDir\runtime\tinymist.exe"
-foreach($path in $editor,$server,"$slotDir\app\TypstTools.exe"){
+$evidence=$Only -contains 'Evidence'
+if($evidence){. "$PSScriptRoot/Manuscript.ps1"}
+$manuscript=$evidence -or $Only -contains 'Manuscript'
+if($manuscript -and $Only.Count -ne 1){throw 'Run the manuscript fixture separately'}
+$required=@($editor,$server)
+if(!$manuscript){$required+="$slotDir\app\TypstTools.exe"}
+foreach($path in $required){
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "Missing $path"}
 }
 function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12){
@@ -154,14 +161,27 @@ Invoke-VezFixture desktop {
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
     } | ConvertTo-Json -Depth 12 | Set-Content "$cfg\settings.json" -Encoding utf8NoBOM
-    '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     $paper="$test\paper\main.typ"
-    # Edit table requires a literal table or an empty line at the caret.
-    # Put a spreadsheet-style table at the editor's initial offset.
-    $table=if(!$Only -or $Only -contains 'Tools' -or $Only -contains 'Edit table…'){
-        "#table(`n  columns: 2,`n  [#text(`"A`")], [#text(`"B`")],`n)`n`n"
-    }else{''}
-    [IO.File]::WriteAllText($paper,$table+"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
+    if($evidence){
+        $reportPath="$test\before.json"
+        New-EvidencePaper
+    }elseif($manuscript){
+        '[{"bindings":{"f6":"editor::Delete","f8":"vez::CheckManuscript"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+        # The saved source is valid. Removing just the escape in the editor
+        # makes the broken chapter reachable only in the unsaved snapshot.
+        [IO.File]::WriteAllText($paper,'\#include "chapter.typ"')
+        $chapter="$test\paper\chapter.typ"
+        [IO.File]::WriteAllText($chapter,"= Chapter`n日本語🧪 #missingVezCheck`n")
+        $chapterBefore=(Get-FileHash -LiteralPath $chapter).Hash
+    }else{
+        '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
+        # Edit table requires a literal table or an empty line at the caret.
+        # Put a spreadsheet-style table at the editor's initial offset.
+        $table=if(!$Only -or $Only -contains 'Tools' -or $Only -contains 'Edit table…'){
+            "#table(`n  columns: 2,`n  [#text(`"A`")], [#text(`"B`")],`n)`n`n"
+        }else{''}
+        [IO.File]::WriteAllText($paper,$table+"= Paper`n`nA short paragraph.`n`n#pagebreak()`n= Results`nSecond page.`n#pagebreak()`n= Notes`nFinal page.")
+    }
     $allTests=!$Only
     $settings=$allTests -or $Only -contains 'Settings'
     $preview=$allTests -or $Only -contains 'Preview'
@@ -200,6 +220,7 @@ Invoke-VezFixture desktop {
     $before=(Get-FileHash -LiteralPath $paper).Hash
     $log="$test\data\logs\Zed.log"
     $arguments='--user-data-dir "'+$test+'\data" "'+$paper+'"'
+    if($evidence){$arguments='--user-data-dir "'+$test+'\data" "'+$test+'\paper" "'+$paper+'"'}
     $app=[PreviewDesktop]::new($editor,$arguments,"$slotDir\app")
     try{
         $h=Wait-PreviewControl 'test window' { $hwnd=$app.Editor();if($hwnd -ne [IntPtr]::Zero){$hwnd} } 40
@@ -225,6 +246,21 @@ Invoke-VezFixture desktop {
         $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
         Write-Host "Preview client $($app.ClientSize() -join 'x')"
         Start-Sleep -Milliseconds 800
+        if($evidence){
+            Test-EvidencePaper
+            Test-EditorLog $log
+            return
+        }
+        if($manuscript){
+            Test-ManuscriptCheck
+            if((Get-FileHash -LiteralPath $paper).Hash -ne $before -or
+               (Get-FileHash -LiteralPath $chapter).Hash -ne $chapterBefore){
+                throw 'Checking the unsaved manuscript changed a source file'
+            }
+            Test-EditorLog $log
+            Write-Host 'PASS manuscript check on unsaved main, Unicode diagnostic and chapter navigation'
+            return
+        }
         if($allTests -or $Only -contains 'Tools'){
             # Test-only keymap. The empty chemistry form needs no packages or network.
             $app.Key(117)

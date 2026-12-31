@@ -114,6 +114,25 @@ function Wait-PreviewReady([switch]$Source) {
         }
     } 50 | Out-Null
 }
+function Test-ManuscriptCheck {
+    # Dedicated test bindings, with the source still focused before F8.
+    $app.Key(117) # F6, remove the escape before #include without saving.
+    $app.Key(119) # F8, vez::CheckManuscript
+    $summary='Compilation failed.+Diagnostics 1\b.+Citations 0\b.+Headings 1\b.+Details'
+    $diagnostic=Wait-PreviewControl 'manuscript report and chapter error' {
+        $items=@(Get-PreviewElements)
+        if(!($items | Where-Object { $_.Name -match $summary })){return}
+        # The emoji occupies one Unicode scalar but two UTF-16 code units.
+        $items | Where-Object { $_.Name -match 'Error.+chapter\.typ:2:7\b.+missingVezCheck' } |
+            Select-Object -First 1
+    } 45
+    $app.Click($diagnostic.X,$diagnostic.Y)
+    Wait-PreviewControl 'diagnostic opens chapter.typ in this editor' {
+        $app.Titles().Contains('chapter.typ') -and
+            $app.Editor('chapter.typ') -eq $h -and
+            !(Get-PreviewElements | Where-Object { $_.Name -match $summary })
+    } 20 | Out-Null
+}
 function Test-ReportPopovers {
     # Exercise the commands from the focused preview on a private desktop.
     $known=$app.EditorWindows()

@@ -66,3 +66,5 @@ To test the writing tools on macOS or Linux:
 [Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.
 
 The editor changes, Setup, update helper and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Setup and the update helper](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.
+
+Run `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` with `VEZ_TEST_TINYMIST` pointing to the compiler to verify the standalone CLI and editor report reader. Use `-Only Manuscript` in PreviewClicks.ps1 to check unsaved edits and chapter navigation. Run it with `-Only Evidence -Cli <standalone vez.exe>` to open a real CLI report, review the linked PDF and CSV, edit both claims and compare the results.

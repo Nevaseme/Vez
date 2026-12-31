@@ -1,0 +1,25 @@
+[package]
+name = "vez-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "vez"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+smol = "2"
+sha2 = "0.10"
+tempfile = "3.20"
+typst-syntax = "=0.15.1"
+
+[profile.release]
+strip = true
+
+# Match Zed's process cancellation and pipe behavior.
+[patch.crates-io]
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }

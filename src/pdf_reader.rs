@@ -153,6 +153,39 @@ impl ReadingTab {
         });
         item
     }
+    // Evidence always opens beside the manuscript in this workspace. A fresh
+    // reader learns its page count only after the first render completes.
+    pub(super) fn open_evidence(
+        ws: &mut Workspace,
+        path: PathBuf,
+        page: Option<usize>,
+        win: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Result<()> {
+        let tab = Self::open(ws, path, false, win, cx);
+        let surface = tab.read(cx).surface.clone();
+        surface.update(cx, |surface, cx| {
+            ensure!(!surface.busy, "PDF is busy");
+            if surface.stamp != PdfSurface::stamp(&surface.path) {
+                surface.command("reload", cx);
+            }
+            let Some(page) = page else { return Ok(()) };
+            surface.view.update(cx, |view, cx| {
+                if view.bar().1 == 1 {
+                    let pos = live_pages::Bookmark::decode((
+                        page.saturating_sub(1),
+                        0.,
+                        0.,
+                        view.position().zoom,
+                    ))
+                    .context("Invalid PDF page")?;
+                    view.restore(pos);
+                }
+                view.go_to_page(page, cx);
+                Ok(())
+            })
+        })
+    }
     #[cfg(unix)]
     pub(super) fn temporary<T: 'static>(
         ws: &mut Workspace,

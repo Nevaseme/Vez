@@ -23,6 +23,8 @@ CORE = ("app/Zed.exe", "app/vez-pdf.exe", "app/bin/zed.exe", "app/conpty.dll", "
         "licenses/RUST-PACKAGES.tsv", *SOURCES)
 OBSOLETE_LOADER = "app/WebView2Loader.dll"
 PREVIEW_MODULES = (
+    "paper_table.rs", "paper_links.rs", "paper_compare.rs", "paper_evidence.rs",
+    "paper.rs", "paper_project.rs", "paper_paths.rs", "paper_fonts.rs", "paper_scan.rs", "paper_compile.rs", "paper_reader.rs", "paper_ui.rs",
     "typst_preview.rs", "preview_controls.rs", "draft_recovery.rs", "typst_tools.rs", "chemistry.rs", "research.rs", "research_inputs.rs", "tool_catalog.rs", "research_selection.rs", "research_ui.rs", "writing_portable.rs", "chemical_names.tsv", "updates.rs", "update_schedule.rs", "preview_root.rs", "preview_session.rs",
     "figures.rs", "manuscript.rs", "reference_view.rs", "preview_actions.rs", "pdf_edit.rs", "pdf_source.rs", "live_pages.rs",
     "live_layout.rs", "live_hit_test.rs", "live_pages_tests.rs", "live_delta_tests.rs",

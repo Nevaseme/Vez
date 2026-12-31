@@ -51,12 +51,17 @@ source = "a & b.typ"
 chapter = work / "章 1.typ"
 pdf = work / "draft 1.pdf"
 (work / source).write_text('= Example\n#include "章 1.typ"\n#bibliography("refs.bib")', encoding="utf-8")
-chapter.write_text('== Results\nSee @test.\n// @unused\n`@unused`', encoding="utf-8")
+chapter.write_text('== Results\nSee @test. #cite(label("a/b"))\n#cite( label( "hidden/key" ), form: none)\n'
+                   '\\#cite(label("unused"))\n#if false [#cite(label("unused" + "/extra"))]\n'
+                   '// @unused #cite(label("unused"))\n`@unused #cite(label("unused"))`', encoding="utf-8")
 (work / "refs.bib").write_text('@book{test, title={Vez}, author={Example}, year={2020}}\n'
+                               '@book{a/b, title={Literal}, author={Example}, year={2021}}\n'
+                               '@book{hidden/key, title={Silent}, author={Example}, year={2022}}\n'
                                '@article{unused, title={Unused}}', encoding="utf-8")
 headings = run("outline", "--json", "--", source)["result"]["headings"]
 assert headings[1] == dict(title="Results", file=str(chapter), line=1, level=2)
-assert [e["used"] for e in run("refs", source, "--json")["result"]["entries"]] == [True, False]
+entries = run("refs", source, "--json")["result"]["entries"]
+assert {e["key"]: e["used"] for e in entries} == {"test": True, "a/b": True, "hidden/key": True, "unused": False}, entries
 assert [e["key"] for e in run("refs", source, "--bib", "refs.bib", "--unused", "--json")["result"]["entries"]] == ["unused"]
 run("check", source, "--root", ".", "--font-path", ".", "--ignore-system-fonts", "--layout", "--json")
 run("compile", source, "-o", pdf.name, "--json")

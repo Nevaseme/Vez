@@ -256,7 +256,7 @@ mod tests {
             let output = std::process::Command::new(&exe)
                 .current_dir(tmp.path())
                 .arg("compile")
-                .arg(&file)
+                .arg(file.file_name().context("Missing template name")?)
                 .output()?;
             ensure!(
                 output.status.success() && file.with_extension("pdf").is_file(),

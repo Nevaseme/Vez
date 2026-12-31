@@ -139,6 +139,28 @@ public sealed class PreviewDesktop : IDisposable {
         return !IsWindowEnabled(owner)&&popup!=owner&&IsWindowVisible(popup)?popup:IntPtr.Zero;
     }
     public IntPtr Popup(){return FilePicker(window);}
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Visitor visitor, IntPtr arg);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int length);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,string text,int flags,int timeout,out IntPtr result);
+    public bool ChooseReport(string file){
+        var dialog=Popup();
+        if(dialog==IntPtr.Zero || GetWindowThreadProcessId(dialog,out var owner)==0 || owner!=pid)return false;
+        IntPtr edit=IntPtr.Zero,button=IntPtr.Zero;
+        EnumChildWindows(dialog,(h,a)=>{
+            if(!IsWindowVisible(h))return true;
+            var name=new StringBuilder(100);
+            GetClassName(h,name,name.Capacity);
+            if(name.ToString()=="Edit" && (GetDlgCtrlID(h)==1148 || GetDlgCtrlID(h)==1001))edit=h;
+            if(name.ToString()=="Button" && GetDlgCtrlID(h)==1)button=h;
+            return true;
+        },IntPtr.Zero);
+        if(edit==IntPtr.Zero || button==IntPtr.Zero)return false;
+        if(SendMessageTimeout(edit,12,IntPtr.Zero,file,2,1500,out var ok)==IntPtr.Zero || ok==IntPtr.Zero)return false;
+        ClickPromptButton(button);
+        return true;
+    }
     public bool Enabled(IntPtr h){return IsWindowEnabled(h);}
     public void ClickPromptButton(IntPtr button){
         int owner;

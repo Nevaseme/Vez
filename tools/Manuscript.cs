@@ -24,14 +24,17 @@ namespace TypstTools {
             internal readonly HashSet<string> Keys=new HashSet<string>(StringComparer.Ordinal);
             internal bool Explicit;
             internal readonly Regex Bibliography=new Regex(@"\bbibliography\s*\(\s*$");
-            readonly Regex cite=new Regex(@"\G(?:@|#cite\s*\(\s*<)([\w:.-]+)");
+            // Vez inserts label("...") for keys such as a/b. Only recognize a
+            // complete literal first argument, without escapes or expressions.
+            readonly Regex cite=new Regex(@"\G(?:(?:@|#cite\s*\(\s*<)([\w:.-]+)|"+
+                @"#cite\s*\(\s*label\s*\(\s*""([^\s""\\]+)""\s*\)\s*[,)])");
             internal void Read(string text,int i){
                 if(text[i]!='@'&&text[i]!='#')return;
                 int slashes=0;
                 for(int j=i-1;j>=0&&text[j]=='\\';j--)slashes++;
                 if(slashes%2!=0)return;
                 var m=cite.Match(text,i);
-                if(m.Success)Keys.Add(m.Groups[1].Value.TrimEnd('.'));
+                if(m.Success)Keys.Add(m.Groups[2].Success?m.Groups[2].Value:m.Groups[1].Value.TrimEnd('.'));
             }
         }
         readonly string source;

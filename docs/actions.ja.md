@@ -74,6 +74,9 @@
 
 | コマンド ID | パレット名 | 既定キー | 用途 | 操作・条件 |
 | --- | --- | --- | --- | --- |
+| `vez::CheckManuscript` | `vez: check manuscript` | — | 未保存の章も含めて検査し、診断・引用・見出しへ移動する。 | 信頼済みのプロジェクトでメインの .typ を開いて実行。 |
+| `vez::OpenManuscriptReport` | `vez: open manuscript report` | — | [独立 CLI](../core/README.md) の JSON 報告を照合して開く。 | メインの .typ を開いて報告を選択。原稿や設定が違う場合は再検査する。 |
+| `vez::CompareManuscriptReport` | `vez: compare manuscript report` | — | 再検査し、前回の報告と引用・測定値の指摘を比較する。 | メインの .typ を開き、比較する過去の JSON を選ぶ。 |
 | `vez::DocumentSummary` | `vez: document summary` | — | 文字数、フォント、直近の組版通知の間隔を確認する。 | Typst → 原稿の統計。 |
 | `vez::FontBrowser` | `vez: font browser` | — | フォントを探し、名前を挿入する。 | Typst → フォントを探す。 |
 | `vez::AddFontDirectory` | `vez: add font directory` | — | ユーザーのフォント検索先を追加する。 | Typst → フォントフォルダーを追加。 |

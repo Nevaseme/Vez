@@ -74,6 +74,9 @@ This `keymap.json` example adds a one-time jump.
 
 | Command ID | Palette name | Keys | Use | Where / when |
 | --- | --- | --- | --- | --- |
+| `vez::CheckManuscript` | `vez: check manuscript` | — | Inspect unsaved chapters and navigate to diagnostics, citations and headings. | Run from the main .typ file in a trusted project. |
+| `vez::OpenManuscriptReport` | `vez: open manuscript report` | — | Verify and open a JSON report from the [standalone CLI](../core/README.md). | Run from the main .typ file and select the report. Check again if sources or settings changed. |
+| `vez::CompareManuscriptReport` | `vez: compare manuscript report` | — | Recheck the manuscript and compare citation and measurement findings. | Open the main .typ file and select an earlier JSON report. |
 | `vez::DocumentSummary` | `vez: document summary` | — | Inspect counts, fonts and the latest compile notification interval. | Typst → Document summary. |
 | `vez::FontBrowser` | `vez: font browser` | — | Search fonts and insert a family name. | Typst → Font browser. |
 | `vez::AddFontDirectory` | `vez: add font directory` | — | Add a folder to the user font search path. | Typst → Add font folder. Choose a directory. |

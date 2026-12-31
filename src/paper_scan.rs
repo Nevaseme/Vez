@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Static facts from one Typst buffer. No file access or expression evaluation.
+//! The caller resolves references against labels and bibliography keys across files.
+use typst_syntax::{LinkedNode, SyntaxKind as K, ast};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub kind: &'static str,
+    pub value: String,
+    /// UTF-8 byte offsets into the input, with an exclusive end.
+    pub start: usize,
+    pub end: usize,
+    pub level: usize,
+}
+
+fn inner(mut expr: ast::Expr<'_>) -> ast::Expr<'_> {
+    while let ast::Expr::Parenthesized(group) = expr {
+        expr = group.expr();
+    }
+    expr
+}
+
+fn callee(call: ast::FuncCall<'_>) -> &str {
+    match call.callee() {
+        ast::Expr::Ident(id) => id.as_str(),
+        ast::Expr::FieldAccess(access) if matches!(access.target(), ast::Expr::Ident(id) if id.as_str() == "std") => {
+            access.field().as_str()
+        }
+        _ => "",
+    }
+}
+
+// A spread argument can supply the first positional argument, so do not skip it.
+fn positional(call: ast::FuncCall<'_>) -> impl Iterator<Item = Option<ast::Expr<'_>>> {
+    call.args().items().filter_map(|arg| match arg {
+        ast::Arg::Pos(expr) => Some(Some(inner(expr))),
+        ast::Arg::Named(_) => None,
+        ast::Arg::Spread(_) => Some(None),
+    })
+}
+
+fn literal(expr: ast::Expr<'_>) -> Option<String> {
+    match inner(expr) {
+        ast::Expr::Str(s) => Some(s.get().into()),
+        _ => None,
+    }
+}
+
+fn label(call: ast::FuncCall<'_>) -> Option<String> {
+    if callee(call) != "label" {
+        return None;
+    }
+    let mut args = positional(call);
+    let name = literal(args.next()??)?;
+    args.next().is_none().then_some(name)
+}
+
+/// Collect candidates in source order. A dynamic target yields `unresolved` with
+/// the operation name. Unknown functions are not assumed to access the project.
+pub fn scan(text: &str) -> Vec<Item> {
+    let tree = typst_syntax::parse(text);
+    let mut stack = vec![LinkedNode::new(&tree)];
+    let mut items = Vec::new();
+    while let Some(node) = stack.pop() {
+        let kind = node.kind();
+        if kind == K::Raw || kind.is_trivia() {
+            continue;
+        }
+        if !node.get().children().as_slice().is_empty() {
+            stack.extend(node.children().rev());
+        }
+        let markup = node.parent().is_some_and(|p| p.kind() == K::Markup);
+        let mut start = node.offset();
+        let end = node.range().end;
+        if matches!(kind, K::ModuleImport | K::ModuleInclude | K::FuncCall)
+            && text[..start].ends_with('#')
+        {
+            start -= 1;
+        }
+        let mut add = |kind, value: String, level| {
+            items.push(Item {
+                kind,
+                value,
+                start,
+                end,
+                level,
+            });
+        };
+        match kind {
+            K::Heading => {
+                if let Some(heading) = node.cast::<ast::Heading>() {
+                    let title = text[start..end].trim_start_matches('=').trim();
+                    add("heading", title.into(), heading.depth().get());
+                }
+            }
+            K::RefMarker => {
+                // Typst tokenizes the domain in an unescaped email as a reference.
+                let prev = text[..start].chars().next_back();
+                if !prev.is_some_and(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c)) {
+                    add("ref", text[start + 1..end].into(), 0);
+                }
+            }
+            K::Label if markup => {
+                if let Some(id) = node.cast::<ast::Label>() {
+                    add("label", id.get().into(), 0);
+                }
+            }
+            K::ModuleImport | K::ModuleInclude => {
+                let (op, source) = if let Some(module) = node.cast::<ast::ModuleImport>() {
+                    ("import", literal(module.source()))
+                } else {
+                    (
+                        "include",
+                        node.cast::<ast::ModuleInclude>()
+                            .and_then(|i| literal(i.source())),
+                    )
+                };
+                match source {
+                    Some(path) if path.starts_with('@') => add("package", path, 0),
+                    Some(path) => add(op, path, 0),
+                    None => add("unresolved", op.into(), 0),
+                }
+            }
+            K::FuncCall => {
+                let Some(call) = node.cast::<ast::FuncCall>() else {
+                    continue;
+                };
+                let name = callee(call);
+                let mut args = positional(call);
+                let mut emit = |kind, value: Option<String>| match value {
+                    Some(v) if !v.is_empty() => add(kind, v, 0),
+                    _ => add("unresolved", name.into(), 0),
+                };
+                match name {
+                    "cite" => emit(
+                        "cite",
+                        match args.next().flatten() {
+                            Some(ast::Expr::Label(id)) => Some(id.get().into()),
+                            Some(ast::Expr::FuncCall(f)) => label(f),
+                            _ => None,
+                        },
+                    ),
+                    "label" if markup => emit("label", label(call)),
+                    "bibliography" => {
+                        let mut args = args.peekable();
+                        if args.peek().is_none() {
+                            emit("bibliography", None);
+                        }
+                        for arg in args {
+                            if let Some(ast::Expr::Array(paths)) = arg {
+                                for path in paths.items() {
+                                    emit(
+                                        "bibliography",
+                                        match path {
+                                            ast::ArrayItem::Pos(s) => literal(s),
+                                            ast::ArrayItem::Spread(_) => None,
+                                        },
+                                    );
+                                }
+                            } else {
+                                emit("bibliography", arg.and_then(literal));
+                            }
+                        }
+                    }
+                    "image" | "read" | "csv" | "json" | "toml" | "yaml" | "xml" | "cbor"
+                    | "plugin" => emit("asset", args.next().flatten().and_then(literal)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(text: &str, expected: &[(&str, &str)]) {
+        let items = scan(text);
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| (i.kind, i.value.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(items.windows(2).all(|p| p[0].start <= p[1].start));
+        for i in items {
+            assert!(!text[i.start..i.end].is_empty());
+            assert_eq!(i.level > 0, i.kind == "heading");
+        }
+    }
+
+    #[test]
+    fn markup_and_citations_preserve_byte_ranges() {
+        let text = "= 研究 🧪 <intro>\r\n== 手法\r\n参照@intro[補足 @work] #cite( <paper>, form: \"year\") #cite( label( \"a/b\" ) )";
+        check(
+            text,
+            &[
+                ("heading", "研究 🧪"),
+                ("label", "intro"),
+                ("heading", "手法"),
+                ("ref", "intro"),
+                ("ref", "work"),
+                ("cite", "paper"),
+                ("cite", "a/b"),
+            ],
+        );
+        let items = scan(text);
+        assert_eq!((items[0].level, items[2].level), (1, 2));
+        assert_eq!(&text[items[3].start..items[3].end], "@intro");
+        assert_eq!(
+            &text[items[6].start..items[6].end],
+            "#cite( label( \"a/b\" ) )"
+        );
+    }
+
+    #[test]
+    fn ignores_inert_markup_and_label_arguments() {
+        check(
+            r##"// @comment
+/* #cite(<bad>) /* #image("skip") */ */
+`@raw #cite(<raw>)`
+```typ
+= Code
+#include "skip"
+```
+#let key = <value>
+#let text = "@something"
+\@escaped somebody+tag@domain.example
+#cite(key) #cite(label(key)) #label("a/b") @real"##,
+            &[
+                ("unresolved", "cite"),
+                ("unresolved", "cite"),
+                ("label", "a/b"),
+                ("ref", "real"),
+            ],
+        );
+    }
+
+    #[test]
+    fn dependencies_are_static_only_and_keep_source_order() {
+        check(
+            r#"#include "章/one.typ"
+#import "local.typ": thing
+#import "@preview:example:1.0.0": *
+#bibliography(("refs.bib", "refs.yaml", other), style: "ieee")
+#bibliography("two.bib", "three.bib")
+#let data = csv("values.csv")
+#image(width: 5cm, "graph.svg")
+#std.read("raw.txt")
+#include path
+#import module: *
+#bibliography(db)
+#image(file)
+#reader.image("unrelated.png")"#,
+            &[
+                ("include", "章/one.typ"),
+                ("import", "local.typ"),
+                ("package", "@preview:example:1.0.0"),
+                ("bibliography", "refs.bib"),
+                ("bibliography", "refs.yaml"),
+                ("unresolved", "bibliography"),
+                ("bibliography", "two.bib"),
+                ("bibliography", "three.bib"),
+                ("asset", "values.csv"),
+                ("asset", "graph.svg"),
+                ("asset", "raw.txt"),
+                ("unresolved", "include"),
+                ("unresolved", "import"),
+                ("unresolved", "bibliography"),
+                ("unresolved", "image"),
+            ],
+        );
+    }
+}

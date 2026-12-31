@@ -2,6 +2,8 @@
 
 [日本語](commands.ja.md) · [Getting started](guide.md) · [Features](features.md) · [Editor actions](actions.md) · [Settings](settings.md)
 
+For checks linked to source PDFs and measurements, see the [standalone CLI](../core/README.md). This page covers the Windows bundled CLI.
+
 Run `vez check report.typ` from your project folder to see errors and warnings without replacing a PDF. Add `--json` to give a script or an AI agent the file and line to fix.
 
 <a id="setup"></a>
@@ -113,7 +115,7 @@ The outer `file` is the supplied path. A diagnostic points to the file responsib
 <a id="limits"></a>
 ## Interpreting results
 
-- `refs` and `outline` follow literal `include` and `import` paths. They read each file once. Dynamically built paths, headings and citations may be missed. `refs` recognizes `@key` and `#cite(<key>)`. Check the source before deleting any entry marked unused.
+- `refs` and `outline` follow literal `include` and `import` paths. They read each file once. Dynamically built paths, headings and citations may be missed. `refs` recognizes `@key`, `#cite(<key>)` and literal keys such as `#cite(label("a/b"))`. Check the source before deleting any entry marked unused.
 - The source scan accepts less than 32 MiB across up to 1,500 files and reports up to 20,000 headings. BibTeX files are limited to 8 MiB each and 32 MiB total.
 - `stats` reads the first 100,000 PDF text characters per page, including page numbers and references. For languages without spaces between words, use `characters` to estimate length.
 - `--layout` looks at the first 60,000 text characters and up to 50,000 drawing objects per page. Equations or decoration can trigger a warning. Compilation times out after 120 seconds and editor requests after 60 seconds.
