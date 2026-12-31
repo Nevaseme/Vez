@@ -35,3 +35,6 @@ $answer=& "$($state.installDir)\bin\vez.exe" capabilities --json
 if($LASTEXITCODE -ne 1 -or ($answer | ConvertFrom-Json).ok -ne $false){throw 'CLI followed a linked slot'}
 Write-Output 'PASS native launcher rejects a junction'
 }
+# Actions forwards the last native exit code. The final negative test expects
+# code 1. Return success only after all assertions and fixture cleanup passed.
+exit 0
