@@ -169,11 +169,7 @@ pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
         ),
         "Invalid PDF report type"
     );
-    let file = crate::open(path)?;
-    let meta = file.metadata()?;
-    ensure!(meta.is_file(), "Expected a PDF file");
-    let modified = meta.modified()?;
-    let result = engine.with_file(&file, meta.len(), |doc| {
+    with_file(engine, path, |doc| {
         if kind == "stats" {
             let counts = scan(doc, false)?;
             return anyhow::Ok(
@@ -189,19 +185,30 @@ pub fn read(engine: &Engine, path: &Path, kind: &str) -> Result<Vec<u8>> {
             }
             return Ok(json!({"pages":doc.count,"pageSizes":sizes}));
         }
-        if kind == "manuscript" {
-            scan(doc, true)?;
-            return crate::pdf_inspect::manuscript(doc);
-        }
         let mut outline = Outline::default();
         outline.walk(doc, null_mut(), 0)?;
+        if kind == "manuscript" {
+            return crate::pdf_inspect::manuscript(doc, outline.entries);
+        }
         let mut result = json!({"pages":doc.count,"bookmarks":outline.entries});
         if kind == "layout" {
             scan(doc, true)?;
             result["issues"] = serde_json::from_slice(&crate::pdf_inspect::inspect(doc)?)?;
         }
         Ok(result)
-    })?;
+    })
+}
+
+pub(crate) fn with_file(
+    engine: &Engine,
+    path: &Path,
+    inspect: impl FnOnce(&Document<'_>) -> Result<Value>,
+) -> Result<Vec<u8>> {
+    let file = crate::open(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "Expected a PDF file");
+    let modified = meta.modified()?;
+    let result = engine.with_file(&file, meta.len(), inspect)?;
     let now = path.metadata()?;
     ensure!(
         now.len() == meta.len() && now.modified()? == modified,

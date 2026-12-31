@@ -55,7 +55,7 @@ pub(super) fn transfer(
     budget: &mut usize,
 ) -> Result<String> {
     let mut hash = Sha256::new();
-    let mut buf = [0u8; 16384];
+    let mut buf = [0u8; 64 << 10];
     loop {
         let n = input.read(&mut buf)?;
         if n == 0 {
@@ -70,10 +70,42 @@ pub(super) fn transfer(
     Ok(format!("{hash:x}", hash = hash.finalize()))
 }
 
+// Preserve input order for the source scanner and package manifests. Small
+// projects and read-only inspections don't need a worker pool.
+pub(super) fn batch<T: Sync, R: Send>(
+    files: &[T],
+    staged_bytes: usize,
+    process: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    if staged_bytes == 0 || files.len() < 4 || (staged_bytes < 128 << 10 && files.len() < 16) {
+        return files.iter().map(process).collect();
+    }
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        let process = &process;
+        let mut chunks = files.chunks(files.len().div_ceil(4));
+        let first = chunks.next().unwrap();
+        for chunk in chunks {
+            jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                chunk.iter().map(process).collect::<Result<Vec<_>>>()
+            })?);
+        }
+        let mut results = first.iter().map(process).collect::<Result<Vec<_>>>()?;
+        for job in jobs {
+            results.extend(
+                job.join()
+                    .map_err(|_| anyhow::anyhow!("Snapshot worker failed"))??,
+            );
+        }
+        Ok(results)
+    })
+}
+
 #[derive(Default)]
 pub struct Project {
     pub files: BTreeMap<String, Value>,
     pub headings: Vec<Value>,
+    pub mapping: Option<super::paper_mapping::Hints>,
     pub citations: Vec<Value>,
     pub labels: Vec<Value>,
     pub references: Vec<Value>,
@@ -100,12 +132,23 @@ struct Snapshot<'a> {
     root: &'a Path,
     dirty: &'a Buffers,
     output: Option<&'a Path>,
+    pending: Vec<(String, Vec<u8>)>,
+    queued: usize,
 }
 
 impl Project {
     #[allow(dead_code)]
     pub fn read(root: &Path, main: &Path, dirty: &Buffers, output: Option<&Path>) -> Result<Self> {
-        Self::read_with_context(root, main, dirty, output, false, Default::default(), None)
+        Self::read_with_context(
+            root,
+            main,
+            dirty,
+            output,
+            false,
+            Default::default(),
+            None,
+            false,
+        )
     }
 
     pub fn read_with_context(
@@ -116,19 +159,24 @@ impl Project {
         context: bool,
         checks: super::paper_lint::Checks,
         profile: Option<super::paper_profile::Profile>,
+        mapping: bool,
     ) -> Result<Self> {
         let mut project = Self {
             context,
+            mapping: mapping.then(Default::default),
             profile,
             ..Self::default()
         };
         project.lint.checks = checks;
-        let input = Snapshot {
+        let mut input = Snapshot {
             root,
             dirty,
             output,
+            pending: Vec::new(),
+            queued: 0,
         };
-        project.source(&input, main, 0)?;
+        project.source(&mut input, main, 0)?;
+        input.flush(&mut project.files)?;
         let labels: BTreeSet<_> = project
             .labels
             .iter()
@@ -150,7 +198,7 @@ impl Project {
         Ok(project)
     }
 
-    fn source(&mut self, input: &Snapshot<'_>, path: &Path, depth: usize) -> Result<()> {
+    fn source(&mut self, input: &mut Snapshot<'_>, path: &Path, depth: usize) -> Result<()> {
         let file = name(input.root, path)?;
         if !self.scanned.insert(file.clone()) {
             return Ok(());
@@ -171,14 +219,14 @@ impl Project {
             read_file(path, TEXT - self.text)?
         };
         self.text += raw.len();
-        let sha = digest(&raw);
+        // Source already staged as an asset? Check that the bytes agree.
+        let defer = input.output.is_some() && !self.files.contains_key(&file);
+        let sha = if defer { None } else { Some(digest(&raw)) };
         if let Some(previous) = self.files.get(&file) {
             ensure!(
-                previous["sha256"] == sha,
+                previous["sha256"].as_str() == sha.as_deref() && sha.is_some(),
                 "File changed while building the snapshot: {file}"
             );
-        } else if let Some(mut out) = input.create(&file)? {
-            out.write_all(&raw)?;
         }
         self.files.insert(
             file.clone(),
@@ -194,6 +242,9 @@ impl Project {
             self.lint.checks,
             self.profile.as_ref().is_some_and(|p| p.needs_text()),
         );
+        if let Some(hints) = self.mapping.as_mut() {
+            hints.fonts.extend(scan.fonts);
+        }
         self.declarations += scan.declarations;
         let mut items = scan.items;
         self.items += items.len();
@@ -229,6 +280,9 @@ impl Project {
             }
             let mut entry = json!({"path":file,"line":row,"column":col,"start":item.start,"end":item.end,
                                    "kind":item.kind,"value":item.value});
+            if let Some(hints) = self.mapping.as_mut() {
+                hints.record(&file, &item, text, scan.figures.contains(&item.start));
+            }
             match item.kind {
                 "heading" => {
                     entry["level"] = json!(item.level);
@@ -246,7 +300,12 @@ impl Project {
                     }
                     self.headings.push(entry);
                 }
-                "label" => self.labels.push(entry),
+                "label" => {
+                    if item.conditional {
+                        entry["conditional"] = json!(true);
+                    }
+                    self.labels.push(entry)
+                }
                 "cite" | "ref" => {
                     if item.conditional {
                         entry["conditional"] = json!(true);
@@ -269,6 +328,7 @@ impl Project {
                 }
                 "unit"
                 | "object-label"
+                | "VEZ_STALE_RESEARCH_OUTPUT"
                 | "VEZ_FIGURE_NO_CAPTION"
                 | "VEZ_DRAFT_MARKER"
                 | "VEZ_HARDCODED_REF" => {
@@ -346,11 +406,35 @@ impl Project {
                 _ => anyhow::bail!("Unsupported scanner item"),
             }
         }
+        if defer {
+            input.queued += raw.len();
+            input.pending.push((file, raw));
+            if input.queued >= 4 << 20 || input.pending.len() >= 128 {
+                input.flush(&mut self.files)?;
+            }
+        }
         Ok(())
     }
 }
 
 impl Snapshot<'_> {
+    fn flush(&mut self, files: &mut BTreeMap<String, Value>) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let hashes = batch(&self.pending, self.queued, |(name, bytes)| {
+            self.create(name)?
+                .context("Missing snapshot destination")?
+                .write_all(bytes)?;
+            Ok(digest(bytes))
+        })?;
+        for ((name, _), hash) in self.pending.drain(..).zip(hashes) {
+            files.get_mut(&name).context("Missing source")?["sha256"] = json!(hash);
+        }
+        self.queued = 0;
+        Ok(())
+    }
+
     fn create(&self, relative: &str) -> Result<Option<File>> {
         let Some(dir) = self.output else {
             return Ok(None);
@@ -415,6 +499,36 @@ pub fn revalidate_with(root: &Path, options: &Value, report: &Value) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multi_chapter_staging_is_private_and_matches_read_only_hashes() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let root = project.path();
+        let mut source = String::new();
+        let mut dirty = Buffers::new();
+        for n in 0..12 {
+            let path = root.join(format!("{n}.typ"));
+            fs::write(&path, format!("= Chapter {n}\n// {}", "a".repeat(16 << 10)))?;
+            if n == 2 {
+                dirty.insert(path, "= Pending edit".into());
+            }
+            source.push_str(&format!("#include \"{n}.typ\"\n"));
+        }
+        let main = root.join("main.typ");
+        fs::write(&main, source)?;
+        let direct = Project::read(root, &main, &dirty, None)?;
+        assert_eq!(fs::read_dir(output.path())?.count(), 0);
+        let staged = Project::read(root, &main, &dirty, Some(output.path()))?;
+        assert_eq!(direct.files, staged.files);
+        assert_eq!(direct.headings, staged.headings);
+        for (file, info) in &staged.files {
+            fs::write(root.join(file), "edited later")?;
+            assert_eq!(digest(&fs::read(output.path().join(file))?), info["sha256"]);
+        }
+        assert!(Project::read(root, &main, &dirty, Some(output.path())).is_err());
+        Ok(())
+    }
 
     #[test]
     fn reading_a_bibliography_as_data_keeps_one_snapshot_and_its_role() -> Result<()> {

@@ -183,7 +183,7 @@ async fn inspect(
     let Ok(Some(index)) = pick.recv().await else {
         return Ok(());
     };
-    let target = targets.into_iter().nth(index).flatten();
+    let (target, page) = targets.into_iter().nth(index).context(stale())?;
     let location = target.as_ref().map(|target| root.join(&target.path));
     let base = root.clone();
     let settings = options.clone();
@@ -207,13 +207,30 @@ async fn inspect(
         ensure!(active(ws, cx), "{}", stale());
         current(ws, &report, cx)
     })??;
+    let reveal = |ws: &Workspace, win: &mut Window, cx: &mut App| {
+        let Some(page) = page else { return };
+        let preview = ws
+            .items_of_type::<Preview>(cx)
+            .find(|p| path_of(&p.read(cx).root, cx).as_ref() == Some(&main));
+        if let Some(preview) = preview {
+            preview.update(cx, |p, cx| {
+                if p.mode == Mode::Page && page > 0 && page <= p.pages as usize {
+                    p.page = page as u32;
+                    p.compile_pdf(win, false, cx);
+                } else if let Some(live) = &p.live {
+                    live.update(cx, |view, cx| view.go_to_page(page, cx));
+                }
+            });
+        }
+    };
     let Some(target) = target else {
+        ws.update_in(cx, |ws, win, cx| reveal(ws, win, cx))?;
         return report_ui::show(ws, "tm-summary", summary.context(stale())?, None, cx);
     };
     let path = root.join(&target.path);
-    if let Anchor::Pdf { page } = target.anchor {
+    if let Anchor::Pdf { page, bounds } = target.anchor {
         return ws.update_in(cx, |ws, win, cx| {
-            ReadingTab::open_evidence(ws, path, page, win, cx)
+            ReadingTab::open_evidence(ws, path, page, bounds, win, cx)
         })?;
     }
     let item = ws
@@ -271,6 +288,7 @@ async fn inspect(
             );
             win.focus(&ed.focus_handle(cx), cx);
         });
+        reveal(ws, win, cx);
         anyhow::Ok(())
     })?
 }
@@ -278,10 +296,12 @@ async fn inspect(
 fn location(target: &Target) -> String {
     match target.anchor {
         Anchor::Text { line, column } => format!("{}:{line}:{column}", target.path),
-        Anchor::Pdf { page: Some(page) } => {
+        Anchor::Pdf {
+            page: Some(page), ..
+        } => {
             format!("{} · {} {page}", target.path, tr("Page", "ページ"))
         }
-        Anchor::Pdf { page: None } => target.path.clone(),
+        Anchor::Pdf { page: None, .. } => target.path.clone(),
     }
 }
 
@@ -295,6 +315,9 @@ fn state(value: &Value) -> &'static str {
 }
 
 fn short(value: &Value) -> String {
+    if value.is_number() {
+        return value.to_string();
+    }
     let Some(s) = value.as_str() else {
         return "—".to_owned();
     };
@@ -308,6 +331,28 @@ fn short(value: &Value) -> String {
 
 fn reason_label(reason: &Value) -> &'static str {
     match reason.as_str() {
+        Some("claim_file_missing") => tr(
+            "No matching source file",
+            "該当する原稿ファイルがありません",
+        ),
+        Some("claim_missing") => tr(
+            "Passage not found in static text",
+            "本文に該当箇所がありません",
+        ),
+        Some("claim_ambiguous") => tr("Multiple matching passages", "本文の複数箇所が一致しました"),
+        Some("claim_not_numeric") => tr("Select one quantity", "数値を1件だけ指定してください"),
+        Some("claim_number_not_unique") => tr(
+            "The selected number must occur exactly once",
+            "指定した数値が抜粋内で一意に見つかりません",
+        ),
+        Some("qualitative_has_number") => tr(
+            "Choose an excerpt without numbers",
+            "数値を含まない箇所を指定してください",
+        ),
+        Some("table_unverifiable") => tr(
+            "Check the static table, header rows and CSV dimensions",
+            "表の固定セル、見出し行、CSV の行数と列数を確認してください",
+        ),
         Some("anchor_missing") => tr("Missing label", "原稿にラベルがありません"),
         Some("anchor_ambiguous") => tr("Duplicate label", "ラベルが重複しています"),
         Some("anchor_not_numeric") => tr(
@@ -319,12 +364,24 @@ fn reason_label(reason: &Value) -> &'static str {
         Some("csv_cell_missing") => tr("Missing cell", "指定したセルがありません"),
         Some("csv_not_numeric") => tr("Expected a decimal", "セルが数値ではありません"),
         Some("pdf_missing") => tr("Missing PDF", "原典 PDF がありません"),
+        Some("quote_not_in_pdf") => tr(
+            "Excerpt not found on this page",
+            "指定ページに抜粋が見つかりません",
+        ),
+        Some("pdf_no_text_layer") => tr(
+            "No readable text on this page",
+            "指定ページに文字層がありません",
+        ),
+        Some("pdf_page_missing") => tr("Page not found", "指定ページがありません"),
+        Some("pdf_text_incomplete") => tr("Incomplete text layer", "文字情報が不完全です"),
+        Some("pdf_unreadable") => tr("Could not verify the PDF", "原典 PDF を照合できません"),
+        Some("pdf_worker_unavailable") => tr("PDF worker required", "PDF ワーカーが必要です"),
         Some("pdf_invalid") => tr("Invalid PDF", "原典 PDF の形式が不正です"),
         Some("pdf_unconfirmed") => tr("Confirm the PDF edition", "原典 PDF の版を確認してください"),
         Some("pdf_changed") => tr("PDF changed", "原典 PDF が変わりました"),
         Some("citation_missing") => tr(
-            "No matching citation on this line",
-            "同じ行に対応する引用がありません",
+            "Missing citation for this passage",
+            "該当箇所に対応する引用がありません",
         ),
         Some("quote_value_missing") => tr(
             "Value absent from excerpt",
@@ -378,7 +435,11 @@ fn review_rows(report: &Value, mut emit: impl FnMut(String, Option<Target>)) {
     }
     for item in findings {
         let id = short(&item["id"]);
-        let kind = if item["kind"] == "citation" {
+        let kind = if item["kind"] == "table" {
+            tr("Table", "表")
+        } else if item["kind"] == "qualitative" {
+            tr("Qualitative claim", "定性的な主張")
+        } else if item["kind"] == "citation" {
             tr("Citation", "引用")
         } else {
             tr("Measurement", "測定結果")
@@ -394,14 +455,32 @@ fn review_rows(report: &Value, mut emit: impl FnMut(String, Option<Target>)) {
             String::new()
         };
         emit(
-            format!(
-                "{} · {kind} {id} · {} {} · {} {} · {at}{reason}",
-                state(&item["state"]),
-                tr("Manuscript", "原稿"),
-                short(&item["observed"]),
-                tr("Reference", "照合値"),
-                short(&item["expected"])
-            ),
+            if item["kind"] == "table" {
+                format!(
+                    "{} · {kind} {id} · {} {} · {at}{reason}",
+                    state(&item["state"]),
+                    tr("Mismatches", "不一致"),
+                    short(&item["mismatchCount"])
+                )
+            } else if item["kind"] == "qualitative" {
+                format!(
+                    "{} · {kind} {id} · {at}{reason}",
+                    if item["state"] == "consistent" {
+                        tr("Located excerpt", "原典で位置を確認した抜粋")
+                    } else {
+                        state(&item["state"])
+                    }
+                )
+            } else {
+                format!(
+                    "{} · {kind} {id} · {} {} · {} {} · {at}{reason}",
+                    state(&item["state"]),
+                    tr("Manuscript", "原稿"),
+                    short(&item["observed"]),
+                    tr("Reference", "照合値"),
+                    short(&item["expected"])
+                )
+            },
             target,
         );
         let proof = &item["evidence"];
@@ -410,28 +489,37 @@ fn review_rows(report: &Value, mut emit: impl FnMut(String, Option<Target>)) {
             .as_ref()
             .map(location)
             .unwrap_or_else(|| short(&proof["path"]));
-        let label = if item["kind"] == "citation" {
+        let label = if matches!(item["kind"].as_str(), Some("citation" | "qualitative")) {
             format!(
                 "{} · {at} · {} · {}",
-                tr("Recorded excerpt", "登録した抜粋"),
+                if proof["quoteStatus"] == "found" {
+                    tr("Located excerpt", "原典で位置を確認した抜粋")
+                } else {
+                    tr("Recorded excerpt", "登録した抜粋")
+                },
                 short(&proof["cite"]),
                 short(&proof["quote"])
             )
         } else {
-            format!(
-                "{} · {at} · {} {} · {} {}",
-                tr("CSV", "測定表"),
-                tr("Row", "行"),
-                proof["row"],
-                tr("Column", "列"),
-                proof["csvColumn"]
-            )
+            if item["kind"] == "table" && proof["row"].is_null() {
+                format!("CSV · {at}")
+            } else {
+                format!(
+                    "{} · {at} · {} {} · {} {}",
+                    tr("CSV", "測定表"),
+                    tr("Row", "行"),
+                    proof["row"],
+                    tr("Column", "列"),
+                    proof["csvColumn"]
+                )
+            }
         };
         emit(format!("↳ {id} · {label}"), target);
     }
 }
 
-fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
+type Destination = (Option<Target>, Option<usize>);
+fn rows(report: &Value) -> (Vec<String>, Vec<Destination>) {
     let status = match report["success"].as_bool() {
         Some(true) => tr("Compiled", "組版成功"),
         Some(false) => tr("Compilation failed", "組版失敗"),
@@ -449,7 +537,7 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
         count("headings"),
         tr("Details", "詳細")
     )];
-    let mut targets = vec![None];
+    let mut targets = vec![(None, None)];
     let diff = &report["diagnosticDiff"];
     if diff.is_object() {
         labels.push(if diff["comparable"] == true {
@@ -468,11 +556,11 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
             )
             .to_owned()
         });
-        targets.push(None);
+        targets.push((None, None));
     }
     review_rows(report, |label, target| {
         labels.push(label);
-        targets.push(target);
+        targets.push((target, None));
     });
     for (key, title) in [
         ("diagnostics", tr("Diagnostic", "診断")),
@@ -487,7 +575,11 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
                 _ if item["kind"] == "ref" => tr("Possible citation", "引用候補"),
                 _ => title,
             };
-            let target = Target::from_item(report, item);
+            let target = Target::from_item(report, item).or_else(|| Target::on_page(report, item));
+            let page = item["page"]
+                .as_u64()
+                .filter(|_| item["origin"] == "vez-pdf" || key == "headings")
+                .map(|p| p as usize);
             let location = if let Some(page) = item["page"].as_u64() {
                 format!("{} {page} · ", tr("Page", "ページ"))
             } else {
@@ -508,7 +600,7 @@ fn rows(report: &Value) -> (Vec<String>, Vec<Option<Target>>) {
                 .take(256)
                 .collect();
             labels.push(format!("{title} · {location}{snippet}"));
-            targets.push(target);
+            targets.push((target, page));
         }
     }
     (labels, targets)

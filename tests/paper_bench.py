@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-def fixture(root, pages):
+def fixture(root, pages, chapters=False):
     """Use Live.cjs's A4/pagebreak pattern with distinct source for every page."""
     root.mkdir()
     main = root / "main.typ"
@@ -27,6 +27,10 @@ def fixture(root, pages):
         )
     # No counter resets. Both compile paths fail if any page overflows.
     parts[-1] += f"\n#context assert(counter(page).final().first() == {pages})\n"
+    if chapters:
+        for i, part in enumerate(parts):
+            (root / f"part-{i}.typ").write_text(part, encoding="utf-8", newline="\n")
+        parts = [f'#include "part-{i}.typ"' for i in range(pages)]
     (root / "章.typ").write_text("\n#pagebreak()\n".join(parts), encoding="utf-8", newline="\n")
     main.write_text('#set page(paper: "a4")\n#include "章.typ"\n', encoding="utf-8", newline="\n")
     return main
@@ -56,7 +60,7 @@ def summary(samples):
 
 
 def benchmark(args, work, pages):
-    source = fixture(work / str(pages), pages)
+    source = fixture(work / str(pages), pages, args.chapters)
     pdf = work / "output.pdf"
     check = [args.vez, "check", source, "--json", "--ignore-system-fonts"]
     modes = [
@@ -89,7 +93,7 @@ def benchmark(args, work, pages):
 
 def compare(args, work):
     """Interleave processes on a single fixture. Drop two explicit warm-ups."""
-    source = fixture(work / "40", 40)
+    source = fixture(work / "40", 40, args.chapters)
     versions = [("baseline", args.baseline), ("current", args.vez)]
     results = {name: {"bytes": path.stat().st_size} for name, path in versions}
     for index in range(args.runs + 2):
@@ -107,7 +111,7 @@ def compare(args, work):
     for row in results.values():
         for mode in ("source_only", "full", "help"):
             row[mode] = summary(row[mode])
-    return {"os": platform.system(), "arch": platform.machine(), "pages": 40, "runs": args.runs,
+    return {"os": platform.system(), "arch": platform.machine(), "pages": 40, "chapters": args.chapters, "runs": args.runs,
             "timing": "interleaved fresh processes, OS caches retained, two warm-ups per command", **results}
 
 
@@ -116,6 +120,7 @@ def main():
     parser.add_argument("--vez", type=Path, required=True)
     parser.add_argument("--tinymist", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="Alternate with an earlier CLI on the same 40-page document")
+    parser.add_argument("--chapters", action="store_true", help="Place each page in a separate included file")
     parser.add_argument("--runs", type=int, default=7)
     args = parser.parse_args()
     if args.runs < 1:
@@ -131,6 +136,7 @@ def main():
         help_ms = [timed("help", [args.vez, "--help"], work)[0] for _ in range(args.runs)]
         result = {
             "os": platform.system(), "arch": platform.machine(), "runs": args.runs,
+            "chapters": args.chapters,
             "timing": "wall clock, fresh processes, OS caches retained",
             "help": summary(help_ms),
             "documents": [benchmark(args, work, pages) for pages in (12, 40)],

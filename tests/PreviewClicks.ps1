@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Slot,
     [string[]]$Only,
     [string]$Cli,
+    [string]$RuntimeZip,
     [ValidateRange(900,4096)][int]$PreviewWidth=2200,
     [ValidateRange(760,4096)][int]$PreviewHeight=1050
 )
@@ -21,14 +22,34 @@ $evidence=$Only -contains 'Evidence'
 if($evidence){. "$PSScriptRoot/Manuscript.ps1"}
 $manuscript=$evidence -or $Only -contains 'Manuscript'
 if($manuscript -and $Only.Count -ne 1){throw 'Run the manuscript fixture separately'}
+$calculation=$Only -contains 'Calculation'
+$research=$calculation -or $Only -contains 'Research'
+if($research -and $Only.Count -ne 1){throw 'Run the research fixture separately'}
+. "$PSScriptRoot/Research.ps1"
 $writing=$Only -contains 'Writing'
 if($writing -and $Only.Count -ne 1){throw 'Run the native writing fixture separately'}
+$liveCache=$Only -contains 'LiveCache'
+if($liveCache){
+    if($Only.Count -ne 1){throw 'Run the Live cache fixture separately'}
+    . "$PSScriptRoot/LiveCache.ps1"
+}
 $cover=$Only -contains 'Cover'
 if($cover -and $Only.Count -ne 1){throw 'Run the cover fixture separately'}
 $required=@($editor,$server)
-if(!$manuscript -and !$cover -and !$writing){$required+="$slotDir\app\TypstTools.exe"}
+
 foreach($path in $required){
     if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw "Missing $path"}
+}
+function Read-PreviewFixture([string]$Path) {
+    # Allow the editor to replace or write the file while a save is observed.
+    $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    try {
+        $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
+        try {
+            $reader=[IO.StreamReader]::new($stream)
+            try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
+        }finally{$stream.Dispose()}
+    }catch [IO.IOException]{return $null}
 }
 function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12){
     $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -43,7 +64,7 @@ function Wait-PreviewControl([string]$Step,[scriptblock]$Probe,[int]$Seconds=12)
         Write-Host ("Client: "+($app.ClientSize() -join 'x')+"; controls: "+($labels -join ", "))
     }
     if($log -and (Test-Path -LiteralPath $log)){
-        Select-String -LiteralPath $log -Pattern 'tinymist|typst_preview|panic|failed to load extension' |
+        Select-String -LiteralPath $log -Pattern 'tinymist|typst_preview|panic|failed to load extension|ERROR|CRITICAL' |
             Select-Object -Last 8 | ForEach-Object {Write-Host $_.Line}
     }
     throw "Timed out waiting for $Step. Windows: $($app.Titles())"
@@ -127,27 +148,26 @@ function Get-PreviewMenuEntry([string]$Name){
         }
     } 20
 }
-function Close-TestDialog([string]$name){
-    $dialog=Wait-PreviewControl "$name dialog" {
-        $handle=$app.Dialog($name)
-        if($handle -ne [IntPtr]::Zero){$handle}
-    }
-    $tool=$app.DialogProcess($dialog)
-    try{
-        if($name -eq '画像の最適化'){
-            $picker=Wait-PreviewControl 'image file picker' {
-                $popup=$app.FilePicker($dialog)
-                if($popup -ne [IntPtr]::Zero){$popup}
-            }
-            $app.CloseDialog($picker)
-            Wait-PreviewControl 'closing file picker' { $app.Enabled($dialog) } | Out-Null
-        }
-        $app.CloseDialog($dialog)
-        if(!$tool.WaitForExit(10000)){throw "$name did not close"}
-        if($tool.ExitCode){throw "$name exited with code $($tool.ExitCode)"}
-    }finally{
-        $tool.Dispose()
-    }
+function Test-ImageOptimizer {
+    $image=Join-Path (Split-Path $paper) 'sample.png'
+    $bitmap=[Drawing.Bitmap]::new(64,32)
+    try {
+        $bitmap.SetPixel(1,1,[Drawing.Color]::Blue)
+        $bitmap.Save($image,[Drawing.Imaging.ImageFormat]::Png)
+    }finally{$bitmap.Dispose()}
+    $hash=(Get-FileHash -LiteralPath $image).Hash
+    Invoke-ToolRow '^Optimize a copy…$'
+    Wait-PreviewControl 'select a PNG' {$app.ChooseReport($image)} | Out-Null
+    Wait-ToolRow '^Width\s+64 × 32 px$' | Out-Null
+    Invoke-ToolRow '^PNG → JPEG'
+    Wait-ToolRow '^JPEG quality\s+85$' | Out-Null
+    Invoke-ToolRow '^JPEG → PNG$'
+    Wait-ToolRow '^Insert copy\s+\d+ B → \d+ B$' | Out-Null
+    $app.Key(27)
+    Wait-PreviewControl 'close image optimizer' {
+        !(Get-PreviewElements | Where-Object Name -match '^Insert copy')
+    } | Out-Null
+    if((Get-FileHash -LiteralPath $image).Hash -ne $hash){throw 'Image optimization changed the original'}
 }
 Invoke-VezFixture desktop {
     param($test)
@@ -170,6 +190,7 @@ Invoke-VezFixture desktop {
             } | ConvertTo-Json -Depth 6 | Set-Content "$data\config\settings.json" -Encoding utf8NoBOM
             '[{"bindings":{"f6":"workspace::Save","f8":"editor::Delete","f9":"zed::Quit"}}]' |
                 Set-Content "$data\config\keymap.json" -Encoding utf8NoBOM
+            $log="$data\logs\Zed.log"
             $opts='--user-data-dir "'+$data+'"'
             $open=if($kind -eq 'folder'){'"'+$data+'\paper" "'+$src+'"'}else{'"'+$src+'"'}
             foreach($round in 1,2){
@@ -185,7 +206,7 @@ Invoke-VezFixture desktop {
                         Start-Sleep -Milliseconds 1300
                     }else{
                         $app.Key(117) # Save the restored buffer.
-                        Wait-PreviewControl 'saving restored contents' { [IO.File]::ReadAllText($src) -ceq 'YZ' } | Out-Null
+                        Wait-PreviewControl 'saving restored contents' { (Read-PreviewFixture $src) -ceq 'YZ' } | Out-Null
                     }
                     $app.Key(120) # Quit via the normal workspace shutdown path.
                     if(!$app.WaitForExit(20000)){throw "Could not quit after $kind launch $round"}
@@ -206,6 +227,7 @@ Invoke-VezFixture desktop {
     $env:ZED_STATELESS=$null
     $env:LOCALAPPDATA="$test\local"
     $env:ZED_LOG='info,zed::typst_preview=debug'
+    if($evidence){$env:ZED_LOG='info,zed::typst_preview::live_preview=trace,zed::typst_preview::live_preview::native_pdf=trace'}
     @{telemetry=@{diagnostics=$false;metrics=$false};disable_ai=$true;auto_update=$false;auto_install_extensions=@{html=$false};suggest_extensions=$false
       session=@{trust_all_worktrees=$true;restore_unsaved_buffers=$false}
       lsp=@{tinymist=@{binary=@{path=$server;arguments=@('lsp')}}}
@@ -214,7 +236,10 @@ Invoke-VezFixture desktop {
     if(!$manuscript){
         '[{"bindings":{"f8":"typst::OpenPreviewToTheSide","f7":"zed::OpenSettings","f6":"vez::Chemistry","f5":"workspace::ActivatePaneRight","f4":"workspace::ZoomIn","f3":"vez::DocumentSummary","f2":"vez::ProfileDocument","f1":"vez::ProfileServer","f11":"editor::MoveToBeginning","f12":"editor::MoveToEnd"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
     }
-    if($cover){
+    if($liveCache){
+        $env:ZED_LOG='info,zed::typst_preview=debug,zed::typst_preview::live_preview=trace'
+        New-LiveCachePaper
+    }elseif($cover){
         $env:ZED_LOG='info,zed::typst_preview=debug,zed::typst_preview::live_preview=trace'
         @'
 #let cover(title, start, finish, fields: (:)) = {
@@ -250,6 +275,8 @@ Second page
 #pagebreak()
 Final results
 '@ | Set-Content -LiteralPath $paper -NoNewline -Encoding utf8NoBOM
+    }elseif($research){
+        New-ResearchPaper
     }elseif($writing){
         '[{"bindings":{"f3":"editor::SelectAll","f4":"vez::ConvertLatexMath","f5":"workspace::Save","f6":"editor::Undo","f7":"vez::Review","f8":"vez::SpellCheck","f9":"vez::ExportDocument"}}]' | Set-Content "$cfg\keymap.json" -Encoding utf8NoBOM
         [IO.File]::WriteAllText($paper,'\frac{a}{b}'+[char]10)
@@ -336,6 +363,12 @@ Final results
         $layout=@{Width=$size[0]; Height=$size[1]; Shrink=$false}
         Write-Host "Preview client $($app.ClientSize() -join 'x')"
         Start-Sleep -Milliseconds 800
+        if($liveCache){
+            Test-LiveCache
+            Test-EditorLog $log
+            if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'The unsaved edits reached disk'}
+            return
+        }
         if($cover){
             try { Test-CoverCursor } catch {
                 if(Test-Path -LiteralPath $log){
@@ -346,6 +379,11 @@ Final results
             }
             Test-EditorLog $log
             if((Get-FileHash -LiteralPath $paper).Hash -ne $before){throw 'Navigation changed the source'}
+            return
+        }
+        if($research){
+            Test-ResearchPaper
+            Test-EditorLog $log
             return
         }
         if($writing){
@@ -371,7 +409,9 @@ Final results
         if($allTests -or $Only -contains 'Tools'){
             # Test-only keymap. The empty chemistry form needs no packages or network.
             $app.Key(117)
-            Close-TestDialog 'Chemistry'
+            Wait-ToolRow '^Structure$' | Out-Null
+            $app.Key(27)
+            Wait-PreviewControl 'dismiss chemistry picker' {!(Get-PreviewElements | Where-Object Name -eq 'Structure')} | Out-Null
             $app.CheckAlive('closing the chemistry dialog')
         }
         $app.Key(119)
@@ -384,7 +424,7 @@ Final results
             'Citations…'='^Insert bibliography$'
             'Edit table…'='^Apply table$'
             'Outline'='Paper.+main\.typ:'
-            'Insert image'='画像の最適化'
+            'Insert image'='^Optimize a copy…$'
         }
         if($allTests -or $Only -contains 'Tools'){$Only=@($cases.Keys)}
         else{$Only=@($Only | Where-Object {$_ -notin 'Reader','Preview','Settings','Reports'})}
@@ -393,7 +433,9 @@ Final results
             Write-Host "Testing preview > $name"
             $entry=Get-PreviewMenuEntry $name
             $app.Click($entry.X,$entry.Y)
-            if($name -in 'Outline','Writing tools…','Research tools…','Insert table','Edit table…','Citations…'){
+            if($name -eq 'Insert image'){
+                Test-ImageOptimizer
+            }else{
                 $label=$cases[$name]
                 Wait-PreviewControl "$name picker" {
                     Get-PreviewElements | Where-Object { $_.Name -match $label } | Select-Object -First 1
@@ -402,14 +444,6 @@ Final results
                 Wait-PreviewControl "close $name picker" {
                     -not (Get-PreviewElements | Where-Object { $_.Name -match $label })
                 } | Out-Null
-            }else{
-                if($name -eq 'Insert image'){
-                    $choice=Wait-PreviewControl 'optional image optimizer' {
-                        Get-PreviewElements | Where-Object Name -eq 'Optimize a copy (Windows)' | Select-Object -First 1
-                    }
-                    $app.Click($choice.X,$choice.Y)
-                }
-                Close-TestDialog $cases[$name]
             }
             $app.CheckAlive($name)
             # Closing a writing tool can put focus back in the source.

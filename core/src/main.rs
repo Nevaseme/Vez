@@ -53,8 +53,14 @@ fn parse(args: &[String]) -> Result<Request> {
             "--strict" if command == "check" && req.options["strict"].is_null() => {
                 req.options["strict"] = json!(true)
             }
+            "--render-issues" if command == "check" && req.options["renderIssues"].is_null() => {
+                req.options["renderIssues"] = json!(value()?);
+            }
             "--layout" if command == "check" && req.options["layout"].is_null() => {
                 req.options["layout"] = true.into()
+            }
+            "--pdf-standard" if req.options["pdfStandard"].is_null() => {
+                req.options["pdfStandard"] = json!(value()?);
             }
             "--ignore-system-fonts" => req.options["system"] = false.into(),
             "--tinymist" if req.exe.is_none() => req.exe = Some(value()?.into()),
@@ -99,6 +105,14 @@ fn parse(args: &[String]) -> Result<Request> {
     ensure!(
         !req.source_only || req.options["layout"] != true,
         "--layout requires compilation"
+    );
+    ensure!(
+        req.options["renderIssues"].is_null() || req.options["layout"] == true,
+        "--render-issues requires --layout"
+    );
+    ensure!(
+        !req.source_only || req.options["pdfStandard"].is_null(),
+        "--pdf-standard requires compilation"
     );
     Ok(req)
 }

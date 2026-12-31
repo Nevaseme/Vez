@@ -51,8 +51,8 @@ fn commands_never_discover_tools_from_the_manuscript_directory() -> Result<()> {
             "unused",
         )?;
     }
-    for cmd in ["open", "preview", "stats", "inspect"] {
-        let arg = if cmd == "inspect" {
+    for cmd in ["open", "preview", "stats", "inspect", "render"] {
+        let arg = if matches!(cmd, "inspect" | "render") {
             "ignored.pdf"
         } else {
             "main.typ"
@@ -69,7 +69,8 @@ fn commands_never_discover_tools_from_the_manuscript_directory() -> Result<()> {
 fn invalid_options_return_a_json_error() -> Result<()> {
     let temp = tempfile::tempdir()?;
     for cmd in [
-        "check", "compile", "inspect", "refs", "stats", "outline", "open", "preview",
+        "check", "compile", "inspect", "render", "refs", "evidence", "stats", "outline", "open",
+        "preview",
     ] {
         let r = cli(temp.path(), &[cmd, "--unknown", "--json"], 2);
         assert_eq!(r["ok"], false);

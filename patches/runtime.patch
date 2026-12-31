@@ -2,17 +2,18 @@ diff --git a/crates/cli/Cargo.toml b/crates/cli/Cargo.toml
 index 082c628e3462fe4a71d945cf59d41be8a439dc79..881abe04bb30bd7874d6e013c0f8a086d46008ec 100644
 --- a/crates/cli/Cargo.toml
 +++ b/crates/cli/Cargo.toml
-@@ -45,6 +45,9 @@ cli = [
+@@ -45,6 +45,10 @@ cli = [
  ]
  
  [dependencies]
 +serde_json.workspace = true
++image.workspace = true
 +libloading = "0.8"
 +unicode-general-category = "=1.1.0"
  anyhow.workspace = true
  askpass = { workspace = true, optional = true }
  clap = { workspace = true, optional = true }
-@@ -82,3 +85,7 @@ windows = { workspace = true, optional = true }
+@@ -82,3 +86,7 @@ windows = { workspace = true, optional = true }
  
  [target.'cfg(target_os = "windows")'.build-dependencies]
  windows_resources = { workspace = true, optional = true }
@@ -75,8 +76,9 @@ diff --git a/crates/zed/Cargo.toml b/crates/zed/Cargo.toml
 index ba87694597d8afbeb482f20884b53166a4faf57e..d7caaadccb0f188f57bbaa424add9ad0465fab8c 100644
 --- a/crates/zed/Cargo.toml
 +++ b/crates/zed/Cargo.toml
-@@ -238,6 +238,7 @@ ztracing.workspace = true
+@@ -238,6 +238,8 @@ ztracing.workspace = true
  nix = { workspace = true, features = ["user"] }
++objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
  
  [target.'cfg(target_os = "windows")'.dependencies]
 +raw-window-handle = "0.6"
@@ -84,7 +86,16 @@ index ba87694597d8afbeb482f20884b53166a4faf57e..d7caaadccb0f188f57bbaa424add9ad0
 -windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
 +windows = { workspace = true, features = ["Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_System_Pipes"] }
  gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
-@@ -322,3 +323,24 @@ osx_url_schemes = ["zed"]
+@@ -247,6 +249,8 @@ windows_resources.workspace = true
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+ sandbox_linux.workspace = true
++wl-clipboard-rs = "=0.9.5"
++x11rb = "=0.13.2"
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ gpui = { workspace = true, features = ["profiler", "wayland", "x11"] }
+@@ -322,3 +326,24 @@ osx_url_schemes = ["zed"]
  
  [package.metadata.cargo-shear]
  ignored = ["profiling", "tracing"]

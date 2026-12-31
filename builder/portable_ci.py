@@ -13,7 +13,7 @@ def suites(paths):
     selected = set()
     for path in paths:
         if path.startswith(("core/", "src/paper")) or path in {
-            "src/compiler.rs", "builder/cli_notices.py", "builder/package_cli.py",
+            "src/compiler.rs", "src/research_inputs.rs", "builder/cli_notices.py", "builder/package_cli.py",
             "licenses/typst-zed-LICENSE.txt", "licenses/tinymist-LICENSE.txt",
             "licenses/roman-numerals-rs-LICENSE.txt", "docs/commands.ja.md", "docs/commands.md",
             "tests/paper_bench.py", "LICENSE",
@@ -34,7 +34,7 @@ def suites(paths):
             selected.add("test")
         elif path.startswith("patches/") or path in {
             "Apply.ps1", "builder/core.py", "builder/patches.py", "builder/desktop_trial.py",
-            "tests/test_desktop_trial.py", "manager/typst-index.inc", "manager/example.typ",
+            "tests/test_desktop_trial.py", "tests/evidence_cli.py", "manager/typst-index.inc", "manager/example.typ",
             "docs/desktop-trial.ja.md",
         }:
             selected.update(("test", "desktop"))

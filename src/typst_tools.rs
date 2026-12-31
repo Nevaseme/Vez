@@ -384,24 +384,46 @@ fn import_chemistry(editor: &Editor, cx: &mut Context<Editor>) {
     let Some(project) = editor.project() else {
         return;
     };
+    let snapshot = b.text_snapshot();
+    let version = b.version();
     if workspace_root(project, &path, cx).is_err() {
         return;
     }
-    let source = buffer.read(cx).text();
-    let Ok(header) = chemistry::import(&source, start + at, name, true) else {
-        return;
-    };
-    if !header.is_empty() {
-        buffer.update(cx, |b, cx| b.edit([(0..0, header)], None, cx));
-    }
+    let parse =
+        cx.background_spawn(
+            async move { chemistry::import(&snapshot.text(), start + at, name, true) },
+        );
+    cx.spawn(async move |editor, cx| {
+        let Ok(header) = parse.await else { return };
+        if header.is_empty() {
+            return;
+        }
+        editor
+            .update(cx, |editor, cx| {
+                let current = buffer.read(cx);
+                if ui::vez_i18n::option("chemistry")
+                    && !editor.read_only(cx)
+                    && editor.buffer().read(cx).as_singleton().as_ref() == Some(&buffer)
+                    && current.version() == version
+                    && !current.has_conflict()
+                    && !current.read_only()
+                    && path_of(&buffer, cx).as_ref() == Some(&path)
+                {
+                    buffer.update(cx, |b, cx| b.edit([(0..0, header)], None, cx));
+                }
+            })
+            .ok();
+    })
+    .detach();
 }
 
 pub(super) fn sheet_paste(
     editor: &mut Editor,
     raw: &str,
     has_image: bool,
+    win: &mut Window,
     cx: &mut Context<Editor>,
-) -> Option<String> {
+) -> Option<()> {
     if raw.is_empty()
         || raw.len() > 1024 * 1024
         || editor.selections.count() != 1
@@ -419,17 +441,62 @@ pub(super) fn sheet_paste(
         return None;
     }
     if !table {
-        return has_image.then(|| raw.to_string());
+        editor.insert(raw, win, cx);
+        return Some(());
     }
     let snap = editor.display_snapshot(cx);
     let range = editor
         .selections
         .newest::<editor::MultiBufferOffset>(&snap)
         .range();
-    if !range.is_empty() || !figures::blank_markup(&buffer.read(cx).text(), range.start.0) {
-        return Some(raw.to_string());
+    let b = buffer.read(cx);
+    let at = range.start.0;
+    if !range.is_empty() || b.has_conflict() || b.read_only() {
+        editor.insert(raw, win, cx);
+        return Some(());
     }
-    Some(figures::table(raw).unwrap_or_else(|| raw.to_string()))
+    let snapshot = b.text_snapshot();
+    let version = b.version();
+    let anchor = editor.selections.newest_anchor().clone();
+    let raw = raw.to_owned();
+    let task = cx.background_spawn(async move {
+        if figures::blank_markup(&snapshot.text(), at)
+            && let Some(code) = figures::table(&raw)
+        {
+            code
+        } else {
+            raw
+        }
+    });
+    cx.spawn_in(win, async move |editor, cx| {
+        let code = task.await;
+        editor
+            .update_in(cx, |ed, win, cx| {
+                if ed.buffer().read(cx).as_singleton().as_ref() == Some(&buffer)
+                    && buffer.read(cx).version() == version
+                    && !buffer.read(cx).has_conflict()
+                    && !ed.read_only(cx)
+                    && ed.selections.count() == 1
+                    && ed.selections.newest_anchor() == &anchor
+                {
+                    ed.insert(&code, win, cx);
+                } else {
+                    let _ = win.prompt(
+                        gpui::PromptLevel::Warning,
+                        ui::vez_i18n::text(
+                            "The document or selection changed. Paste again.",
+                            "原稿または選択範囲が変わりました。もう一度貼り付けてください。",
+                        ),
+                        None,
+                        &["OK"],
+                        cx,
+                    );
+                }
+            })
+            .ok();
+    })
+    .detach();
+    Some(())
 }
 
 pub(super) fn doi_paste(
@@ -672,6 +739,7 @@ fn run_writing(
     let mut discovery = None;
     let mut preferred = None;
     let mut writing_snapshot = None;
+    let mut source_snapshot = None;
     let detached = mode == "new";
     let mut payload = Value::Null;
     let mut guard = None;
@@ -797,10 +865,10 @@ fn run_writing(
                     b.reversed_chars_at(start),
                     b.chars_at(end),
                     newline,
-                    cfg!(windows) && mode == "chemistry",
+                    mode == "chemistry",
                 );
                 let original = b.text_for_range(region.sent.clone()).collect::<String>();
-                mode = match region.request(original, feature, cfg!(windows), &mut payload) {
+                mode = match region.request(original, feature, &mut payload) {
                     Ok(backend) => backend,
                     Err(err) => {
                         ws.show_error(err, cx);
@@ -817,13 +885,16 @@ fn run_writing(
                 payload["chemistryAtRoot"] = json!(ui::vez_i18n::option("paste-project"));
                 selection = Some(region);
             } else if text {
-                let contents = b.text();
                 let start = if let Some(raw) = pasted {
                     let Some(from) = end.checked_sub(raw.len()) else {
                         return;
                     };
                     if start != end
-                        || contents.get(from..end) != Some(raw)
+                        || !valid_edit_range(b, from, end)
+                        || !b
+                            .text_for_range(from..end)
+                            .flat_map(str::bytes)
+                            .eq(raw.bytes())
                         || b.has_conflict()
                         || b.read_only()
                     {
@@ -833,27 +904,9 @@ fn run_writing(
                 } else {
                     start
                 };
-                // Only the Windows dialogs use UTF-16 offsets. Native reports
-                // can slice the immutable UTF-8 source snapshot directly.
-                if matches!(
-                    mode,
-                    "tm-summary"
-                        | "new-table"
-                        | "grid"
-                        | "cite"
-                        | "uncited"
-                        | "reference"
-                        | "doi-cite"
-                        | "doi-only"
-                ) || cfg!(unix)
-                {
-                    payload["start"] = json!(start);
-                    payload["end"] = json!(end);
-                } else {
-                    payload["start"] = json!(b.offset_to_offset_utf16(start).0);
-                    payload["end"] = json!(b.offset_to_offset_utf16(end).0);
-                }
-                payload["text"] = Value::String(contents);
+                payload["start"] = json!(start);
+                payload["end"] = json!(end);
+                source_snapshot = Some(b.text_snapshot());
             } else {
                 let point = |offset| {
                     let p = b.offset_to_point_utf16(offset);
@@ -978,6 +1031,10 @@ fn run_writing(
         guard = Some((ed.downgrade(), buffer, version, path));
     }
     cx.spawn_in(win, async move |ws, cx| {
+        if let Some(snapshot) = source_snapshot {
+            payload["text"] =
+                Value::String(cx.background_spawn(async move { snapshot.text() }).await);
+        }
         if let Some(scan) = discovery {
             let candidates = scan.await;
             if let Some(chosen) =
@@ -1121,15 +1178,10 @@ fn run_writing(
                 recover_draft(payload, &ws, cx).await
             } else if mode.starts_with("tm-") {
                 tinymist_tool(mode, payload, language_server, &ws, cx).await
+            } else if matches!(mode, "research" | "chemistry") {
+                research_ui::show(mode, payload, &ws, cx).await
             } else {
-                #[cfg(unix)]
-                if matches!(mode, "research" | "chemistry") {
-                    research_ui::show(mode, payload, &ws, cx).await
-                } else {
-                    writing_portable::show(mode, payload, &ws, cx).await
-                }
-                #[cfg(windows)]
-                windows_tools::request(mode, payload).await
+                writing_portable::show(mode, payload, &ws, cx).await
             };
         let result: Result<()> = async {
             let reply = res?;
@@ -1156,23 +1208,6 @@ fn run_writing(
             }
             if reply.is_null() {
                 return anyhow::Ok(());
-            }
-            if mode == "research" && reply["research"].is_object() {
-                let changes = tool_catalog::research_features()
-                    .filter_map(|key| reply["research"][key].as_bool().map(|v| (key, v)))
-                    .collect::<Vec<_>>();
-                if !changes.is_empty() {
-                    ws.update(cx, |_, cx| {
-                        settings_ui::typst_features::set_research(changes, cx)
-                    })?;
-                }
-            }
-            if mode == "chemistry"
-                && let Some(enabled) = reply["rdkit"].as_bool()
-            {
-                ws.update(cx, |_, cx| {
-                    settings_ui::typst_features::set_rdkit(enabled, cx)
-                })?;
             }
             if let Some(folder) = reply["directory"].as_str() {
                 ws.update(cx, |_, cx| {
@@ -1227,6 +1262,16 @@ fn run_writing(
                 } else {
                     (start, end)
                 };
+                let header = if let Some(function) = reply["chemistry"].as_str() {
+                    let function = function.to_owned();
+                    let snapshot = ws.update(cx, |_, cx| buffer.read(cx).text_snapshot())?;
+                    cx.background_spawn(async move {
+                        chemistry::import(&snapshot.text(), start, &function, false)
+                    })
+                    .await?
+                } else {
+                    String::new()
+                };
                 ws.update_in(cx, |_, _, cx| {
                     let ed = ed.upgrade().context("Document closed")?;
                     let b = buffer.read(cx);
@@ -1252,11 +1297,6 @@ fn run_writing(
                         wrapped.as_str()
                     } else {
                         edit
-                    };
-                    let header = if let Some(function) = reply["chemistry"].as_str() {
-                        chemistry::import(&b.text(), start, function, false)?
-                    } else {
-                        String::new()
                     };
                     buffer.update(cx, |b, cx| {
                         // A delayed lookup must not swallow the paste or subsequent typing in Undo.

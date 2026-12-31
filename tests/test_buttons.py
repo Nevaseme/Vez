@@ -25,6 +25,7 @@ SITES = {
         "check-library inspect-again dismiss-inspector typst-location empty-page "
         "key find-entry reference-kind reference-uses reference-insert label"
     ),
+    "pdf_navigator.rs": "nav-close nav-prev nav-next nav-page nav-earlier nav-later nav-target",
     "writing_ui.rs": "key",
     "writing_form.rs": "writing-close writing-submit",
     "writing_picker.rs": "input-cancel input-ok",
@@ -149,15 +150,15 @@ class Buttons(unittest.TestCase):
         self.assertIn("Stop recording", report)
         self.assertIn("ws.show_notification(", report)
 
-    def test_tool_windows(self):
-        forms = []
-        for path in (ROOT / "tools").glob("*.cs"):
-            forms += re.findall(r"\bclass\s+(\w+)\s*:\s*(?:ToolForm|Form)\b",
-                                path.read_text(encoding="utf8"))
-        self.assertCountEqual(forms, (
-            "ToolForm TableForm ImageForm PdfNavigation Library "
-            "Reader Picker ChemistryForm RdkitForm ResearchForm"
-        ).split())
+    def test_native_writing_and_pdf_navigation(self):
+        self.assertFalse(list((ROOT / "tools").glob("*.cs")))
+        self.assertFalse((ROOT / "builder/Build-Tools.ps1").exists())
+        self.assertIn("writing_image::Photo::open", src("writing_native.rs"))
+        self.assertIn("writing_picker", src("pdf_navigator.rs"))
+        for action in ("move-left", "move-right", "merge", "fill"):
+            self.assertIn(f'self.button("{action}"', src("writing_ui.rs"))
+        for name in ("Package.py", "Package.ps1"):
+            self.assertNotIn("TypstTools", (ROOT / "builder" / name).read_text(encoding="utf8"))
 
     def test_incomplete_coverage_fails(self):
         sample = ('Button::new("typst-problem", name).on_click(handler)'
@@ -170,13 +171,15 @@ class Buttons(unittest.TestCase):
 
     def test_core_commands_are_independent_of_the_windows_helper(self):
         entry = src("typst_preview.rs")
-        self.assertIn('#[cfg(windows)]\n#[path = "windows_tools.rs"]\nmod windows_tools;', entry)
-        for file in (ROOT / "src").glob("*.rs"):
-            if file.name != "windows_tools.rs":
-                self.assertNotIn('helper("TypstTools")', file.read_text(encoding="utf8"), file.name)
-        for file in ("tinymist_tools.rs", "tinymist_portable.rs", "preview_actions.rs",
-                     "live_preview.rs", "native_pdf.rs", "writing_assets.rs"):
-            self.assertNotIn("windows_tools::", src(file))
+        self.assertNotIn("windows_tools", entry)
+        for file in SRC.glob("*.rs"):
+            code = file.read_text(encoding="utf8")
+            self.assertNotIn('helper("TypstTools")', code, file.name)
+            self.assertNotIn("windows_tools::", code, file.name)
+        for name in ("research.rs", "research_ui.rs", "research_selection.rs", "molecule_source.rs"):
+            self.assertNotIn('#[cfg(unix)]\n#[path = "' + name + '"]', entry)
+        self.assertNotIn("utf16", src("research_selection.rs"))
+        self.assertIn("research_ui::show", src("typst_tools.rs"))
         self.assertIn("writing_native::paste_figure", src("typst_tools.rs"))
         self.assertIn("writing_native::new_document", src("typst_tools.rs"))
         self.assertNotIn("writing_request(", src("typst_tools.rs"))
@@ -186,14 +189,10 @@ class Buttons(unittest.TestCase):
             self.assertNotIn("windows_tools::", src(name))
             self.assertNotIn("research::worker", src(name))
             self.assertNotIn('#[cfg(unix)]\\n#[path = "' + name + '"]', entry)
-        self.assertNotIn("PresentationFramework", (ROOT / "builder/Build-Tools.ps1").read_text())
 
-    def test_flush_before_dropping_tool_pipe(self):
-        code = src("windows_tools.rs").split("input.write_all(&encoded).await?", 1)[1]
-        self.assertIn("input.flush().await?", code.split("drop(input);", 1)[0])
-        read_reply = code.index("compiler::read_limited(out,")
-        self.assertLess(code.index("drop(input);"), read_reply)
-        self.assertLess(read_reply, code.index("child.status().await?"))
+    def test_flush_before_dropping_pdf_pipe(self):
+        code = src("paper_pdf.rs").split("stream.write_all(bytes).await?", 1)[1]
+        self.assertIn("stream.flush().await?", code.split("let receive", 1)[0])
 
 
 if __name__ == "__main__":

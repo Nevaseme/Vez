@@ -21,7 +21,13 @@ fn rendered(args: &[String], command: &str) -> Result<(Value, bool)> {
     options[0] = "check".into();
     let mut req = parse(&options)?;
     ensure!(
-        !req.source_only && req.previous.is_none() && req.options["layout"] != true,
+        !req.source_only
+            && req.previous.is_none()
+            && req.options["layout"] != true
+            && req.options["pdfStandard"].is_null()
+            && req.options["checks"].is_null()
+            && req.options["strict"].is_null()
+            && req.options["profile"].is_null(),
         "This operation requires a full check without --compare"
     );
     let main = std::path::absolute(&req.main)?;
@@ -48,12 +54,111 @@ fn rendered(args: &[String], command: &str) -> Result<(Value, bool)> {
     Ok((data, json))
 }
 
+fn page_numbers(spec: &str) -> Result<Vec<u32>> {
+    let mut pages = Vec::new();
+    for range in spec.split(',') {
+        let (a, b) = range.split_once('-').unwrap_or((range, range));
+        let first = a.parse::<u32>()?;
+        let last = b.parse::<u32>()?;
+        ensure!(
+            first > 0 && first <= last && (last - first) < 32,
+            "Invalid page range"
+        );
+        for n in first..=last {
+            ensure!(
+                pages.len() < 32 && !pages.contains(&n),
+                "Choose up to 32 distinct pages"
+            );
+            pages.push(n);
+        }
+    }
+    Ok(pages)
+}
+
+fn render(args: &[String]) -> Result<(Value, bool)> {
+    let mut options = std::collections::BTreeMap::new();
+    let (mut positional, mut json, mut file) = (false, false, None);
+    let mut iter = args[1..].iter().map(String::as_str);
+    while let Some(arg) = iter.next() {
+        match if positional { "" } else { arg } {
+            "--" => positional = true,
+            "--json" if !json => json = true,
+            flag @ ("--pages" | "--dpi" | "--crop" | "-o" | "--output") => {
+                let key = if flag == "-o" { "--output" } else { flag };
+                let value = iter
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .context("Missing render option value")?;
+                ensure!(
+                    options.insert(key, value).is_none(),
+                    "Repeated option: {key}"
+                );
+            }
+            flag if flag.starts_with('-') => bail!("Invalid or repeated option: {flag}"),
+            _ if file.is_none() && !arg.is_empty() => file = Some(Path::new(arg).canonicalize()?),
+            _ => bail!("Expected one PDF file"),
+        }
+    }
+    let file = file.context("Missing PDF path")?;
+    let output = Path::new(options.get("--output").copied().unwrap_or("."));
+    let file_output = output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        && !output.is_dir();
+    let dpi = options
+        .get("--dpi")
+        .copied()
+        .unwrap_or("144")
+        .parse::<u32>()?;
+    ensure!((72..=300).contains(&dpi), "Expected 72 to 300 dpi");
+    let pages = page_numbers(options.get("--pages").copied().unwrap_or("1"))?;
+    let crop = options
+        .get("--crop")
+        .map(|v| -> Result<_> {
+            let coords = v
+                .split(',')
+                .map(str::parse::<f64>)
+                .collect::<Result<Vec<_>, _>>()?;
+            ensure!(
+                coords.len() == 4
+                    && coords.iter().all(|n| n.is_finite() && *n >= 0.)
+                    && coords[0] < coords[2]
+                    && coords[1] < coords[3],
+                "Expected --crop left,top,right,bottom"
+            );
+            Ok(coords)
+        })
+        .transpose()?;
+    let result = companion::render(
+        &file,
+        json!({"pages":pages,"dpi":dpi,"crop":crop}),
+        output,
+        file_output,
+        options.contains_key("--output"),
+        |_| Ok(()),
+    )?;
+    Ok((
+        report(
+            "render",
+            Path::new(&source_commands::filename(&file)?),
+            result,
+        ),
+        json,
+    ))
+}
+
 pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     let cmd = args.first().context(super::USAGE)?.as_str();
+    if cmd == "render" {
+        return render(args);
+    }
     if cmd == "stats" {
         return rendered(args, cmd);
     }
-    if !matches!(cmd, "open" | "preview" | "refs" | "outline" | "inspect") {
+    if !matches!(
+        cmd,
+        "open" | "preview" | "refs" | "outline" | "inspect" | "evidence"
+    ) {
         return run(parse(args)?);
     }
     let (mut json, mut unused, mut layout, mut positional) = (false, false, false, false);
@@ -61,6 +166,7 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
     let mut file = None;
     let mut root = None;
     let mut bib = Vec::new();
+    let mut evidence = std::collections::BTreeMap::new();
     let mut iter = args[1..].iter();
     while let Some(arg) = iter.next() {
         let mut value = || -> Result<PathBuf> {
@@ -73,7 +179,17 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
         match if positional { "" } else { arg.as_str() } {
             "--" => positional = true,
             "--json" if !json => json = true,
-            "--root" if matches!(cmd, "refs" | "outline") && root.is_none() => {
+            flag @ ("--key" | "--query" | "--pdf") if cmd == "evidence" => {
+                let raw = iter
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .context("Missing evidence option value.")?;
+                ensure!(
+                    evidence.insert(flag, raw.as_str()).is_none(),
+                    "Repeated evidence option."
+                );
+            }
+            "--root" if matches!(cmd, "refs" | "outline" | "evidence") && root.is_none() => {
                 root = Some(value()?)
             }
             "--bib" if cmd == "refs" => bib.push(value()?),
@@ -93,6 +209,17 @@ pub fn dispatch(args: &[String]) -> Result<(Value, bool)> {
             cmd == "preview",
         )?,
         "inspect" => companion::pdf(&file, if layout { "layout" } else { "inspect" })?,
+        "evidence" => vez_core::evidence(
+            root.as_deref()
+                .or(file.parent())
+                .context("Missing project root")?,
+            &file,
+            evidence
+                .get("--key")
+                .context("Supply a citation key with --key.")?,
+            evidence.get("--query").copied(),
+            evidence.get("--pdf").copied(),
+        )?,
         "refs" => vez_core::references(
             root.as_deref()
                 .or(file.parent())
@@ -128,6 +255,26 @@ pub fn display(data: &Value) {
         println!("Pages: {pages}");
         if let Some(count) = result["characters"].as_u64() {
             println!("Characters: {count}  Words: {}", result["words"]);
+        }
+    }
+    for image in result["images"].as_array().into_iter().flatten() {
+        println!(
+            "{}  {} x {}  {}",
+            image["page"],
+            image["width"],
+            image["height"],
+            text(&image["path"])
+        );
+    }
+    if data["command"] == "evidence" {
+        println!("{}  {}", text(&result["path"]), text(&result["sha256"]));
+        for hit in result["matches"].as_array().into_iter().flatten() {
+            println!(
+                "{}  {}  {}",
+                hit["page"],
+                text(&hit["status"]),
+                text(&hit["quote"])
+            );
         }
     }
     for item in result["headings"].as_array().into_iter().flatten() {

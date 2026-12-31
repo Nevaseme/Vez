@@ -8,7 +8,7 @@ use typst_syntax::{SyntaxNode, ast};
 #[path = "paper_paths.rs"]
 mod paths;
 pub use paths::plain;
-pub(super) use paths::target;
+pub(super) use paths::{attachment_name, target};
 
 // Include aliases and calls through the standard library. A word in prose
 // is harmless, so only reject identifiers when checking the syntax tree.

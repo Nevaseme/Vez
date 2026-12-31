@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Only selected data goes to a calculation. Structure editing on Windows
-//! additionally needs the enclosing call on the same line (Molecule.At).
+//! Only selected data goes to a calculation. Structure editing
+//! additionally needs the enclosing call on the same line.
 use super::{research_inputs, tool_catalog};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
@@ -36,7 +36,11 @@ impl Selection {
         chemistry: bool,
     ) -> Self {
         let (left, at_start) = side(before, chemistry);
-        let (right, at_end) = side(after, chemistry);
+        let (right, at_end) = if newline {
+            (0, true)
+        } else {
+            side(after, chemistry)
+        };
         Self {
             sent: original.start - left..original.end + right,
             original,
@@ -55,7 +59,6 @@ impl Selection {
         &self,
         text: String,
         feature: Option<&'static str>,
-        windows: bool,
         request: &mut Value,
     ) -> Result<&'static str> {
         let local = self.local();
@@ -77,14 +80,8 @@ impl Selection {
                 "Select one complete research block. / 研究ブロック全体を選択してください。",
             )?
         };
-        let (start, end) = if windows {
-            let start = text[..local.start].encode_utf16().count();
-            (start, start + selected.encode_utf16().count())
-        } else {
-            (local.start, local.end)
-        };
-        request["start"] = json!(start);
-        request["end"] = json!(end);
+        request["start"] = json!(local.start);
+        request["end"] = json!(local.end);
         request["feature"] = json!(feature);
         request["keepInputs"] = json!(self.whole);
         request["text"] = Value::String(text);
@@ -95,7 +92,7 @@ impl Selection {
         })
     }
 
-    // Replies from both backends are byte offsets even when the request used UTF-16.
+    // All platforms use byte offsets relative to the captured region.
     pub fn edit(&self, range: Range<usize>, block: bool) -> Result<Range<usize>> {
         ensure!(
             range.start <= range.end && range.end <= self.sent.len(),
@@ -104,7 +101,10 @@ impl Selection {
         if block {
             ensure!(self.whole && range == self.local(), "Select whole lines");
         }
-        Ok(self.sent.start + range.start..self.sent.start + range.end)
+        // A line selection includes its separator. The editable block supplies
+        // its own, but replacing plain results must not join the next paragraph.
+        let keep_newline = self.newline && !block && !range.is_empty() && range == self.local();
+        Ok(self.sent.start + range.start..self.sent.start + range.end - usize::from(keep_newline))
     }
 }
 
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_operation_wins_and_offsets_match_the_selected_backend() -> Result<()> {
+    fn saved_operation_wins_and_offsets_are_utf8() -> Result<()> {
         for (input, feature, backend) in [
             (
                 json!({"mode":"rdkit","data":"CCO","option":"mono"}),
@@ -138,20 +138,12 @@ mod tests {
             let block = research_inputs::wrap(&input, "結果 🧪", true)?;
             assert!(research_inputs::starts_block(block.chars()));
             let region = take(&block, 0..block.len(), false);
-            for windows in [false, true] {
+            {
                 let mut request = json!({});
-                assert_eq!(
-                    region.request(block.clone(), None, windows, &mut request)?,
-                    backend
-                );
+                assert_eq!(region.request(block.clone(), None, &mut request)?, backend);
                 assert_eq!(request["feature"], feature);
                 assert_eq!(request["inputs"], input);
-                let end = if windows {
-                    block.encode_utf16().count()
-                } else {
-                    block.len()
-                };
-                assert_eq!(request["end"], end);
+                assert_eq!(request["end"], block.len());
                 assert_eq!(region.edit(0..block.len(), true)?, 0..block.len());
             }
         }
@@ -175,6 +167,20 @@ mod tests {
         assert!(!take("abc\ndef", 1..3, false).whole);
         assert!(take("abc\ndef", 0..4, false).whole);
         assert!(take("abc\ndef", 4..7, false).whole);
+    }
+
+    #[test]
+    fn whole_line_results_keep_the_separator_and_never_send_the_next_line() -> Result<()> {
+        let source = "一行目\nエタノール\n次の段落";
+        let first = source.find('エ').unwrap();
+        let end = source.find('次').unwrap();
+        for chemistry in [false, true] {
+            let s = take(source, first..end, chemistry);
+            assert_eq!(&source[s.sent.clone()], "エタノール\n");
+            assert_eq!(&source[s.edit(s.local(), false)?], "エタノール");
+            assert_eq!(&source[s.edit(s.local(), true)?], "エタノール\n");
+        }
+        Ok(())
     }
 
     #[test]

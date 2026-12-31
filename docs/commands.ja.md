@@ -30,10 +30,12 @@ vez --help
 | `capabilities` | — | `--json` | 実行可能なコマンド、オプション、同梱ツールを調べる。 | `vez capabilities --json` |
 | `open` | `PATH` | `--json` | Vez でファイルやフォルダーを開く。 | `vez open .` |
 | `preview` | `SOURCE` | `--json` | 原稿を開き、F8 と同じプレビューを依頼する。 | `vez preview report.typ` |
-| `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版に成功したら PDF を作成または置換する。 | `vez compile report.typ -o draft.pdf` |
-| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
+| `compile` | `SOURCE` | `--output`, `--pdf-standard`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版に成功したら PDF を作成または置換する。 | `vez compile report.typ -o draft.pdf` |
+| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--render-issues`, `--pdf-standard`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | 組版してエラーと警告を調べる。出力用の PDF は残さない。 | `vez check report.typ --json` |
+| `render` | `PDF` | `--pages`, `--dpi`, `--crop`, `--output`, `--json` | 指定したページを PNG に書き出す。同梱の PDF ワーカーが必要。 | `vez render draft.pdf --pages 1,3-5 -o images` |
 | `inspect` | `PDF` | `--layout`, `--json` | PDF のページ数としおりを読み取る。 | `vez inspect draft.pdf --layout` |
 | `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--json` | BibTeX・Hayagriva YAML の各文献が原稿に引用されているか調べる。 | `vez refs report.typ --unused` |
+| `evidence` | `SOURCE` | `--root`, `--key`, `--query`, `--pdf`, `--json` | ローカルの原典 PDF を検索し、記録した抜粋を照合する。同梱の PDF ワーカーが必要。 | `vez evidence report.typ --key survey --query "control group" --json` |
 | `outline` | `SOURCE` | `--root`, `--json` | 見出しをファイル名、行番号、階層とともに列挙する。 | `vez outline report.typ` |
 | `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | 組版結果からページ数、文字数、単語数を求める。 | `vez stats report.typ --json` |
 
@@ -48,13 +50,21 @@ vez --help
 
 | オプション | 短縮形 | 値 | 省略時 | 効果 |
 | --- | --- | --- | --- | --- |
-| `--output` | `-o` | `PDF` | 原稿と同じ場所・同じ名前の PDF | 既存フォルダーの `.pdf` を指定。成功すると確認なしで置き換える。 |
+| `--output` | `-o` | `PATH` | 原稿と同名の PDF または現在のフォルダー | `compile` は既存フォルダーの PDF、`render` は出力フォルダーか単一の PNG を指定。指定した場所の同名の出力を置き換える。 |
+| `--pages` | — | `SPEC` | `1` | 1 始まりで `1,3-5` のように最大 32 ページを指定。重複は不可。 |
+| `--dpi` | — | `DPI` | `144` | 解像度は 72～300 dpi。ページ全体で幅 3,072、高さ 16,384 ピクセルまで。 |
+| `--crop` | — | `L,T,R,B` | ページ全体 | 左上を原点にポイント単位で左、上、右、下を指定。 |
+| `--pdf-standard` | — | `STANDARD` | 指定なし | 組版時に PDF の規格を指定する。例は `a-2b`（PDF/A-2b）と `ua-1`（PDF/UA-1）。プロファイルの `pdfStandard` と同じ値を使用。 |
+| `--render-issues` | — | `DIR` | 出力なし | `check --layout` の警告ページを最大 16 枚、位置が分かる場合は赤枠付きで出力。`renderedPages` にページ番号と出力先を記録。 |
 | `--root` | — | `DIR` | 原稿があるフォルダー | プロジェクトの最上位フォルダー。原稿と参照する文献ファイルをこの中に置く。 |
 | `--input` | — | `KEY=VALUE` … | 追加なし | `sys.inputs` に文字列を渡す。キーは重複不可。 |
 | `--font-path` | — | `DIR` … | 追加なし | フォントの検索先に既存のフォルダーを加える。 |
 | `--ignore-system-fonts` | — | — | システムフォントも検索 | システムフォントの自動検索を止める。 |
 | `--layout` | — | — | 検査なし | 文字の重なりやはみ出し、紙端の図表、ページ末の見出しの候補をページ別に警告。 |
 | `--bib` | — | `BIB` … | `#bibliography(…)` から検出 | 指定した `.bib`、`.yaml`、`.yml` だけを調べる。 |
+| `--key` | — | `KEY` | 必須 | 原典の文献を一意に識別する引用キーを指定する。 |
+| `--query` | — | `TEXT` | 登録済みの抜粋を照合 | 原典 PDF の文字層を検索し、一致位置を最大32ページ分返す。 |
+| `--pdf` | — | `FILE` | 登録済みの PDF または文献に添付した PDF | プロジェクト内の相対パスで原典 PDF を指定する。 |
 | `--unused` | — | — | 全件 | 引用が見つからなかった文献だけを表示。 |
 | `--context` | — | — | 省略 | 各文献の引用位置、見出しの階層、引用を含む文と前後の原稿を含める。 |
 | `--duplicates` | — | — | 全件 | キーの重複と、識別子または題名・年・筆頭著者が一致する文献をまとめる。 |
@@ -89,7 +99,7 @@ $report.diagnostics | Format-Table code, severity, path, line, column, page, mes
 vez check report.typ --layout --compare before.json --json > after.json
 ```
 
-`check` は `rules` が `manuscript/3` の報告を出力します。`main` と `diagnostics[].path` はプロジェクト相対です。行・Unicode 文字列の列・ページ番号は1から始まります。PDF の警告は `origin` が `vez-pdf` で、`bounds` はページ左上からポイント単位の左・上・右・下です。`pages` は検査したページ数、`coverage.layout` は `checked`、`not_run`、`unverifiable` のいずれかです。`vez: open manuscript report` は手元で検査を再実行し、一致した報告だけを開きます。
+`check` は `rules` が `manuscript/4` の報告を出力します。`main` と `diagnostics[].path` はプロジェクト相対です。行・Unicode 文字列の列・ページ番号は1から始まります。PDF の警告は `origin` が `vez-pdf` で、`bounds` はページ左上からポイント単位の左・上・右・下です。`pages` は検査したページ数、`coverage.layout` は `checked`、`not_run`、`unverifiable` のいずれかです。`vez: open manuscript report` は手元で検査を再実行し、一致した報告だけを開きます。
 
 終了コード `0` は検査完了、`1` はエラー検出、`2` は引数・実行環境の問題、`3` は検査範囲の不足です。`ok` だけで論文の正しさは判断できません。`coverage` と `findings` を読み、原典と主張の対応は著者が判断します。`@local` と `@preview` は取得済みの版を使用し、見つからない場合は `VEZ_PACKAGE_UNAVAILABLE` が出ます。
 
@@ -102,6 +112,12 @@ vez check report.typ --layout --compare before.json --json > after.json
 
 既定の検査は `draft`、`captions`、`hardcoded-refs`、`units`、`unused-labels` です。参照のない重複ラベルも調べるには `--checks default,duplicate-labels` を指定します。`--compare` の `diagnosticDiff` は行番号の移動を無視します。検査条件や範囲が違うときは `comparable` が `false` になります。
 
+`check --layout` は、一度の組版で得た PDF のしおりと本文、内部リンク周辺の文字を照合します。`headings`、`references`、`labels` の `page` は 1 始まりです。同名見出し、未参照ラベル、前後の文脈が一致しない参照などは `null` になり、`coverage.pageMapping` は `unverifiable` になります。図表が初出参照より前か 3 ページ以上後にあると `VEZ_FLOAT_DRIFT` で知らせます。
+
+`vez check report.typ --layout --render-issues review --json` は警告ページを `review/page-0001.png` などに保存します。画像の出力先は再検証時に使いません。`vez render draft.pdf --pages 2 --crop 40,60,320,220 -o detail.png` で個別の範囲も確認できます。画像は 1 枚 16,777,216 ピクセル、1 回の実行で合計 134,217,728 ピクセルが上限です。既存の PNG は出力先を明示した場合に置き換えます。
+
+`VEZ_LOW_DPI_IMAGE` は表示寸法から求めた実効解像度が 150 dpi 未満の場合に出ます。プロファイルの `minImageDpi` で変更できます。`VEZ_FONT_FALLBACK` は不明なフォント、または単一の静的な第一候補が PDF 内で確認できない場合に出ます。個々の字形の有無は判定しません。`pdfStandard` は Tinymist の組版時に適用します。
+
 投稿先ごとの規定を `.vez/profiles/journal.json` に保存する例です。`schema` と1つ以上の検査項目が必要です。
 
 ```json
@@ -110,6 +126,8 @@ vez check report.typ --layout --compare before.json --json > after.json
   "minPages": 2,
   "maxPages": 8,
   "paper": "a4",
+  "minImageDpi": 300,
+  "pdfStandard": "a-2b",
   "maxCharacters": 12000,
   "abstractHeading": "Abstract",
   "maxAbstractCharacters": 600,

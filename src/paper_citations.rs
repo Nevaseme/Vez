@@ -432,6 +432,17 @@ pub struct ReferenceOptions {
     pub context: bool,
 }
 
+#[allow(dead_code)] // The editor already has a user-selected bibliography.
+pub(super) fn locate_key(root: &Path, main: &Path, key: &str) -> Result<String> {
+    let project = Project::read(root, main, &Buffers::new(), None)?;
+    let lib = Library::read(root, &project, &Buffers::new(), &[])?;
+    ensure!(lib.errors.is_empty(), "Cannot read the bibliography.");
+    let mut found = lib.records.iter().filter(|(_, row)| row.key == key);
+    let (source, _) = found.next().context("Unknown bibliography key.")?;
+    ensure!(found.next().is_none(), "Ambiguous bibliography key.");
+    Ok(source.clone())
+}
+
 #[allow(dead_code)]
 pub fn references(
     root: &Path,
@@ -447,6 +458,7 @@ pub fn references(
         options.context,
         Default::default(),
         None,
+        false,
     )?;
     ensure!(
         !bib.is_empty()

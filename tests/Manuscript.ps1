@@ -47,9 +47,18 @@ function Select-EvidenceRow([string]$Pattern){
 }
 function Test-EvidencePaper {
     Open-EvidenceReport 118
-    Select-EvidenceRow 'Recorded excerpt.+original\.pdf.+Page 2.+1\.3'
+    Select-EvidenceRow '(Recorded|Located) excerpt.+original\.pdf.+Page 2.+1\.3'
     Wait-PreviewControl 'reference PDF tab' { $app.Titles().Contains('original.pdf') } 16 | Out-Null
     Wait-PreviewControl 'reference PDF at the recorded page' { Get-EditorButton '^2 / 2$' } 25 | Out-Null
+    if($pdfArgs -contains '--layout'){
+        $proof=(Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json).findings[0].evidence
+        if($proof.quoteStatus -ne 'found' -or $proof.pdfBounds.Count -ne 4){throw 'Original excerpt not located'}
+        $coords=($proof.pdfBounds | ForEach-Object {([double]$_).ToString('F2',[Globalization.CultureInfo]::InvariantCulture)}) -join ','
+        Wait-PreviewControl 'painted excerpt matches CLI points' {
+            Select-String -LiteralPath $log -SimpleMatch "PDF excerpt frame page 2 at $coords" -Quiet
+        } 20 | Out-Null
+        Write-Host 'PASS verified excerpt rectangle on the reference PDF'
+    }
     Write-Host 'Opened the selected reference PDF at page 2 in the active workspace'
     $app.Key(116)
     Wait-PreviewControl 'back to manuscript' { Get-EditorButton '^Language: Typst$' } | Out-Null
@@ -66,13 +75,21 @@ function Test-EvidencePaper {
     }
     $app.Key(115)
     Wait-PreviewControl 'save corrected values' {
-        $text=[IO.File]::ReadAllText($paper)
-        $text.Contains('#box[1.3]') -and $text.Contains('#box[4]')
+        $text=Read-PreviewFixture $paper
+        $null -ne $text -and $text.Contains('#box[1.3]') -and $text.Contains('#box[4]')
     } | Out-Null
+    # A standalone report has no PDF quote worker. Zed compares under
+    # current conditions and must agree with the bundled CLI in both modes.
+    $bundled=& "$slotDir\app\vez.exe" check $paper --tinymist $server @pdfArgs --json --compare $reportPath | ConvertFrom-Json
+    $expected=if($pdfArgs -contains '--layout'){'resolved'}else{'recheck'}
+    if($LASTEXITCODE -or !$bundled.conditions.pdfQuote -or @($bundled.comparison | Where-Object change -eq $expected).Count -ne 2 -or
+        @($bundled.findings | Where-Object state -eq consistent).Count -ne 2){
+        throw 'Bundled CLI did not confirm the new values and inspection conditions'
+    }
     Open-EvidenceReport 117
     Wait-PreviewControl 'Zed comparison' {
         $labels=@((Get-PreviewElements).Name)
-        ($labels -match 'Resolved.+speed').Count -and ($labels -match 'Resolved.+result').Count
+        ($labels -match "$expected.+speed.+Values match").Count -and ($labels -match "$expected.+result.+Values match").Count
     } 25 | Out-Null
     $result=& $Cli check $paper --tinymist $server @pdfArgs --json --compare $reportPath | ConvertFrom-Json
     if($LASTEXITCODE -or ($result.comparison | Where-Object change -eq resolved).Count -ne 2){

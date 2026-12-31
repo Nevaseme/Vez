@@ -113,7 +113,7 @@ class DesktopTrial(unittest.TestCase):
                 options[options.index("-o") + 1].write_bytes(b"%PDF-test")
             if action in ("check", "compile"):
                 return trial.encoded({"coverage": {"compile": "checked", "layout": "checked", "profile": "checked"},
-                                      "rules": "manuscript/3", "pages": 1, "success": True, "diagnostics": []})
+                                      "rules": "manuscript/4", "pages": 1, "success": True, "diagnostics": []})
             return trial.encoded({"result": {"headings": [{"title": "Trial"}], "pages": pages, "characters": 5,
                                              "entries": [{"key": "a/b", "used": True,
                                                           "citations": [{"context": {"headingPath": ["Trial"]}}]},

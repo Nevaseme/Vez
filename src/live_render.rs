@@ -28,6 +28,7 @@ impl Render for Live {
             self.window = Some(Window::window_handle(window));
         }
         if !self.visible {
+            self.trim_hidden = None;
             self.visible = true;
             self.refresh(cx);
             if self.follow && self.ready.get_mut().is_none() {

@@ -4,7 +4,7 @@ use super::*;
 
 enum PrintedOutput {
     Pdf(Arc<saved_preview::Output>, String),
-    Page(Arc<saved_preview::Output>, u32, u32),
+    Page(Arc<gpui::RenderImage>, u32, u32),
 }
 
 impl PrintedOutput {
@@ -31,7 +31,14 @@ impl PrintedOutput {
                     )
                     .await?;
                 let (number, total) = output.page.context("Missing page number")?;
-                Ok(Self::Page(output, number, total))
+                // Decode on the compile executor. The file cache retains
+                // compressed pages only, and a mounted page owns one texture.
+                let reader = image::ImageReader::with_format(
+                    std::io::BufReader::new(std::fs::File::open(&output.path)?),
+                    image::ImageFormat::Png,
+                );
+                let page = writing_picker::Picture::new(reader.decode()?.into_rgba8());
+                Ok(Self::Page(page.image, number, total))
             }
             Mode::Pdf | Mode::Draft | Mode::Edit => {
                 let binary = preview_platform::tinymist()?;
@@ -53,17 +60,16 @@ impl PrintedOutput {
     }
 }
 
-pub(super) struct PrintedPage(Arc<saved_preview::Output>);
+pub(super) struct PrintedPage(Arc<gpui::RenderImage>);
 impl Render for PrintedPage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .image_cache(gpui::retain_all("printed-page"))
             .id("typst-page")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .child(gpui::img(self.0.path.clone()).w_full().h_auto())
+            .child(gpui::img(self.0.clone()).w_full().h_auto())
     }
 }
 
@@ -122,14 +128,18 @@ impl Preview {
     }
     fn mount_page(
         &mut self,
-        file: Arc<saved_preview::Output>,
+        image: Arc<gpui::RenderImage>,
         index: u32,
         total: u32,
         cx: &mut Context<Self>,
     ) {
         self.page = index;
         self.pages = total;
-        let page = cx.new(|_| PrintedPage(file));
+        let page = cx.new(|cx: &mut Context<PrintedPage>| {
+            cx.on_release(|page, cx| cx.drop_image(page.0.clone(), None))
+                .detach();
+            PrintedPage(image)
+        });
         if let Some(handle) = self.floating {
             handle
                 .update(cx, |f, _, cx| {
@@ -824,9 +834,9 @@ impl Preview {
                 }
                 p.page_cache = cache;
                 match result {
-                    Ok(PrintedOutput::Page(file, index, total)) => {
+                    Ok(PrintedOutput::Page(image, index, total)) => {
                         p.failed = false;
-                        p.mount_page(file, index, total, cx);
+                        p.mount_page(image, index, total, cx);
                         p.pdf_note =
                             Some("Low RAM · save to update · Live restores Tinymist".into());
                     }

@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 import runpy
 import unittest
-from urllib.parse import urlparse
+import json
+import subprocess
+import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools" / "research"
@@ -13,40 +16,94 @@ TOOLS = ROOT / "tools" / "research"
 
 class Research(unittest.TestCase):
     def test_pinned_components_and_settings(self):
-        parts = set()
-        for line in (TOOLS / "packages.tsv").read_text().splitlines():
-            name, url, size, digest, uncompressed = line.split("\t")
-            self.assertNotIn(name, parts)
-            parts.add(name)
-            self.assertRegex(name, r"^[a-z0-9-]+$")
-            self.assertEqual(urlparse(url).scheme, "https")
-            self.assertIn(urlparse(url).hostname, {"www.python.org", "files.pythonhosted.org"})
-            self.assertRegex(digest, r"^[a-f0-9]{64}$")
-            self.assertGreater(int(uncompressed), int(size))
-        cs = (ROOT / "tools/ResearchKit.cs").read_text(encoding="utf-8")
+        native = runpy.run_path(str(TOOLS / "portable.py"))
+        cases = runpy.run_path(str(ROOT / "tests/portable_research.py"))["CASES"]
         catalog = (ROOT / "src/tool_catalog.rs").read_text(encoding="utf-8")
         ids = re.findall(r'\(\s*"(\w+)",\s*Research,\s*Typst,', catalog)
-        self.assertTrue({"research","rdkit","chemistry"} <= set(ids))
-        modules = re.findall(r'new ResearchKit\("(\w+)","(\w+)","([^"]+)","([^"]+)"\)', cs)
-        self.assertCountEqual([key for key in ids if key not in ("research","rdkit","chemistry")],
-                              [m[0] for m in modules])
-        for feature, _, _, operations in modules:
+        self.assertCountEqual(ids, ["research", "chemistry", *native["PACKAGES"]])
+        self.assertCountEqual(cases, native["PACKAGES"])
+        ui = (ROOT / "src/research_ui.rs").read_text(encoding="utf-8")
+        defined = set()
+        for feature, (module, example, _) in cases.items():
             rows = re.search(rf'"{feature}"\s*=>\s*&\[(.*?)\]', catalog, re.S)[1]
-            self.assertEqual(re.findall(r'\(\s*"(\w+)"', rows), operations.split(), feature)
-        self.assertEqual(parts, {"python"} | {lib for _, _, libs, _ in modules for lib in libs.split()})
-        for _, module, _, _ in modules:
-            code = "\n".join((TOOLS / f"{f}.py").read_text(encoding="utf-8") for f in ["common", module])
-            self.assertLess(len(code), 26000, "keep worker under Windows command-line limit")
+            ops = re.findall(r'\(\s*"(\w+)"', rows)
+            self.assertIn(example.get("mode", feature), ops)
+            self.assertFalse(defined.intersection(ops))
+            defined.update(ops)
+            code = (TOOLS / "portable.py").read_text(encoding="utf-8")
+            if feature == "rdkit":
+                code += "\n" + (TOOLS.parent / "rdkit_worker.py").read_text(encoding="utf-8")
+            else:
+                self.assertIn(f"vez_research/{module}.py", ui)
+                code += "".join("\n" + (TOOLS / f"{f}.py").read_text(encoding="utf-8")
+                                for f in ["common", module]) + "\nmain()\n"
+            # Include interpreter path headroom, quoting and UTF-16 expansion.
+            args = ["python.exe", "-I", "-S", "-B", "-X", "utf8", "-c", code, feature, "run"]
+            self.assertLess(len(subprocess.list2cmdline(args).encode("utf-16-le")) // 2, 31000)
             tree = ast.parse(code)
-            self.assertTrue({"probe", "run", "main"} <= {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
+            if feature != "rdkit":
+                self.assertTrue({"probe", "run", "main"} <= {n.name for n in tree.body if isinstance(n, ast.FunctionDef)})
             for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
                 self.assertNotIn(ast.unparse(call.func).split(".")[-1], {"exec", "eval", "parse_expr", "sympify"})
+        self.assertEqual(len(defined), 23)
+        self.assertLess((TOOLS / "portable.tsv").stat().st_size, 65535)
+
+    def test_corrupt_download_does_not_escape_or_change_the_installation(self):
+        native = runpy.run_path(str(TOOLS / "portable.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "package.whl"
+            bad.write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                native["check_file"](bad, 3, "0" * 64)
+            with self.assertRaisesRegex(ValueError, "size"):
+                native["check_file"](bad, 2, "0" * 64)
+            for name in ("../unowned.typ", "/root", "a/../x", r"..\x", "data:extra", "space./x"):
+                with zipfile.ZipFile(bad, "w") as archive:
+                    archive.writestr(name, b"not allowed")
+                with self.assertRaisesRegex(ValueError, "Unsafe"):
+                    native["extract"](bad, root / "work")
+                self.assertFalse((root / "unowned.typ").exists())
+            with zipfile.ZipFile(bad, "w") as archive:
+                link = zipfile.ZipInfo("link")
+                link.external_attr = 0o120777 << 16
+                archive.writestr(link, b"../elsewhere")
+            with self.assertRaisesRegex(ValueError, "Unsafe"):
+                native["extract"](bad, root / "work")
+
+    def test_remove_respects_ownership_modifications_and_shared_components(self):
+        native = runpy.run_path(str(TOOLS / "portable.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = "d" * 64
+            folder = root / digest
+            folder.mkdir()
+            file = folder / "source.py"
+            file.write_bytes(b"test")
+            with self.assertRaisesRegex(ValueError, "component"):
+                native["collect"](root, [digest])
+            with self.assertRaises(ValueError):
+                native["collect"](root, ["../unowned.typ"])
+            (folder / ".vez-component").write_text(digest)
+            index = folder / ".vez-files"
+            index.write_text(json.dumps(native["inventory"](folder)))
+            record = root / "plots.json"
+            record.write_text(json.dumps({"owner": "Vez/plots", "components": [digest]}))
+            native["collect"](root, [digest])
+            self.assertTrue(file.exists())
+            record.unlink()
+            file.write_bytes(b"changed")
+            native["collect"](root, [digest])
+            self.assertEqual(file.read_bytes(), b"changed")
+            index.write_text(json.dumps(native["inventory"](folder)))
+            native["collect"](root, [digest])
+            self.assertFalse(folder.exists())
 
     def test_platform_matrix(self):
         native = runpy.run_path(str(TOOLS / "portable.py"))
         lock = (TOOLS / "portable.tsv").read_text()
         for os_name, arch in (("Darwin","x86_64"), ("Darwin","arm64"),
-                              ("Linux","x86_64"), ("Linux","aarch64")):
+                              ("Linux","x86_64"), ("Linux","aarch64"), ("Windows","AMD64")):
             for minor in (12, 13, 14):
                 for feature in native["PACKAGES"]:
                     selected = native["select"](lock,feature,os_name,arch,minor)

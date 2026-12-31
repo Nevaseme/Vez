@@ -329,14 +329,20 @@ function Test-ReaderButtons([string]$Pdf){
         }
         Invoke-EditorButton '^Reload$'
         Wait-EditorButton '^\d+ / 3$' | Out-Null
-        # Native navigation works before opening the optional Windows viewer.
+        # The page navigator runs inside the current PDF pane.
         Invoke-EditorButton '^Pages$'
         Invoke-EditorButton '^Go to page$' MenuItem
         Wait-EditorButton '^Close$' | Out-Null
         Invoke-EditorButton '^Close$'
         Invoke-EditorButton '^Pages$'
-        Invoke-EditorButton '^Thumbnails and bookmarks… \(Windows\)$' MenuItem
-        Close-TestDialog 'reader.pdf'
+        Invoke-EditorButton '^Thumbnails and bookmarks…$' MenuItem
+        Wait-EditorButton '^Page 3$' | Out-Null
+        Invoke-EditorButton '^Page 2$'
+        Wait-EditorButton '^2 / 3$' | Out-Null
+        Invoke-EditorButton '^Pages$'
+        Invoke-EditorButton '^Thumbnails and bookmarks…$' MenuItem
+        Invoke-EditorButton '^Close$'
+        Wait-EditorButton '^2 / 3$' | Out-Null
         Invoke-EditorButton '^Open in separate window$'
         Invoke-EditorButton '^Return to tab$'
         Wait-EditorButton '^Open in separate window$' | Out-Null

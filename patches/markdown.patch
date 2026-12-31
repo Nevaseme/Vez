@@ -146,6 +146,16 @@ index b77708b9425f077e9ca29dc38d715ccba82389f0..196dbace3904087d36c96d148492326c
                      let text = &parsed_markdown.source[range.clone()];
                      if let Some(current_code_block_text) = &mut current_code_block_text {
                          current_code_block_text.push_str(text);
+@@ -3629,6 +3664,9 @@ impl Element for MarkdownElement {
+ 
+         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+         rendered_markdown.element.prepaint(window, cx);
++        if let Some(sheet) = self.markdown.read(cx).parsed_markdown.math.clone() {
++            sheet.visible(&rendered_markdown.text, &self.markdown, cx);
++        }
+         self.autoscroll(&rendered_markdown.text, window, cx);
+         hitbox
+     }
 diff --git a/crates/markdown/src/parser.rs b/crates/markdown/src/parser.rs
 index 07e7541de122e1fa59fe9ba67ff5dc947b90dfa7..c4725cfd6480770f2cf3dd11d20ac32da308c33f 100644
 --- a/crates/markdown/src/parser.rs

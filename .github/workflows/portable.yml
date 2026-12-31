@@ -13,6 +13,7 @@ on:
       - "manager/example.typ"
       - "docs/desktop-trial.ja.md"
       - "tests/test_desktop_trial.py"
+      - "tests/evidence_cli.py"
       - "core/**"
       - "builder/cli_notices.py"
       - "builder/package_cli.py"
@@ -143,7 +144,7 @@ jobs:
           vez="core/target/release/vez$exe"
           "$py" builder/cli_notices.py --out .build/cli-notices.zip
           "$py" builder/package_cli.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --notices .build/cli-notices.zip --out out/cli
-          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md'
+          git archive --format=zip --output=out/cli/vez-cli-source.zip HEAD core src/compiler.rs src/research_inputs.rs 'src/paper*.rs' builder/cli_notices.py builder/package_cli.py builder/tinymist.json licenses/tinymist-LICENSE.txt licenses/typst-zed-LICENSE.txt licenses/roman-numerals-rs-LICENSE.txt LICENSE tests/paper_bench.py 'docs/commands*.md'
           "$py" tests/paper_bench.py --vez "$vez" --tinymist "$VEZ_TEST_TINYMIST" --runs 3 > out/cli/timing.json
           cd out/cli
           "$py" -c 'import hashlib, pathlib; [print(hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), " " + p.name) for p in sorted(pathlib.Path(".").glob("vez-cli-*"))]' > SHA256SUMS
@@ -160,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     concurrency:
@@ -171,8 +172,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install, run and remove isolated research tools
+        shell: bash
         run: |
-          for version in python3.12 python3.13 python3.14; do
+          for version in python3.12 python3.13 python3.14 python python3; do
             if command -v "$version" >/dev/null; then exec "$version" -I -B tests/portable_research.py; fi
           done
           exit 1

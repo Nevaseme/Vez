@@ -55,7 +55,6 @@ pub enum Message {
     Saving,
     CheckingSource,
     PdfSavedOnly,
-    WindowsPdf,
 }
 
 impl Message {
@@ -86,9 +85,6 @@ impl Message {
                 Self::CheckingSource => "Checking source…",
                 Self::PdfSavedOnly => {
                     "Edit PDF uses the saved manuscript. Save all chapters and refresh the PDF first."
-                }
-                Self::WindowsPdf => {
-                    "The thumbnail and bookmark window requires the Windows helper."
                 }
             },
         }

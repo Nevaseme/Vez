@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+#[path = "pdf_navigator.rs"]
+mod pdf_navigator;
 #[path = "pdf_save.rs"]
 mod pdf_save;
 pub(super) struct PdfFile {
@@ -161,6 +163,7 @@ impl ReadingTab {
         ws: &mut Workspace,
         path: PathBuf,
         page: Option<usize>,
+        bounds: Option<[f32; 4]>,
         win: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Result<()> {
@@ -184,6 +187,7 @@ impl ReadingTab {
                     view.restore(pos);
                 }
                 view.go_to_page(page, cx);
+                view.show_excerpt(page, bounds, cx);
                 Ok(())
             })
         })
@@ -331,9 +335,11 @@ impl Item for ReadingTab {
     }
     fn deactivated(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.floating.is_none() && !self.moving {
-            self.surface.read(cx).save(cx);
-            let view = self.surface.read(cx).view.clone();
-            view.update(cx, |v, _| v.hide());
+            self.surface.update(cx, |s, cx| {
+                s.save(cx);
+                s.clear_navigation(cx);
+                s.view.update(cx, |v, cx| v.hide(cx));
+            });
         }
     }
 }
@@ -357,6 +363,8 @@ impl Render for ReadingTab {
 }
 
 struct PdfSurface {
+    navigator: Option<pdf_navigator::Navigator>,
+    visibility: Option<(gpui::AnyWindowHandle, Subscription)>,
     owner: WeakEntity<ReadingTab>,
     path: PathBuf,
     view: Entity<Live>,
@@ -446,10 +454,14 @@ impl PdfSurface {
         (view, observer, owner_id, embedded_pages)
     }
     fn new(path: PathBuf, owner: WeakEntity<ReadingTab>, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|surface, cx| surface.clear_navigation(cx))
+            .detach();
         let stamp = Self::stamp(&path);
         let (view, observer, owner_id, embedded_pages) = Self::load(&path, stamp, cx);
         let bar = view.read(cx).bar();
         Self {
+            navigator: None,
+            visibility: None,
             path,
             owner,
             view,
@@ -500,16 +512,13 @@ impl PdfSurface {
                             target.update(cx, |s, cx| s.command("goto", cx)).ok();
                         },
                     );
-                    if has_windows_tools() {
+                    {
                         let advanced = weak.clone();
                         menu = menu.entry(
-                            text(
-                                "Thumbnails and bookmarks… (Windows)",
-                                "縮小表示としおり…（Windows）",
-                            ),
+                            text("Thumbnails and bookmarks…", "縮小表示としおり…"),
                             None,
-                            move |_, cx| {
-                                advanced.update(cx, |s, cx| s.command("browse", cx)).ok();
+                            move |win, cx| {
+                                advanced.update(cx, |s, cx| s.browse(win, cx)).ok();
                             },
                         );
                     }
@@ -647,74 +656,31 @@ impl PdfSurface {
         .detach();
     }
 
-    fn dialog(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+    fn add_note(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let v = self.view.read(cx);
-        let selected = v.selected_span();
-        if mode == "pdf-note" && selected.is_none() {
+        let Some((p, a, b)) = self.view.read(cx).selected_span() else {
             self.view.update(cx, |v, cx| {
                 v.message(ui::vez_i18n::label("Select PDF text first").into(), cx)
             });
             return;
-        }
-        let payload = if mode == "pdf-note" {
-            Value::Null
-        } else {
-            let pages: Vec<_> = v.notes().iter().map(|n| n.0 + 1).collect();
-            let notes: Vec<_> = v
-                .notes()
-                .iter()
-                .map(|n| format!("{}  ·  {}", n.0 + 1, n.3))
-                .collect();
-            json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()})
         };
         self.busy = true;
         cx.spawn(async move |this, cx| {
-            let reply = if mode == "pdf-note" {
-                writing_picker::Input::Note
-                    .ask(String::new(), cx)
-                    .await
-                    .map(|note| json!({"note":note}))
-            } else {
-                #[cfg(windows)]
-                {
-                    windows_tools::request(mode, payload).await
-                }
-                #[cfg(not(windows))]
-                {
-                    let _ = payload;
-                    Err(anyhow::anyhow!(
-                        "{}",
-                        ui::vez_i18n::Message::WindowsPdf.text()
-                    ))
-                }
-            };
+            let reply = writing_picker::Input::Note.ask(String::new(), cx).await;
             this.update(cx, |s, cx| {
                 s.busy = false;
-                s.view.update(cx, |v, cx| match reply {
-                    Err(e) => v.message(e.to_string(), cx),
-                    Ok(r) => {
-                        if let Some(n) = r["page"].as_u64() {
-                            v.go_to_page(n as usize, cx);
+                s.view.update(cx, |v, cx| {
+                    match reply {
+                        Err(e) => v.message(e.to_string(), cx),
+                        Ok(None) => return,
+                        Ok(Some(text)) if v.notes().len() < 512 => {
+                            v.notes_mut().push((p, a, b, text))
                         }
-                        if let Some(i) = r["remove"].as_u64()
-                            && i < v.notes().len() as u64
-                        {
-                            v.notes_mut().remove(i as usize);
-                        }
-                        if let Some(text) = r["note"].as_str()
-                            && let Some((p, a, b)) = selected
-                        {
-                            if v.notes().len() < 512 {
-                                v.notes_mut().push((p, a, b, text.to_owned()));
-                            } else {
-                                v.message("Highlight limit reached (512)".into(), cx);
-                            }
-                        }
-                        cx.notify();
+                        Ok(Some(_)) => v.message("Highlight limit reached (512)".into(), cx),
                     }
+                    cx.notify();
                 });
                 s.save(cx);
                 cx.notify();
@@ -740,8 +706,7 @@ impl PdfSurface {
                 cx.notify();
             }
             "reload" => {}
-            "browse" => self.dialog("pdf-navigate", cx),
-            "note" => self.dialog("pdf-note", cx),
+            "note" => self.add_note(cx),
             _ => self.view.update(cx, |v, cx| match key {
                 "find" => v.find(cx),
                 "goto" => v.enter_page(cx),
@@ -754,7 +719,25 @@ impl PdfSurface {
     }
 }
 impl Render for PdfSurface {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A surface moves between the workspace and a detached PDF window.
+        // Watch only its current window, including when it is fully occluded.
+        let handle = win.window_handle();
+        if self.visibility.as_ref().is_none_or(|(h, _)| *h != handle) {
+            let observer = cx.observe_window_visibility(win, |s, visibility, _, cx| {
+                if !visibility.is_visible() {
+                    s.view.update(cx, |v, cx| v.hide(cx));
+                }
+                cx.notify();
+            });
+            self.visibility = Some((handle, observer));
+        }
+        if !win.is_visible() {
+            return div().size_full().into_any_element();
+        }
+        if self.navigator.is_some() {
+            return self.navigation(cx);
+        }
         let (page, total, percent, back, forward) = self.view.read(cx).bar();
         let mut bar = h_flex().w_full().flex_wrap().px_2().gap_1();
         for (key, text, disabled) in [
@@ -825,5 +808,6 @@ impl Render for PdfSurface {
             }))
             .child(bar)
             .child(self.view.clone())
+            .into_any_element()
     }
 }

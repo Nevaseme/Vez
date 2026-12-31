@@ -73,9 +73,32 @@ struct Choices {
     tools: Vec<&'static tool_catalog::Tool>,
     research_only: bool,
     font_samples: bool,
+    preview: Option<Picture>,
     matches: Vec<usize>,
     selected: usize,
     result: Sender<Option<usize>>,
+}
+
+pub(super) struct Picture {
+    pub(super) image: Arc<gpui::RenderImage>,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+impl Picture {
+    pub(super) fn new(mut rgba: image::RgbaImage) -> Self {
+        for pixel in rgba.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        Self::bgra(rgba)
+    }
+    pub(super) fn bgra(data: image::RgbaImage) -> Self {
+        Self {
+            width: data.width() as f32,
+            height: data.height() as f32,
+            image: Arc::new(gpui::RenderImage::new(vec![image::Frame::new(data)])),
+        }
+    }
 }
 
 impl PickerDelegate for Choices {
@@ -116,6 +139,32 @@ impl PickerDelegate for Choices {
             }));
         self.selected = 0;
         Task::ready(())
+    }
+    fn render_header(
+        &self,
+        win: &mut Window,
+        _: &mut Context<Picker<Self>>,
+    ) -> Option<gpui::AnyElement> {
+        let picture = self.preview.as_ref()?;
+        let viewport = win.viewport_size();
+        let max_width = (f32::from(viewport.width) * 0.68).min(360.);
+        let max_height = (f32::from(viewport.height) * 0.22).min(200.);
+        let scale = (max_width / picture.width)
+            .min(max_height / picture.height)
+            .min(1.);
+        Some(
+            div()
+                .flex()
+                .justify_center()
+                .w_full()
+                .bg(gpui::white())
+                .child(
+                    gpui::img(picture.image.clone())
+                        .w(px(picture.width * scale))
+                        .h(px(picture.height * scale)),
+                )
+                .into_any_element(),
+        )
     }
     fn render_match(
         &self,
@@ -181,8 +230,34 @@ pub(super) fn pick_list(
     labels: Vec<String>,
     font_samples: bool,
 ) -> Receiver<Option<usize>> {
+    choices(ws, win, cx, title, labels, font_samples, None)
+}
+
+pub(super) async fn preview(
+    title: &'static str,
+    labels: Vec<String>,
+    picture: Option<Picture>,
+    ws: &gpui::WeakEntity<Workspace>,
+    cx: &mut Cx,
+) -> anyhow::Result<Option<usize>> {
+    let recv = ws.update_in(cx, |ws, win, cx| {
+        choices(ws, win, cx, title, labels, false, picture)
+    })?;
+    Ok(recv.recv().await.ok().flatten())
+}
+
+fn choices(
+    ws: &mut Workspace,
+    win: &mut Window,
+    cx: &mut Context<Workspace>,
+    title: &'static str,
+    labels: Vec<String>,
+    font_samples: bool,
+    preview: Option<Picture>,
+) -> Receiver<Option<usize>> {
     let (send, recv) = smol::channel::bounded(1);
     let list = Choices {
+        preview,
         font_samples,
         tools: Vec::new(),
         research_only: false,
@@ -198,7 +273,14 @@ pub(super) fn pick_list(
             })
             .collect(),
     };
-    ws.toggle_modal(win, cx, move |win, cx| Picker::uniform_list(list, win, cx));
+    ws.toggle_modal(win, cx, move |win, cx| {
+        if let Some(picture) = &list.preview {
+            let image = picture.image.clone();
+            cx.on_release(move |_, cx| cx.drop_image(image, None))
+                .detach();
+        }
+        Picker::uniform_list(list, win, cx)
+    });
     recv
 }
 
@@ -240,6 +322,7 @@ pub(super) fn open_catalog(
         tools,
         research_only,
         font_samples: false,
+        preview: None,
         selected: 0,
         result: send,
     };

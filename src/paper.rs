@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 const SCHEMA: u32 = 1;
-pub const RULES: &str = "manuscript/3";
+pub const RULES: &str = "manuscript/4";
 
 fn conditions(root: &Path, options: &Value) -> Result<Value> {
     let system = options["system"].as_bool().unwrap_or(true);
@@ -84,13 +84,27 @@ fn inspect(
     let main = name(root, main)?;
     let mut settings = conditions(root, options)?;
     settings["fontDigests"] = super::paper_fonts::fingerprint(root, &settings["fonts"])?;
+    if let Some(name) = options.get("pdfStandard") {
+        settings["pdfStandard"] = json!(paper_compile::pdf_standard(
+            name.as_str().context("Expected PDF standard")?
+        )?);
+    }
     let staging = exe.map(|_| tempfile::tempdir()).transpose()?;
     let dir = staging.as_ref().map(|dir| dir.path());
     let checks = super::paper_lint::Checks::parse(&options["checks"])?;
     settings["checks"] = checks.names();
     let profile = super::paper_profile::load(root, &options["profile"], dirty)?;
-    let mut project =
-        Project::read_with_context(root, &root.join(&main), dirty, dir, false, checks, profile)?;
+    let layout = options["layout"] == true;
+    let mut project = Project::read_with_context(
+        root,
+        &root.join(&main),
+        dirty,
+        dir,
+        false,
+        checks,
+        profile,
+        layout,
+    )?;
     super::paper_profile::Profile::attach(&mut project, &mut settings)?;
     let packages = (exe.is_some() && !project.package_requests.is_empty())
         .then(tempfile::tempdir)
@@ -113,7 +127,8 @@ fn inspect(
     }
     let (bibliography, records, unused) =
         super::paper_citations::inspect(root, &mut project, dirty)?;
-    let findings = super::paper_links::inspect(root, &main, dirty, &mut project)?;
+    let mut findings = super::paper_links::inspect(root, &main, dirty, &mut project)?;
+    let pdf_quote = super::paper_quotes::verify(root, &mut findings, &mut settings, options)?;
     project.lint.labels(
         &project.labels,
         &project.references,
@@ -133,7 +148,6 @@ fn inspect(
     };
     settings["packages"] = json!(project.packages);
     let dirty = project.files.values().any(|entry| entry["dirty"] == true);
-    let layout = options["layout"] == true;
     ensure!(
         !layout || exe.is_some(),
         "Layout inspection requires compilation"
@@ -170,14 +184,41 @@ fn inspect(
     } else {
         "unverifiable"
     };
+    let min_dpi = settings["minImageDpi"].as_u64();
+    if !layout
+        && min_dpi.is_some()
+        && let Some(pdf) = generated.as_ref().and_then(|run| run.pdf.as_ref())
+    {
+        page_data = super::paper_pdf::report(pdf, "manuscript").unwrap_or_default();
+    }
+    if page_data.is_object() && (layout || min_dpi.is_some()) {
+        super::paper_pdf::check_images(&page_data, min_dpi.unwrap_or(150), &mut diagnostics)?;
+    }
+    let mapping = match (project.mapping, layout_coverage) {
+        (Some(hints), "checked") => hints.apply(
+            &page_data,
+            &mut project.headings,
+            &mut project.references,
+            &mut project.labels,
+            &mut diagnostics,
+        ),
+        _ => layout_coverage,
+    };
     let (profile_coverage, counts) = if let Some(profile) = project.profile {
         if profile.needs_pages()
+            && min_dpi.is_none()
             && !layout
             && let Some(path) = generated.as_ref().and_then(|run| run.pdf.as_ref())
         {
             page_data = super::paper_pdf::report(path, "sizes").unwrap_or_default();
         }
-        profile.finish(&page_data, bibliography, unused, &mut diagnostics)
+        profile.finish(
+            &page_data,
+            success == Some(true),
+            bibliography,
+            unused,
+            &mut diagnostics,
+        )
     } else {
         ("not_run", Value::Null)
     };
@@ -201,8 +242,8 @@ fn inspect(
         "schema":SCHEMA, "command": if pdf.is_some() {"compile"} else {"check"}, "rules":RULES, "pages":pages, "revision":revision, "main":main, "dirty":dirty,
         "conditions":settings, "success":success,
         "bibliography":{"entries":records,"unused":(bibliography=="checked").then_some(unused)},
-        "coverage":{"profile":profile_coverage,"bibliography":bibliography,"compile":compilation,"layout":layout_coverage, "structure":if project.unresolved.is_empty() {"checked"} else {"unverifiable"},
-                    "pageMapping":"not_run", "evidence":evidence},
+        "coverage":{"pdfQuote":pdf_quote,"profile":profile_coverage,"bibliography":bibliography,"compile":compilation,"layout":layout_coverage, "structure":if project.unresolved.is_empty() {"checked"} else {"unverifiable"},
+                    "pageMapping":mapping, "evidence":evidence},
         "findings":findings,
         "files":project.files, "headings":project.headings, "citations":project.citations,
         "labels":project.labels, "references":project.references, "unresolved":project.unresolved
@@ -220,30 +261,51 @@ fn inspect(
     result["diagnostics"] = Value::Array(diagnostics);
     result["ok"] = json!(status(&result) == 0);
     revalidate_with(root, options, &result)?;
-    if let (Some(pdf), Some(candidate)) = (pdf, generated.and_then(|run| run.pdf))
-        && status(&result) == 0
-    {
-        let dest = if pdf.exists() {
-            pdf.canonicalize()?
+    let settings = &result["conditions"];
+    let files = &result["files"];
+    let validate_destination = |path: &Path| -> Result<()> {
+        let dest = if path.exists() {
+            path.canonicalize()?
         } else {
-            pdf.parent()
-                .context("Missing PDF destination")?
+            path.parent()
+                .context("Missing output directory")?
                 .canonicalize()?
-                .join(pdf.file_name().context("Missing output name")?)
+                .join(path.file_name().context("Missing output name")?)
         };
         super::paper_packages::validate_destination(
             root,
             options,
-            &result["conditions"]["packageDigests"],
+            &settings["packageDigests"],
             &dest,
         )?;
-        for key in result["files"].as_object().unwrap().keys() {
+        for key in files.as_object().unwrap().keys() {
             let input = canonical.join(key);
             ensure!(
                 dest != input && (!input.exists() || dest != input.canonicalize()?),
-                "PDF is a project dependency"
+                "Output is a project dependency"
             );
         }
+        Ok(())
+    };
+    if let Some(dir) = options["renderIssues"].as_str() {
+        ensure!(
+            layout && pdf.is_none(),
+            "Issue rendering requires check --layout"
+        );
+        let rendered = match generated.as_ref().and_then(|run| run.pdf.as_ref()) {
+            Some(path) => super::paper_pdf::render_issues(
+                path,
+                &result["diagnostics"],
+                Path::new(dir),
+                validate_destination,
+            )?,
+            None => json!([]),
+        };
+        result["renderedPages"] = rendered;
+    } else if let (Some(pdf), Some(candidate)) = (pdf, generated.and_then(|run| run.pdf))
+        && status(&result) == 0
+    {
+        validate_destination(pdf)?;
         candidate.persist(pdf).context("Cannot publish the PDF")?;
     }
     Ok(result)
@@ -252,6 +314,14 @@ fn inspect(
 /// The CLI exit status and the decision to publish the new PDF must agree.
 pub fn status(report: &Value) -> u8 {
     if report["success"] == false
+        || (report["conditions"]["strict"] == true
+            && report["findings"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["state"] != "consistent"
+                        || (matches!(item["kind"].as_str(), Some("citation" | "qualitative"))
+                            && item["evidence"]["quoteStatus"] != "found")
+                })
+            }))
         || report["diagnostics"].as_array().is_some_and(|ds| {
             ds.iter().any(|d| {
                 d["severity"] == "error"

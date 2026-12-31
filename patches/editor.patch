@@ -10,9 +10,9 @@ index 83d2bb83b457c78d4ad9cd282bee54d01a748feb..c45e99ea7f9a7da30d41eefe39101779
 +                ClipboardEntry::String(s) => Some(s),
 +                _ => None,
 +            }) && let Some(hook) = cx.try_global::<crate::hover_popover::SheetPaste>().map(|h|h.0)
-+                && let Some(code) = hook(self, entry.text(), item.entries().iter().any(|e|matches!(e,ClipboardEntry::Image(_))), cx)
++                && hook(self, entry.text(), item.entries().iter().any(|e|matches!(e,ClipboardEntry::Image(_))), window, cx).is_some()
 +            {
-+                self.insert(&code, window, cx);
++                // The sheet hook owns this paste, including any deferred insertion.
 +                return;
 +            }
              self.paste_item(&item, window, cx);
@@ -118,7 +118,7 @@ index da97cfc48ff8cf26de3b630eb8a66e04899b4117..9dce2d53394449179ebc271ad1f0360d
 +
 +pub struct DoiPaste(pub fn(&crate::Editor, &str, &mut gpui::Window, &mut gpui::Context<crate::Editor>));
 +impl gpui::Global for DoiPaste {}
-+pub struct SheetPaste(pub fn(&mut crate::Editor, &str, bool, &mut gpui::Context<crate::Editor>) -> Option<String>, pub fn(&mut crate::Editor, &gpui::Image, &mut gpui::Window, &mut gpui::Context<crate::Editor>) -> bool);
++pub struct SheetPaste(pub fn(&mut crate::Editor, &str, bool, &mut gpui::Window, &mut gpui::Context<crate::Editor>) -> Option<()>, pub fn(&mut crate::Editor, &gpui::Image, &mut gpui::Window, &mut gpui::Context<crate::Editor>) -> bool);
 +impl gpui::Global for SheetPaste {}
 +
  #[derive(Default)]

@@ -20,6 +20,8 @@ struct Rules {
     min_pages: Option<u32>,
     max_pages: Option<u32>,
     paper: Option<String>,
+    pdf_standard: Option<String>,
+    min_image_dpi: Option<u32>,
     max_characters: Option<u32>,
     max_abstract_characters: Option<u32>,
     abstract_heading: Option<String>,
@@ -34,6 +36,14 @@ struct Rules {
 impl Rules {
     fn validate(&self) -> Result<()> {
         ensure!(self.schema == 1, "Expected submission profile schema 1.");
+        if let Some(name) = &self.pdf_standard {
+            super::paper_compile::pdf_standard(name)?;
+        }
+        ensure!(
+            self.min_image_dpi
+                .is_none_or(|dpi| (1..=9600).contains(&dpi)),
+            "Expected minImageDpi between 1 and 9600"
+        );
         let min = self.min_pages.unwrap_or(1);
         let max = self.max_pages.unwrap_or(4096);
         ensure!(
@@ -70,6 +80,8 @@ impl Rules {
         ensure!(
             self.min_pages.is_some()
                 || self.max_pages.is_some()
+                || self.pdf_standard.is_some()
+                || self.min_image_dpi.is_some()
                 || self.paper.is_some()
                 || self.max_characters.is_some()
                 || self.max_abstract_characters.is_some()
@@ -153,6 +165,17 @@ impl Profile {
                 project.files.len() < 1500 && !project.files.contains_key(&p.path),
                 "Use a dedicated submission profile file."
             );
+            if let Some(name) = &p.rules.pdf_standard {
+                ensure!(
+                    settings["pdfStandard"].is_null()
+                        || settings["pdfStandard"].as_str() == Some(name.as_str()),
+                    "PDF standard conflicts with submission profile"
+                );
+                settings["pdfStandard"] = json!(name);
+            }
+            if let Some(dpi) = p.rules.min_image_dpi {
+                settings["minImageDpi"] = json!(dpi);
+            }
             settings["profile"] = json!({"path":p.path,"sha256":p.stamp["sha256"]});
             project.files.insert(p.path.clone(), p.stamp.clone());
         }
@@ -169,6 +192,7 @@ impl Profile {
         self.rules.min_pages.is_some()
             || self.rules.max_pages.is_some()
             || self.rules.paper.is_some()
+            || self.rules.min_image_dpi.is_some()
     }
 
     pub fn heading(&mut self, item: &Item) {
@@ -233,6 +257,9 @@ impl Profile {
         if !self.needs_pages() {
             return true;
         }
+        if self.rules.min_image_dpi.is_some() && !data["images"].is_array() {
+            return false;
+        }
         let Some(pages) = data["pages"].as_u64() else {
             return false;
         };
@@ -275,11 +302,19 @@ impl Profile {
     pub fn finish(
         mut self,
         data: &Value,
+        compiled: bool,
         bibliography: &str,
         unused: usize,
         diagnostics: &mut Vec<Value>,
     ) -> (&'static str, Value) {
         let pages = self.pages(data);
+        let standard = self.rules.pdf_standard.is_none() || compiled;
+        if !standard {
+            diagnostics.push(
+                json!({"origin":"vez","severity":"info","code":"VEZ_PROFILE_INCOMPLETE",
+                "message":"The requested PDF standard requires successful compilation."}),
+            );
+        }
         if let Some(limit) = self.rules.max_characters
             && self.characters > limit as u64
         {
@@ -331,7 +366,7 @@ impl Profile {
                 json!(self.found_abstract.then_some(self.abstract_chars));
         }
         (
-            if pages && references {
+            if pages && references && standard {
                 "checked"
             } else {
                 "unverifiable"

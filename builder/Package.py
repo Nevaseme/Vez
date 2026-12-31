@@ -90,7 +90,6 @@ for fn in ("editor-sources.zip","dependency-sources.zip"):
             editor.verify_editor_sources(z)
     shutil.copyfile(core/fn,dest/fn)
 require(re.fullmatch(r"3\.[0-9]+\.[0-9]+\.[0-9]+",args.manager_version),"Manager version format")
-add("app/TypstTools.exe",root/"out/TypstTools.exe")
 add("app/vez.exe",root/"out/vez.exe")
 add("licenses/cli-notices.zip",root/"out/cli-notices.zip")
 add("licenses/vez-core-Cargo.lock",root/"core/Cargo.lock")

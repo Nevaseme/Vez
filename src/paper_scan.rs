@@ -67,9 +67,35 @@ pub struct Scan {
     pub items: Vec<Item>,
     pub declarations: usize,
     pub styled: bool,
+    pub fonts: std::collections::BTreeSet<String>,
+    pub figures: std::collections::BTreeSet<usize>,
     // Optional, coalesced static text for submission limits. Keep this out of
     // normal lint/outline scans and their independent item budget.
     pub fragments: Vec<Item>,
+    // Only capture paragraph boundaries and math when checking claims.
+    pub paragraphs: Vec<usize>,
+    pub wraps: Vec<std::ops::Range<usize>>,
+    pub equations: Vec<std::ops::Range<usize>>,
+}
+
+fn primary_font(rule: ast::SetRule<'_>) -> Option<String> {
+    if rule.condition().is_some()
+        || !matches!(rule.target(),ast::Expr::Ident(id) if id.as_str()=="text")
+    {
+        return None;
+    }
+    let arg = rule.args().items().find_map(|arg| match arg {
+        ast::Arg::Named(n) if n.name().as_str() == "font" => Some(inner(n.expr())),
+        _ => None,
+    })?;
+    let font = match arg {
+        ast::Expr::Array(list) => match list.items().next()? {
+            ast::ArrayItem::Pos(expr) => literal(expr)?,
+            _ => return None,
+        },
+        expr => literal(expr)?,
+    };
+    (!font.is_empty() && font.len() <= 256).then_some(font)
 }
 
 pub fn inspect(text: &str) -> Scan {
@@ -90,6 +116,33 @@ pub fn with_checks(text: &str, checks: super::paper_lint::Checks, capture: bool)
             )
         {
             checks.visit(text, &node, &mut items);
+        }
+        if capture && visible && !conditional {
+            match kind {
+                K::Parbreak | K::Heading if result.paragraphs.len() <= 200_000 => {
+                    result.paragraphs.push(node.offset());
+                    if kind == K::Heading {
+                        result.paragraphs.push(node.range().end)
+                    }
+                }
+                K::Space if result.wraps.len() <= 200_000 => {
+                    let gap = &text[node.range()];
+                    if gap
+                        .strip_prefix("\r\n")
+                        .or_else(|| gap.strip_prefix('\n'))
+                        .is_some_and(|tail| tail.bytes().all(|b| matches!(b, b' ' | b'\t')))
+                    {
+                        result.wraps.push(node.range());
+                    }
+                }
+                K::Equation if result.equations.len() <= 200_000 => {
+                    let math = &text[node.range()];
+                    if !math.contains('#') && !math.contains("//") && !math.contains("/*") {
+                        result.equations.push(node.range());
+                    }
+                }
+                _ => {}
+            }
         }
         if capture
             && visible
@@ -121,6 +174,20 @@ pub fn with_checks(text: &str, checks: super::paper_lint::Checks, capture: bool)
                     conditional,
                 });
             }
+        }
+        if kind == K::LineComment
+            && visible
+            && !conditional
+            && super::research_inputs::stale(&text[node.offset()..])
+        {
+            items.push(Item {
+                kind: "VEZ_STALE_RESEARCH_OUTPUT",
+                value: "Research inputs changed. Recalculate the result.".into(),
+                start: node.offset(),
+                end: node.range().end,
+                level: 0,
+                conditional: false,
+            });
         }
         if kind == K::Raw || kind.is_trivia() {
             continue;
@@ -170,6 +237,13 @@ pub fn with_checks(text: &str, checks: super::paper_lint::Checks, capture: bool)
             // Account for direct calls, std.eval and assigning eval to an alias.
             K::Ident if &text[start..end] == "eval" => add("unresolved", "eval".into(), 0),
             K::SetRule => {
+                if visible
+                    && !conditional
+                    && node.parent().is_some_and(|p| p.parent().is_none())
+                    && let Some(name) = node.cast::<ast::SetRule>().and_then(primary_font)
+                {
+                    result.fonts.insert(name);
+                }
                 result.styled |= node
                     .children()
                     .any(|v| v.leaf_text().as_str() == "bibliography");
@@ -189,6 +263,14 @@ pub fn with_checks(text: &str, checks: super::paper_lint::Checks, capture: bool)
             }
             K::Label if visible && markup => {
                 if let Some(id) = node.cast::<ast::Label>() {
+                    if !conditional
+                        && node.prev_sibling().is_some_and(|prev| {
+                            prev.cast::<ast::FuncCall>()
+                                .is_some_and(|call| matches!(callee(call), "figure" | "table"))
+                        })
+                    {
+                        result.figures.insert(start);
+                    }
                     add("label", id.get().into(), 0);
                 }
             }

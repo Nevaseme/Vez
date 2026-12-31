@@ -5,31 +5,54 @@ use crate::pdf_engine::{Bounds, Document, Page};
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
 
+#[path = "pdf_locations.rs"]
+mod locations;
 struct Issue {
     code: &'static str,
     message: &'static str,
     bounds: Bounds,
 }
 
+fn page_issues(page: &Page<'_>, capture: Option<&mut locations::Capture>) -> Result<Vec<Issue>> {
+    let (w, h) = (page.width as f64, page.height as f64);
+    let thumb = page.render(144, 192, 0, 192, false)?;
+    let ink = thumb[16 * 144 * 4..176 * 144 * 4]
+        .chunks_exact(4)
+        .any(|p| p[..3].iter().any(|v| *v < 247));
+    let details = if ink || capture.is_some() {
+        inspect_page(page, capture)?
+    } else {
+        Vec::new()
+    };
+    let issues = if ink {
+        details
+    } else {
+        vec![Issue {
+            code: "VEZ_BLANK_PAGE",
+            message: "possibly blank",
+            bounds: [0., 0., w, h],
+        }]
+    };
+    Ok(issues)
+}
+
+pub(crate) fn summary(page: &Page<'_>) -> Result<String> {
+    Ok(page_issues(page, None)?
+        .iter()
+        .map(|issue| issue.message)
+        .collect::<Vec<_>>()
+        .join(", "))
+}
+
 fn visit(doc: &Document<'_>, mut accept: impl FnMut(usize, [f64; 2], Vec<Issue>)) -> Result<()> {
     ensure!(doc.count <= 4096, "Too many pages for layout inspection");
     for i in 0..doc.count {
         let page = doc.page(i)?;
-        let (w, h) = (page.width as f64, page.height as f64);
-        let thumb = page.render(144, 192, 0, 192, false)?;
-        let ink = thumb[16 * 144 * 4..176 * 144 * 4]
-            .chunks_exact(4)
-            .any(|p| p[..3].iter().any(|v| *v < 247));
-        let issues = if ink {
-            inspect_page(&page)
-        } else {
-            vec![Issue {
-                code: "VEZ_BLANK_PAGE",
-                message: "possibly blank",
-                bounds: [0., 0., w, h],
-            }]
-        };
-        accept(i + 1, [w, h], issues);
+        accept(
+            i + 1,
+            [page.width as f64, page.height as f64],
+            page_issues(&page, None)?,
+        );
     }
     Ok(())
 }
@@ -54,11 +77,22 @@ pub fn inspect(doc: &Document<'_>) -> Result<Vec<u8>> {
 
 /// Coordinates are PDF points from the top left. For a repeated issue,
 /// report the first region as a navigation hint, never the entire text.
-pub fn manuscript(doc: &Document<'_>) -> Result<serde_json::Value> {
+pub fn manuscript(
+    doc: &Document<'_>,
+    outline: Vec<serde_json::Value>,
+) -> Result<serde_json::Value> {
     use serde_json::json;
+    ensure!(doc.count <= 4096, "Too many pages for layout inspection");
     let mut sizes = Vec::with_capacity(doc.count);
     let mut findings = Vec::new();
-    visit(doc, |page, size, issues| {
+    let mut capture = locations::Capture::new(outline);
+    let mut quality = crate::pdf_engine::quality::Scan::default();
+    for page in 1..=doc.count {
+        let sheet = doc.page(page - 1)?;
+        let size = [sheet.width as f64, sheet.height as f64];
+        let issues = page_issues(&sheet, Some(&mut capture))?;
+        capture.finish_page(page, &sheet);
+        quality.page(&sheet, page)?;
         sizes.push(size);
         for Issue {
             code,
@@ -69,8 +103,11 @@ pub fn manuscript(doc: &Document<'_>) -> Result<serde_json::Value> {
             findings.push(json!({"page":page, "code":code,"message":message,
                 "bounds":[l,size[1]-t,r,size[1]-b]}));
         }
-    })?;
-    Ok(json!({"pages":doc.count,"pageSizes":sizes,"issues":findings}))
+    }
+    Ok(
+        json!({"pages":doc.count,"pageSizes":sizes,"issues":findings,
+        "images":quality.images,"fonts":quality.fonts,"bookmarks":capture.bookmarks,"links":capture.links,"truncated":capture.truncated}),
+    )
 }
 
 fn overlap([l, b, r, t]: Bounds, [x, y, u, v]: Bounds) -> bool {
@@ -80,15 +117,25 @@ fn overlap([l, b, r, t]: Bounds, [x, y, u, v]: Bounds) -> bool {
         && t.min(v) - b.max(y) > 0.8f64.max(0.14 * shorter)
 }
 
-fn inspect_page(page: &Page<'_>) -> Vec<Issue> {
+fn inspect_page(page: &Page<'_>, capture: Option<&mut locations::Capture>) -> Result<Vec<Issue>> {
     let (w, h) = (page.width as f64, page.height as f64);
     let (mut clipped, mut collision, mut below) = (None, None, 0);
     let mut rows = HashMap::<i32, usize>::new();
     let mut cells = HashMap::<(i32, i32), Vec<Bounds>>::new();
-    let loaded = page.glyphs(true, |ch, rect, sz| {
+    let (budget, mut glyphs) = match capture {
+        Some(c) => (Some(&mut c.remaining), Some(&mut c.glyphs)),
+        None => (None, None),
+    };
+    let strict = budget.is_some();
+    let loaded = page.read_glyphs(true, budget, |ch, rect, sz| {
         let [l, b, r, t] = rect;
         if ch <= 32 || ch == 0x3000 || r <= l || t <= b {
             return;
+        }
+        if let Some(glyphs) = &mut glyphs
+            && let Some(c) = char::from_u32(ch).filter(|c| c.is_alphanumeric())
+        {
+            glyphs.push((c, ((l + r) * 0.5) as f32, (h - (b + t) * 0.5) as f32));
         }
         if l < -0.7 || r > w + 0.7 || b < -0.7 || t > h + 0.7 {
             clipped.get_or_insert(rect);
@@ -126,7 +173,8 @@ fn inspect_page(page: &Page<'_>) -> Vec<Issue> {
         }
     });
     if !loaded {
-        return Vec::new();
+        ensure!(!strict, "Invalid or excessive page content");
+        return Ok(Vec::new());
     }
     let (mut image, mut rules, mut rule) = (None, 0, None);
     page.objects(50000, |kind, bounds| {
@@ -188,7 +236,7 @@ fn inspect_page(page: &Page<'_>) -> Vec<Issue> {
             bounds: [0., 0.07 * h, w, 0.18 * h],
         });
     }
-    labels
+    Ok(labels)
 }
 
 #[test]

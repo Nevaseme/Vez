@@ -95,6 +95,67 @@ impl Paper {
 }
 
 #[test]
+fn standalone_quotes_reopen_but_comparison_uses_current_worker() -> Result<()> {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
+    // Run the reader in its own bundle. Never modify the shared test directory
+    // or invoke a fake executable: a changed PDF is rejected before extraction.
+    if std::env::var_os("VEZ_TEST_QUOTE_BUNDLE").is_none() {
+        let bundle = tempfile::tempdir()?;
+        let exe = bundle.path().join(format!("reader{EXE_SUFFIX}"));
+        fs::copy(std::env::current_exe()?, &exe)?;
+        fs::write(bundle.path().join(format!("vez-pdf{EXE_SUFFIX}")), [])?;
+        fs::write(
+            bundle
+                .path()
+                .join(format!("{DLL_PREFIX}pdfium{DLL_SUFFIX}")),
+            [],
+        )?;
+        let status = Command::new(exe)
+            .env("VEZ_TEST_QUOTE_BUNDLE", "1")
+            .args([
+                "--exact",
+                "standalone_quotes_reopen_but_comparison_uses_current_worker",
+            ])
+            .status()?;
+        assert!(status.success());
+        return Ok(());
+    }
+    let p = Paper::new()?;
+    fs::write(&p.main, "Rate 1.3 @study\n#bibliography(\"refs.bib\")")?;
+    fs::write(
+        p.root.join("refs.bib"),
+        "@book{study, title={Study}, author={A}, year={2020}}",
+    )?;
+    fs::write(p.root.join("source.pdf"), "%PDF-1.7\nchanged")?;
+    let manifest = json!({"schema":2,"checks":[{
+        "id":"rate","file":"main.typ","claim":"Rate 1.3","cite":"study",
+        "pdf":"source.pdf","page":1,"quote":"Rate 1.3","value":"1.3","sha256":"0".repeat(64)
+    }]});
+    fs::write(p.root.join("main.vez.json"), manifest.to_string())?;
+    let dirty = BTreeMap::new();
+    let saved = paper::check(&p.root, &p.main, &json!({"pdfQuote":false}), &dirty, None)?;
+    assert_eq!(saved["conditions"]["pdfQuote"], false);
+    let path = p.root.join("report.json");
+    fs::write(&path, saved.to_string())?;
+    let no_compile = || panic!("source-only report");
+    let opened = reader::inspect(
+        &p.root,
+        &p.main,
+        &Value::Null,
+        &dirty,
+        no_compile,
+        Some(path.clone()),
+    )?;
+    assert_eq!(opened, saved);
+    let compared = reader::compare(&p.root, &p.main, &Value::Null, &dirty, no_compile, path)?;
+    let fresh = paper::check(&p.root, &p.main, &Value::Null, &dirty, None)?;
+    assert_eq!(compared["conditions"]["pdfQuote"], true);
+    assert_eq!(compared["revision"], fresh["revision"]);
+    assert_eq!(compared["comparison"], paper::compare(&saved, &fresh)?);
+    Ok(())
+}
+
+#[test]
 fn missing_then_added_dependency_and_forged_location() -> Result<()> {
     let p = Paper::new()?;
     let report = p.cli(None, 1)?;
@@ -425,5 +486,37 @@ fn reader_rechecks_profile_and_rejects_saved_path_substitution() -> Result<()> {
     report["conditions"]["profile"]["path"] = json!("../limits.json");
     fs::write(&saved, serde_json::to_vec(&report)?)?;
     assert!(open().is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires VEZ_TEST_TINYMIST"]
+fn pdf_standards_survive_replay_without_authorizing_arbitrary_flags() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let main = root.join("standard.typ");
+    fs::write(&main, "= Introduction\n\nResults")?;
+    let exe = PathBuf::from(std::env::var_os("VEZ_TEST_TINYMIST").unwrap());
+    let options = json!({"system":false,"pdfStandard":"a-2b"});
+    let report = paper::check(root, &main, &options, &BTreeMap::new(), Some(&exe))?;
+    assert_eq!(report["success"], true, "{report}");
+    assert_eq!(report["conditions"]["pdfStandard"], "a-2b");
+    let saved = root.join("saved.json");
+    fs::write(&saved, report.to_string())?;
+    let inspect = || {
+        reader::inspect(
+            root,
+            &main,
+            &json!({"system":false}),
+            &BTreeMap::new(),
+            || Ok(exe.clone()),
+            Some(saved.clone()),
+        )
+    };
+    assert_eq!(inspect()?, report);
+    let mut forged = report.clone();
+    forged["conditions"]["pdfStandard"] = json!("--package-path");
+    fs::write(&saved, forged.to_string())?;
+    assert!(inspect().unwrap_err().to_string().contains("standard"));
     Ok(())
 }

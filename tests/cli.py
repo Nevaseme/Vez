@@ -27,7 +27,7 @@ for name in ("vez.exe", "vez-pdf.exe"):
 shutil.copyfile(build / "runtime/pdfium.dll", app / "pdfium.dll")
 shutil.copyfile(build / "runtime/tinymist.exe", slot / "runtime/tinymist.exe")
 state = dict(schema=1, tabs=True, installDir=str(install), current=dict(
-    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.14"))
+    directory=slot.name, tag="v1.33.0-r1", manager="f"*64, index="e"*64, managerVersion="3.0.3.15"))
 (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
 
@@ -42,12 +42,12 @@ def run(*args, status=0):
     return data
 
 
-assert "Vez 0.3.14" in run("-V")
+assert "Vez 0.3.15" in run("-V")
 assert "vez COMMAND" in run("--help")
 capabilities = run("capabilities", "--json")
-assert capabilities["rules"] == "manuscript/3"
+assert capabilities["rules"] == "manuscript/4"
 assert capabilities["companions"] == {"desktop": False, "pdf": True, "tinymist": True}, capabilities
-for cmd in ("open", "preview", "compile", "check", "inspect", "refs", "outline", "stats"):
+for cmd in ("open", "preview", "compile", "check", "inspect", "render", "evidence", "refs", "outline", "stats"):
     assert "--json" in run(cmd, "-h")
     run(cmd, "--bad-option", "--json", status=2)
 run("typo", "--json", status=2)
@@ -77,7 +77,7 @@ for extra in [[], ["--layout"]]:
     assert {"VEZ_PAGE_COUNT", "VEZ_PAPER_SIZE"} <= {d.get("code") for d in result["diagnostics"]}
     assert result["coverage"]["layout"] == ("checked" if extra else "not_run")
 report = run("check", source, "--root", ".", "--font-path", ".", "--ignore-system-fonts", "--layout", "--json")
-assert report["pages"] == 1 and report["coverage"]["layout"] == "checked" and report["rules"] == "manuscript/3"
+assert report["pages"] == 1 and report["coverage"]["layout"] == "checked" and report["rules"] == "manuscript/4"
 assert not pdf.exists()
 (work / "saved.json").write_text(json.dumps(report), encoding="utf-8")
 assert run("check", source, "--font-path", ".", "--ignore-system-fonts", "--layout", "--compare", "saved.json", "--json")["comparison"] == []
@@ -108,6 +108,9 @@ checked = run("check", source, "--layout", "--json")
 blank = next(d for d in checked["diagnostics"] if d.get("code") == "VEZ_BLANK_PAGE")
 assert blank["origin"] == "vez-pdf" and blank["page"] == 2 and blank["bounds"][:2] == [0, 0]
 run("inspect", "refs.bib", "--json", status=2)
+
+subprocess.run([sys.executable, "-B", "-X", "utf8", base / "tests/evidence_cli.py", app / "vez.exe"],
+               cwd=work, check=True, timeout=180)
 
 # Capture the exact native client invocation without opening an editor on CI.
 probe = root / "Probe.cs"

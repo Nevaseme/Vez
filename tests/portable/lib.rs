@@ -12,6 +12,8 @@ mod live_pages;
 mod manuscript;
 #[path = "../../src/math_raster.rs"]
 mod raster;
+#[path = "../../src/math_cache.rs"]
+mod math_cache;
 #[path = "../../src/math_delimiters.rs"]
 mod delimiters;
 #[path = "../../src/preview_root.rs"]
@@ -24,6 +26,8 @@ mod document_files;
 mod writing_files;
 #[path = "../../src/writing_assets.rs"]
 mod writing_assets;
+#[path = "../../src/writing_image.rs"]
+mod writing_image;
 #[path = "../../src/tinymist_data.rs"]
 mod tinymist_data;
 #[path = "../../src/tinymist_export.rs"]
@@ -72,6 +76,8 @@ mod writing_export;
 mod paper_bib;
 #[path = "../../src/paper_lint.rs"]
 mod paper_lint;
+#[path = "../../src/molecule_source.rs"]
+mod molecule_source;
 #[path = "../../src/writing_library.rs"]
 mod writing_library;
 
@@ -81,5 +87,8 @@ mod research_inputs;
 mod tool_catalog;
 #[path = "../../src/research_selection.rs"]
 mod research_selection;
+#[cfg(windows)]
+#[path = "../../src/research_windows.rs"]
+mod research_windows;
 #[path = "../../src/research.rs"]
 mod research;

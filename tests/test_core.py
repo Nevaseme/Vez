@@ -189,8 +189,8 @@ class Routing(unittest.TestCase):
 
     def test_changes(self):
         for mode, names in (
-            ("reuse", ("manager/Manager.cs", "manager/Maintenance.cs", "tools/Program.cs", "builder/Package.py",
-                       "tools/NativePdf.cs", "manager/Manager.manifest", "manager/SetupForm.cs", "manager/Explorer.cs")),
+            ("reuse", ("manager/Manager.cs", "manager/Maintenance.cs", "builder/Package.py",
+                       "manager/Manager.manifest", "manager/SetupForm.cs", "manager/Explorer.cs")),
             ("build", ("src/typst_preview.rs", "patches/markdown.patch", "src/new.inc",
                        "Apply.ps1", "builder/patches.py", "builder/Build-Editor.ps1", ".github/workflows/build.yml")),
         ):
@@ -234,7 +234,7 @@ class Routing(unittest.TestCase):
             for name in core.CORE:
                 if name not in core.SOURCES:
                     z.write(self.stage / name, name)
-            z.writestr("app/TypstTools.exe", b"old tools")
+            z.writestr("app/unused.exe", b"unused")
             z.writestr("../unexpected", b"ignored")
         assets = []
         for name in ("BUILD.json", core.PACKAGE, *core.SOURCES):

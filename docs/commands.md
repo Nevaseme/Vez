@@ -30,10 +30,12 @@ Use `vez COMMAND ARGUMENT [OPTIONS]`. Commands that need a file take one path. `
 | `capabilities` | — | `--json` | Discover commands, options and bundled tools. | `vez capabilities --json` |
 | `open` | `PATH` | `--json` | Open a file or directory in Vez. | `vez open .` |
 | `preview` | `SOURCE` | `--json` | Open a source and request the same preview as F8. | `vez preview report.typ` |
-| `compile` | `SOURCE` | `--output`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | Create or replace a PDF after compilation succeeds. | `vez compile report.typ -o draft.pdf` |
-| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | Compile and report diagnostics without keeping a PDF. | `vez check report.typ --json` |
+| `compile` | `SOURCE` | `--output`, `--pdf-standard`, `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | Create or replace a PDF after compilation succeeds. | `vez compile report.typ -o draft.pdf` |
+| `check` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--layout`, `--render-issues`, `--pdf-standard`, `--tinymist`, `--package-path`, `--package-cache-path`, `--source-only`, `--profile`, `--checks`, `--strict`, `--compare`, `--json` | Compile and report diagnostics without keeping a PDF. | `vez check report.typ --json` |
+| `render` | `PDF` | `--pages`, `--dpi`, `--crop`, `--output`, `--json` | Save selected pages as PNG images using the bundled PDF worker. | `vez render draft.pdf --pages 1,3-5 -o images` |
 | `inspect` | `PDF` | `--layout`, `--json` | Read page count and bookmarks from a PDF. | `vez inspect draft.pdf --layout` |
 | `refs` | `SOURCE` | `--root`, `--bib`, `--unused`, `--duplicates`, `--context`, `--json` | Check which BibTeX and Hayagriva YAML entries appear in citations. | `vez refs report.typ --unused` |
+| `evidence` | `SOURCE` | `--root`, `--key`, `--query`, `--pdf`, `--json` | Search a local reference PDF or verify recorded excerpts. Requires the bundled PDF worker. | `vez evidence report.typ --key survey --query "control group" --json` |
 | `outline` | `SOURCE` | `--root`, `--json` | List headings with source files, lines and levels. | `vez outline report.typ` |
 | `stats` | `SOURCE` | `--root`, `--input`, `--font-path`, `--ignore-system-fonts`, `--tinymist`, `--package-path`, `--package-cache-path`, `--json` | Count pages, characters and words in the typeset document. | `vez stats report.typ --json` |
 
@@ -48,13 +50,21 @@ Separate each value from its option with a space. For entries marked `…`, repe
 
 | Option | Short form | Value | Default | Effect |
 | --- | --- | --- | --- | --- |
-| `--output` | `-o` | `PDF` | PDF beside the source, with the same base name | Write a `.pdf` in an existing directory. Success replaces the destination without a prompt. |
+| `--output` | `-o` | `PATH` | PDF beside the source or current directory | Choose a PDF in an existing directory for `compile`, or a directory or single PNG for `render`. Named outputs replace existing files of the same type. |
+| `--pages` | — | `SPEC` | `1` | Select up to 32 distinct pages, starting at 1. Use ranges such as `1,3-5`. |
+| `--dpi` | — | `DPI` | `144` | Choose 72 through 300 dpi. Full pages can be at most 3,072 pixels wide and 16,384 pixels high. |
+| `--crop` | — | `L,T,R,B` | Entire page | Specify left, top, right and bottom in points from the top left. |
+| `--pdf-standard` | — | `STANDARD` | Compiler default | Specify a PDF standard such as `a-2b` or `ua-1`. Must match any `pdfStandard` in the submission profile. |
+| `--render-issues` | — | `DIR` | No images | Save up to 16 pages with `check --layout` findings. Red outlines mark known locations. `renderedPages` lists the page numbers and output files. |
 | `--root` | — | `DIR` | Source directory | Set the project root. Keep the source and bibliography files inside it. |
 | `--input` | — | `KEY=VALUE` … | None added | Pass a string in `sys.inputs`. Each key must be unique. |
 | `--font-path` | — | `DIR` … | None added | Add an existing directory to the font search path. |
 | `--ignore-system-fonts` | — | — | Search system fonts | Disable automatic system font discovery. |
 | `--layout` | — | — | No layout scan | Flag possible text overlaps, clipping, figures or tables near edges and headings near page ends. |
 | `--bib` | — | `BIB` … | Detect `#bibliography(…)` | Use only the specified `.bib`, `.yaml` or `.yml` files. |
+| `--key` | — | `KEY` | Required | Select one uniquely defined citation key. |
+| `--query` | — | `TEXT` | Verify recorded excerpts | Search the text layer of the reference PDF and return locations on up to 32 pages. |
+| `--pdf` | — | `FILE` | Recorded PDF or bibliography attachment | Specify a reference PDF relative to the project root. |
 | `--unused` | — | — | All entries | Show entries with no recognized citation. |
 | `--context` | — | — | Omit | Include each citation location, heading path, sentence and nearby source text. |
 | `--duplicates` | — | — | All entries | Group duplicate keys and entries matching by identifier or title, year and first author. |
@@ -89,7 +99,7 @@ $report.diagnostics | Format-Table code, severity, path, line, column, page, mes
 vez check report.typ --layout --compare before.json --json > after.json
 ```
 
-`check` emits a `manuscript/3` report. `main` and `diagnostics[].path` are relative to the project. Lines, Unicode scalar columns and pages start at one. Layout warnings have `origin` set to `vez-pdf`. The four `bounds` values give left, top, right and bottom in points from the top left. `pages` gives the page count and `coverage.layout` is `checked`, `not_run` or `unverifiable`. In Zed, `vez: open manuscript report` repeats the check locally and requires a match.
+`check` emits a `manuscript/4` report. `main` and `diagnostics[].path` are relative to the project. Lines, Unicode scalar columns and pages start at one. Layout warnings have `origin` set to `vez-pdf`. The four `bounds` values give left, top, right and bottom in points from the top left. `pages` gives the page count and `coverage.layout` is `checked`, `not_run` or `unverifiable`. In Zed, `vez: open manuscript report` repeats the check locally and requires a match.
 
 Exit `0` means completed, `1` indicates findings, `2` a usage or execution failure, and `3` incomplete coverage. Inspect `coverage` and `findings` even when `ok` is true. Authors decide whether sources support a claim. Both `@local` and `@preview` use installed versions. Missing packages produce `VEZ_PACKAGE_UNAVAILABLE`.
 
@@ -102,6 +112,12 @@ Exit `0` means completed, `1` indicates findings, `2` a usage or execution failu
 
 The default checks are `draft`, `captions`, `hardcoded-refs`, `units` and `unused-labels`. Add `--checks default,duplicate-labels` to include repeated labels with no references. The `diagnosticDiff` in `--compare` ignores changes in line numbers. Different inspection conditions or coverage set `comparable` to `false`.
 
+`check --layout` matches bookmarks and text near internal links in a single typeset PDF. The `page` fields in `headings`, `references` and `labels` start at 1. Duplicate headings, unreferenced labels and ambiguous references can have a `null` page and `unverifiable` mapping coverage. `VEZ_FLOAT_DRIFT` flags figures or tables placed before their first reference or at least three pages later.
+
+`vez check report.typ --layout --render-issues review --json` writes pages with findings to files such as `review/page-0001.png`. Reopening the report ignores image paths. For a closer look, run `vez render draft.pdf --pages 2 --crop 40,60,320,220 -o detail.png`. Images are limited to 16,777,216 pixels each and 134,217,728 pixels per request. An explicit destination allows replacement of existing PNGs.
+
+`VEZ_LOW_DPI_IMAGE` flags effective resolution below 150 dpi at printed size. Override the threshold with `minImageDpi`. `VEZ_FONT_FALLBACK` flags unknown families or the absence of an unambiguous static first choice in the PDF. This check does not verify individual glyphs. Tinymist applies `pdfStandard` during compilation.
+
 Save submission rules in `.vez/profiles/journal.json`. Specify `schema` and at least one rule.
 
 ```json
@@ -110,6 +126,8 @@ Save submission rules in `.vez/profiles/journal.json`. Specify `schema` and at l
   "minPages": 2,
   "maxPages": 8,
   "paper": "a4",
+  "minImageDpi": 300,
+  "pdfStandard": "a-2b",
   "maxCharacters": 12000,
   "abstractHeading": "Abstract",
   "maxAbstractCharacters": 600,

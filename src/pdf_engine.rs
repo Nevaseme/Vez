@@ -4,6 +4,10 @@
 //! one request. No PDFium object or untrusted file handle enters the editor.
 #[path = "pdf_annotations.rs"]
 pub(crate) mod annotations;
+#[path = "pdf_quality.rs"]
+pub(crate) mod quality;
+#[path = "pdf_quotes.rs"]
+pub(crate) mod quotes;
 #[path = "pdf_report.rs"]
 pub(crate) mod report;
 
@@ -105,6 +109,13 @@ api! {
     FPDFPage_CountObjects(Ptr)->i32;
     FPDFPage_GetObject(Ptr,i32)->Ptr;
     FPDFPageObj_GetType(Ptr)->i32;
+    FPDFPageObj_GetMatrix(Ptr,*mut [f32;6])->i32;
+    FPDFImageObj_GetImagePixelSize(Ptr,*mut u32,*mut u32)->i32;
+    FPDFFormObj_CountObjects(Ptr)->i32;
+    FPDFFormObj_GetObject(Ptr,c_ulong)->Ptr;
+    FPDFTextObj_GetFont(Ptr)->Ptr;
+    FPDFFont_GetFamilyName(Ptr,*mut u8,usize)->usize;
+    FPDFFont_GetBaseFontName(Ptr,*mut u8,usize)->usize;
     FPDFPageObj_GetBounds(Ptr,*mut f32,*mut f32,*mut f32,*mut f32)->i32;
     FPDFLink_Enumerate(Ptr,*mut i32,*mut Ptr)->i32;
     FPDFLink_GetAnnotRect(Ptr,*mut Rect)->i32;
@@ -214,11 +225,27 @@ impl Page<'_> {
         end: usize,
         annotations: bool,
     ) -> Result<Vec<u8>> {
+        self.render_region(width, height, [0, top, width, end], annotations)
+    }
+
+    pub fn render_region(
+        &self,
+        page_width: usize,
+        page_height: usize,
+        [left, top, right, bottom]: [usize; 4],
+        annotations: bool,
+    ) -> Result<Vec<u8>> {
         ensure!(
-            (1..=3072).contains(&width) && top < end && end <= height && height <= 16384,
+            left < right
+                && right <= page_width
+                && page_width <= 3072
+                && top < bottom
+                && bottom <= page_height
+                && page_height <= 16384,
             "Invalid bitmap dimensions"
         );
-        let rows = end - top;
+        let width = right - left;
+        let rows = bottom - top;
         ensure!(width * rows <= 16_777_216, "PDF image too large");
         let api = self.doc.api;
         let mut data = vec![255u8; width * rows * 4];
@@ -237,10 +264,10 @@ impl Page<'_> {
             (api.FPDF_RenderPageBitmap)(
                 bmp,
                 self.handle.0,
-                0,
+                -(left as i32),
                 -(top as i32),
-                width as i32,
-                height as i32,
+                page_width as i32,
+                page_height as i32,
                 0,
                 i32::from(annotations),
             );
@@ -248,7 +275,16 @@ impl Page<'_> {
         Ok(data)
     }
     // Bounds are left, bottom, right, top in the PDF coordinate system.
-    pub fn glyphs(&self, inspect: bool, mut visit: impl FnMut(u32, Bounds, f64)) -> bool {
+    pub fn glyphs(&self, inspect: bool, visit: impl FnMut(u32, Bounds, f64)) -> bool {
+        self.read_glyphs(inspect, None, visit)
+    }
+
+    pub fn read_glyphs(
+        &self,
+        inspect: bool,
+        remaining: Option<&mut usize>,
+        mut visit: impl FnMut(u32, Bounds, f64),
+    ) -> bool {
         let api = self.doc.api;
         unsafe {
             let text = (api.FPDFText_LoadPage)(self.handle.0);
@@ -256,7 +292,18 @@ impl Page<'_> {
                 return false;
             }
             let _text = Handle(text, api.FPDFText_ClosePage);
-            let count = (api.FPDFText_CountChars)(text).min(if inspect { 60_000 } else { 100_000 });
+            let count = (api.FPDFText_CountChars)(text);
+            if let Some(remaining) = remaining {
+                let objects = (api.FPDFPage_CountObjects)(self.handle.0);
+                if !(0..=60_000).contains(&count)
+                    || !(0..=50_000).contains(&objects)
+                    || count as usize > *remaining
+                {
+                    return false;
+                }
+                *remaining -= count as usize;
+            }
+            let count = count.min(if inspect { 60_000 } else { 100_000 });
             for i in 0..count {
                 let ch = (api.FPDFText_GetUnicode)(text, i);
                 if matches!(ch, 0 | 13) {
@@ -304,6 +351,10 @@ impl Page<'_> {
         }
     }
     pub fn links(&self) -> Vec<Link> {
+        self.read_links(true)
+    }
+
+    pub fn read_links(&self, include_uris: bool) -> Vec<Link> {
         let (api, doc) = (self.doc.api, self.doc.handle.0);
         let mut links = Vec::new();
         let mut pos = 0;
@@ -327,7 +378,7 @@ impl Page<'_> {
                 if !action.is_null() {
                     match (api.FPDFAction_GetType)(action) {
                         1 => dest = (api.FPDFAction_GetDest)(doc, action),
-                        3 => {
+                        3 if include_uris => {
                             let n = (api.FPDFAction_GetURIPath)(
                                 doc,
                                 action,

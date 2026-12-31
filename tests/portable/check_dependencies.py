@@ -11,10 +11,19 @@ def manifest(folder):
 
 
 def check(zed):
-    tests = manifest(Path(__file__).parent)["dependencies"]
+    portable = manifest(Path(__file__).parent)
+    tests = portable["dependencies"]
     markdown = manifest(zed / "crates/markdown")["dependencies"]
     cli = manifest(zed / "crates/cli")["dependencies"]
-    editor = manifest(zed / "crates/zed")["target"]["cfg(any(windows, unix))"]["dependencies"]
+    targets = manifest(zed / "crates/zed")["target"]
+    editor = targets["cfg(any(windows, unix))"]["dependencies"]
+    for system, keys in (("linux", ("wl-clipboard-rs", "x11rb")), ("macos", ("objc2-app-kit",))):
+        target = f'cfg(target_os = "{system}")'
+        for key in keys:
+            if targets[target]["dependencies"].get(key) != portable["target"][target]["dependencies"][key]:
+                raise SystemExit(f"Clipboard dependency {key} differs from the editor.")
+    if cli.get("image") != {"workspace": True} or "png" not in manifest(zed)["workspace"]["dependencies"]["image"]["features"]:
+        raise SystemExit("The PDF worker needs the workspace PNG encoder.")
     for deps, keys in (
         (cli, ("unicode-general-category", "libloading")),
         (editor, ("resvg", "typst-syntax")),

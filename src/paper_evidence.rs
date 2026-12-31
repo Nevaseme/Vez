@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Compare explicitly labelled numbers against a snapshot. A matching PDF
 //! digest identifies an edition. It cannot authenticate a quote or its meaning.
-use super::figures::delimited;
+use super::{figures::delimited, paper_claims, paper_number};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Reports may repeat a single anchor or cell for multiple checks.
 const MAX_NUMBER: usize = 1024;
+
+#[path = "paper_cells.rs"]
+mod paper_cells;
 
 fn field<'a>(check: &'a Value, key: &str) -> Result<&'a str> {
     check[key]
@@ -145,7 +148,7 @@ fn read_cells(text: &str, path: &str, checks: &[Value]) -> Option<Cells> {
             cells.insert(
                 key,
                 Cell {
-                    value: decimal(value.trim()).map(|_| value.trim().to_owned()),
+                    value: paper_number::quantity(value.trim()).map(|_| value.trim().to_owned()),
                     line,
                     column,
                 },
@@ -162,7 +165,9 @@ pub fn evaluate(
     labels: &[Value],
     citations: &[Value],
 ) -> Result<Vec<Value>> {
-    ensure!(checks.len() <= 128, "Too many evidence checks");
+    ensure!(checks.len() <= 512, "Too many evidence checks");
+    let mut indexes = BTreeMap::new();
+    let mut scan_budget = 512usize << 20;
     let mut ids = BTreeSet::new();
     let mut cache = BTreeMap::new();
     let mut results = Vec::with_capacity(checks.len());
@@ -177,31 +182,86 @@ pub fn evaluate(
                 && ids.insert(id),
             "Invalid or duplicate evidence id"
         );
-        let anchor = field(check, "anchor")?;
+        if check.get("table").is_some() {
+            results.push(paper_cells::evaluate(
+                check,
+                sources,
+                files,
+                labels,
+                &mut scan_budget,
+            )?);
+            continue;
+        }
+        let anchor = check
+            .get("anchor")
+            .map(|_| field(check, "anchor"))
+            .transpose()?;
         let csv = check.get("csv").is_some();
         ensure!(
             csv != check.get("pdf").is_some(),
             "Expected exactly one evidence target"
         );
         let path = field(check, if csv { "csv" } else { "pdf" })?;
-        let mut matches = labels.iter().filter(|l| l["value"] == anchor);
+        let qualitative = check["kind"] == "qualitative";
+        let selected = check
+            .get("observed")
+            .map(|_| field(check, "observed"))
+            .transpose()?;
+        ensure!(
+            !qualitative
+                || (!csv && anchor.is_none() && check.get("value").is_none() && selected.is_none()),
+            "Qualitative checks require a literal claim and a PDF without numeric fields"
+        );
+        ensure!(
+            selected.is_none()
+                || (anchor.is_none() && selected.and_then(paper_number::quantity).is_some()),
+            "Expected a numeric observed field for a literal claim"
+        );
         let mut issue = None;
-        let label = match (matches.next(), matches.next()) {
-            (Some(one), None) => one,
-            (a, _) => {
-                issue = Some(if a.is_some() {
-                    "anchor_ambiguous"
-                } else {
-                    "anchor_missing"
-                });
-                &Value::Null
+        let mut claim = None;
+        if anchor.is_none() {
+            let (file, excerpt) = paper_claims::validate(check)?;
+            if let Some(text) = sources.get(file) {
+                scan_budget = scan_budget
+                    .checked_sub(text.len())
+                    .context("Literal claim searches exceed 512 MiB.")?;
+                if !indexes.contains_key(file) {
+                    indexes.insert(file, paper_claims::Index::new(text)?);
+                }
+                match indexes[file].locate(text, file, excerpt, selected, qualitative) {
+                    Ok(found) => claim = Some(found),
+                    Err(reason) => issue = Some(reason),
+                }
+            } else {
+                issue = Some("claim_file_missing")
             }
+        }
+        let label = if let Some(anchor) = anchor {
+            let mut matches = labels.iter().filter(|l| l["value"] == anchor);
+            match (matches.next(), matches.next()) {
+                (Some(one), None) => one,
+                (a, _) => {
+                    issue = Some(if a.is_some() {
+                        "anchor_ambiguous"
+                    } else {
+                        "anchor_missing"
+                    });
+                    &Value::Null
+                }
+            }
+        } else {
+            claim.as_ref().map_or(&Value::Null, |v| &v.label)
         };
-        let number = label["path"]
-            .as_str()
-            .and_then(|p| sources.get(p))
-            .and_then(|text| observed(text, label));
-        if number.is_none() {
+        let number = if let Some(v) = &claim {
+            v.observed
+                .map(|observed| (observed, v.label["column"].as_u64().unwrap()))
+        } else {
+            label["path"]
+                .as_str()
+                .and_then(|p| sources.get(p))
+                .and_then(|text| observed(text, label))
+        };
+        if number.is_none() && !qualitative {
             issue.get_or_insert("anchor_not_numeric");
         }
         let mut evidence = json!({"path":path});
@@ -224,7 +284,10 @@ pub fn evaluate(
                         Some(cell) => {
                             evidence["line"] = json!(cell.line);
                             evidence["column"] = json!(cell.column);
-                            expected = cell.value.as_deref();
+                            expected = cell
+                                .value
+                                .as_deref()
+                                .filter(|v| anchor.is_none() || decimal(v).is_some());
                             expected.is_none().then_some("csv_not_numeric")
                         }
                     },
@@ -233,12 +296,25 @@ pub fn evaluate(
         } else {
             let cite = field(check, "cite")?;
             let quote = field(check, "quote")?;
-            let value = field(check, "value")?;
+            let value = if qualitative {
+                ""
+            } else {
+                field(check, "value")?
+            };
             ensure!(
-                decimal(value).is_some(),
+                qualitative
+                    || if anchor.is_some() {
+                        decimal(value).is_some()
+                    } else {
+                        paper_number::quantity(value).is_some()
+                    },
                 "Expected a decimal string for {id}"
             );
-            expected = Some(value);
+            ensure!(
+                quote.len() <= 4096 && !quote.contains('\0'),
+                "Invalid or oversized quote for {id}."
+            );
+            expected = (!qualitative).then_some(value);
             evidence["page"] = json!(index(check, "page")?);
             evidence["quote"] = json!(quote);
             evidence["cite"] = json!(cite);
@@ -255,10 +331,26 @@ pub fn evaluate(
             {
                 Some("pdf_changed")
             } else if !citations.iter().any(|c| {
-                c["path"] == label["path"] && c["line"] == label["line"] && c["value"] == cite
+                c["path"] == label["path"]
+                    && c["value"] == cite
+                    && claim.as_ref().map_or_else(
+                        || c["line"] == label["line"],
+                        |v| {
+                            c["conditional"] != true
+                                && c["start"]
+                                    .as_u64()
+                                    .is_some_and(|at| v.paragraph.contains(&(at as usize)))
+                        },
+                    )
             }) {
                 Some("citation_missing")
-            } else if !contains_number(quote, value) {
+            } else if !qualitative
+                && !(if anchor.is_some() {
+                    contains_number(quote, value)
+                } else {
+                    paper_number::includes(quote, value)
+                })
+            {
                 Some("quote_value_missing")
             } else {
                 None
@@ -266,7 +358,11 @@ pub fn evaluate(
         };
         let (state, reason) = if let Some(reason) = issue.or(evidence_issue) {
             ("unverifiable", reason)
-        } else if number.and_then(|v| decimal(v.0)) != expected.and_then(decimal) {
+        } else if qualitative {
+            ("consistent", "quote_found")
+        } else if number.and_then(|v| paper_number::quantity(v.0))
+            != expected.and_then(paper_number::quantity)
+        {
             ("candidate", "value_mismatch")
         } else {
             (
@@ -279,7 +375,7 @@ pub fn evaluate(
             )
         };
         results.push(json!({
-            "id":id, "anchor":anchor, "kind":if csv {"measurement"} else {"citation"},
+            "id":id, "anchor":anchor,"claimIdentity":claim.as_ref().map(|v|&v.identity), "kind":if csv {"measurement"} else if qualitative {"qualitative"} else {"citation"},
             "state":state, "reason":reason, "observed":number.map(|n|n.0), "expected":expected,
             "path":label["path"], "line":label["line"],
             "column":number.map(|n| n.1).or_else(|| label["column"].as_u64()), "evidence":evidence

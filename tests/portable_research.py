@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise the isolated native research tools against real wheels on Unix."""
+"""Exercise the isolated native research tools against real wheels on each OS."""
 import base64
 import json
 import os
@@ -10,7 +10,7 @@ import tempfile
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 SCRIPTS = TOOLS / "research"
-LOCK = (SCRIPTS / "portable.tsv").read_text().strip().replace("\n", "|")
+LOCK = (SCRIPTS / "portable.tsv").read_text(encoding="utf-8").strip().replace("\n", "|")
 CASES = {
     "plots": ("charts", {"mode": "line", "data": "x,y\n1,1\n2,4\n3,9"}, "svg"),
     "regression": ("charts", {"mode": "linear", "data": "1,3\n2,5\n3,7\n4,9"}, "rows"),
@@ -40,20 +40,20 @@ C2 C .5 .5 .5
 
 def call(home, name, action, arg=None):
     module, fields, _ = CASES[name]
-    source = (SCRIPTS / "portable.py").read_text()
+    source = (SCRIPTS / "portable.py").read_text(encoding="utf-8")
     data = dict.fromkeys("sheet ext x y xlabel ylabel option file".split(), "")
     data.update(arg or fields)
     if name == "rdkit":
-        source += "\n" + (TOOLS / "rdkit_worker.py").read_text()
+        source += "\n" + (TOOLS / "rdkit_worker.py").read_text(encoding="utf-8")
         raw = json.dumps(data)
     else:
         for script in ["common", module]:
-            source += "\n" + (SCRIPTS / (script + ".py")).read_text()
+            source += "\n" + (SCRIPTS / (script + ".py")).read_text(encoding="utf-8")
         source += "\nmain()\n"
         raw = base64.b64encode(json.dumps(data).encode()).decode()
-    result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", source, name, action],
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", source, name, action],
                             input=LOCK + "\n" + raw + "\n", text=True, capture_output=True,
-                            cwd=home, env=dict(os.environ, HOME=home), timeout=210)
+                            encoding="utf-8", cwd=home, env=dict(os.environ, HOME=home, LOCALAPPDATA=home, USERPROFILE=home), timeout=210)
     assert result.returncode == 0, result.stderr[-800:]
     out = json.loads(result.stdout)
     assert "error" not in out, out.get("error")

@@ -9,6 +9,7 @@ import platform
 import re
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -186,7 +187,7 @@ def cli_smoke(exe, project, run):
     (project / "rules.json").write_bytes(encoded({"schema": 1, "maxPages": 1, "paper": "a4",
                                                   "requiredHeadings": ["Trial"]}))
     check("check", "--ignore-system-fonts", "--layout", "--profile", "rules.json",
-          valid=lambda r: compiled(r) and r["rules"] == "manuscript/3" and r["pages"] == 1
+          valid=lambda r: compiled(r) and r["rules"] == "manuscript/4" and r["pages"] == 1
           and r["coverage"]["layout"] == "checked" and r["coverage"]["profile"] == "checked"
           and not any(d.get("code") in {"VEZ_PAPER_SIZE", "VEZ_HEADING_MISSING"} for d in r["diagnostics"]))
     if any(project.glob("*.pdf")):
@@ -223,6 +224,7 @@ def smoke(root, work, version):
     if run(compiler, "--version").decode().splitlines()[0] != "tinymist v" + version:
         raise ValueError("Unexpected Tinymist version")
     output = cli_smoke(root / "app/vez", work / "test project", run)
+    run(Path(sys.executable), "-B", "-X", "utf8", ROOT / "tests/evidence_cli.py", root / "app/vez")
     # Ask the packaged worker to rasterize the first page of the actual output.
     frame = run(root / "app/vez-pdf", "pdf-worker", output, data=struct.pack("<BII", 0, 0, 128))
     size, length = struct.unpack_from("<II", frame)

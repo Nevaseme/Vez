@@ -269,7 +269,10 @@ pub fn chart_png(data: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
+const HTML_LIMIT: usize = 128 * 1024;
+
 fn sheet_html(bytes: &[u8]) -> bool {
+    let bytes = &bytes[..bytes.len().min(HTML_LIMIT)];
     bytes.windows(6).any(|s| s.eq_ignore_ascii_case(b"<table"))
         && [
             b"data-sheets-".as_slice(),
@@ -331,7 +334,7 @@ pub fn from_sheet() -> bool {
         let handle = GetClipboardData(html);
         let mut ok = false;
         if !handle.is_null() {
-            let len = GlobalSize(handle).min(131072);
+            let len = GlobalSize(handle).min(HTML_LIMIT);
             let p = GlobalLock(handle);
             if !p.is_null() {
                 ok = sheet_html(std::slice::from_raw_parts(p, len));
@@ -343,7 +346,27 @@ pub fn from_sheet() -> bool {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub fn from_sheet() -> bool {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML};
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: AppKit exports this immutable type identifier. The returned
+    // NSData is retained throughout the read and no mutable alias escapes.
+    let Some(data) = pasteboard.dataForType(unsafe { NSPasteboardTypeHTML }) else {
+        return false;
+    };
+    sheet_html(unsafe { data.as_bytes_unchecked() })
+}
+
+#[cfg(target_os = "linux")]
+#[path = "sheet_linux.rs"]
+mod sheet_linux;
+#[cfg(target_os = "linux")]
+pub fn from_sheet() -> bool {
+    sheet_linux::from_sheet()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 pub fn from_sheet() -> bool {
     false
 }
@@ -371,6 +394,10 @@ mod tests {
     #[test]
     fn sheet_and_paste() {
         assert!(sheet_html(b"<TABLE><td data-sheets-value=>"));
+        let mut html = vec![b' '; HTML_LIMIT];
+        html.extend_from_slice(b"<table>LibreOffice");
+        assert!(!sheet_html(&html));
+        assert!(sheet_html(b"<html>LibreOffice<TABLE>"));
         assert!(!sheet_html(b"<table><td>code</td></table>"));
         assert!(blank_markup("a\n\nb", 2));
         assert!(!blank_markup("```\n\n```", 4));

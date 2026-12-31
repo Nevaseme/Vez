@@ -32,6 +32,101 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
         bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes),
     )?)
 }
+// Watch both the figure and its source files, including missing inputs. A
+// second use as evidence must keep the original snapshot and its file kind.
+fn track(
+    root: &Path,
+    key: &str,
+    dirty: &Buffers,
+    project: &mut Project,
+    remaining: &mut usize,
+) -> Result<Option<String>> {
+    let path = root.join(key);
+    ensure!(
+        !key.is_empty() && name(root, &path)? == key,
+        "Expected a project-relative research file"
+    );
+    if let Some(item) = project.files.get(key) {
+        return Ok(item["sha256"].as_str().map(str::to_owned));
+    }
+    ensure!(project.files.len() < 1500, "Too many project files");
+    let edit = dirty.get(&path);
+    let hash = if let Some(text) = edit {
+        *remaining = remaining
+            .checked_sub(text.len())
+            .context("Research inputs exceed the asset budget")?;
+        digest(text.as_bytes())
+    } else if !path.try_exists()? {
+        project.files.insert(
+            key.to_owned(),
+            json!({"kind":"missing","dirty":false,"sha256":null}),
+        );
+        return Ok(None);
+    } else {
+        ensure!(
+            preview_root::plain(root, &path) && path.is_file(),
+            "Expected a regular project file"
+        );
+        paper_project::transfer(File::open(&path)?, std::io::sink(), remaining)?
+    };
+    project.files.insert(
+        key.into(),
+        json!({"kind":"asset","dirty":edit.is_some(),"sha256":hash}),
+    );
+    Ok(Some(hash))
+}
+
+fn outputs(
+    root: &Path,
+    config: &Value,
+    dirty: &Buffers,
+    project: &mut Project,
+    remaining: &mut usize,
+) -> Result<()> {
+    let Some(entries) = config.get("outputs") else {
+        return Ok(());
+    };
+    let entries = entries
+        .as_array()
+        .context("Expected a research outputs array")?;
+    ensure!(entries.len() <= 512, "Too many research outputs");
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in entries {
+        let id = entry["id"].as_str().context("Missing research output id")?;
+        ensure!(
+            id.len() <= 128
+                && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                && ids.insert(id),
+            "Invalid or duplicate research output id"
+        );
+        let artifact = entry["artifact"]
+            .as_str()
+            .context("Missing research artifact")?;
+        let sources = entry["sources"]
+            .as_object()
+            .filter(|s| !s.is_empty())
+            .context("Missing research inputs")?;
+        let mut stale = track(root, artifact, dirty, project, remaining)?.is_none();
+        for (key, value) in sources {
+            ensure!(key != artifact, "Artifact cannot be its own input");
+            let expected = value
+                .as_str()
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .context("Invalid research source SHA-256")?;
+            stale |= !track(root, key, dirty, project, remaining)?
+                .is_some_and(|sha| sha.eq_ignore_ascii_case(expected));
+        }
+        if stale {
+            project.diagnostics.push(json!({"origin":"vez","code":"VEZ_STALE_RESEARCH_OUTPUT","severity":"warning","id":id,
+                "message":format!("Research artifact {id} is missing or its inputs changed. Recalculate the result.")}));
+        }
+    }
+    Ok(())
+}
+
 pub fn inspect(
     root: &Path,
     main: &str,
@@ -42,13 +137,28 @@ pub fn inspect(
     if !dirty.contains_key(&file) && !file.try_exists()? {
         return Ok(vec![]);
     }
-    let data = read(root, &file, dirty, 256 << 10)?;
+    let data = read(root, &file, dirty, 1 << 20)?;
     let config: Value = serde_json::from_str(utf8(&data)?).context("Invalid .vez.json")?;
-    ensure!(config["schema"] == 1, "Unsupported evidence manifest");
-    let checks = config["checks"]
-        .as_array()
-        .context("Expected a checks array")?;
-    ensure!(checks.len() <= 128, "Too many evidence links");
+    let extended = config["schema"] == 2;
+    ensure!(
+        extended || config["schema"] == 1,
+        "Unsupported evidence manifest"
+    );
+    ensure!(
+        extended || data.len() <= 256 << 10,
+        "Schema 1 manifest exceeds 256 KiB."
+    );
+    let checks = match config.get("checks") {
+        Some(value) => value
+            .as_array()
+            .context("Expected a checks array")?
+            .as_slice(),
+        None => &[],
+    };
+    ensure!(
+        checks.len() <= if extended { 512 } else { 128 },
+        "Too many evidence links"
+    );
     project.files.insert(
         name(root, &file)?,
         json!({"kind":"manifest","sha256":digest(&data),"dirty":dirty.contains_key(&file)}),
@@ -57,9 +167,54 @@ pub fn inspect(
     let mut evidence = BTreeMap::new();
 
     for check in checks {
-        let anchor = check["anchor"].as_str().context("Missing Typst label")?;
-        for label in project.labels.iter().filter(|l| l["value"] == anchor) {
-            let key = label["path"].as_str().context("Missing label path")?;
+        let table = check.get("table").is_some();
+        if table {
+            ensure!(
+                extended
+                    && check.get("csv").is_some()
+                    && ["anchor", "observed", "row", "column", "kind"]
+                        .iter()
+                        .all(|k| check.get(k).is_none()),
+                "Use a table label and CSV with schema 2"
+            );
+        }
+        let source_paths = if check.get("anchor").is_some() || table {
+            ensure!(
+                check.get("claim").is_none() && check.get("file").is_none(),
+                "Do not combine labels with literal claims."
+            );
+            let anchor = check[if table { "table" } else { "anchor" }]
+                .as_str()
+                .context("Missing Typst label")?;
+            project
+                .labels
+                .iter()
+                .filter(|l| l["value"] == anchor)
+                .filter_map(|label| label["path"].as_str())
+                .collect::<Vec<_>>()
+        } else {
+            ensure!(extended, "Literal claims require schema 2.");
+            let (key, _) = super::paper_claims::validate(check)?;
+            let path = root.join(key);
+            ensure!(
+                name(root, &path)? == key
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("typ")),
+                "Use a project-relative Typst file for a claim."
+            );
+            // Never let a manifest cause the editor to open an unrelated source.
+            if project
+                .files
+                .get(key)
+                .is_some_and(|file| file["kind"] == "source")
+            {
+                vec![key]
+            } else {
+                Vec::new()
+            }
+        };
+        for key in source_paths {
             if !sources.contains_key(key) {
                 let bytes = read(root, &root.join(key), dirty, 32 << 20)?;
                 ensure!(
@@ -148,6 +303,7 @@ pub fn inspect(
         }
         project.files.insert(key.into(), entry);
     }
+    outputs(root, &config, dirty, project, &mut remaining)?;
     paper_evidence::evaluate(
         checks,
         &sources,

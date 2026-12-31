@@ -99,6 +99,25 @@ impl Table {
         }
         Ok(())
     }
+    pub fn move_column(&mut self, col: usize, direction: isize) -> Result<usize> {
+        let target = col
+            .checked_add_signed(direction)
+            .context("Already at the first column.")?;
+        let width = self.rows.first().context("Empty table")?.len();
+        ensure!(col < width && target < width, "Outside the table.");
+        ensure!(
+            self.merges.iter().all(|&[_, left, _, right]| {
+                (left..=right).contains(&col) == (left..=right).contains(&target)
+                    && left != col
+                    && left != target
+            }),
+            "Unmerge the affected cells before moving this column."
+        );
+        for row in &mut self.rows {
+            row.swap(col, target);
+        }
+        Ok(target)
+    }
     pub fn transpose(&mut self) -> Result<()> {
         size(self.rows[0].len(), self.rows.len())?;
         ensure!(
@@ -339,6 +358,23 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_columns_preserves_rows_and_protects_merged_cells() -> Result<()> {
+        let mut grid = Table::new(Table::import("a\tb\tc\n1\t2\t", '\t')?);
+        assert!(grid.move_column(0, -1).is_err());
+        assert!(grid.move_column(2, 1).is_err());
+        assert_eq!(grid.move_column(0, 1)?, 1);
+        assert_eq!(grid.rows[0], ["b", "a", "c"]);
+        assert_eq!(grid.rows[1], ["2", "1", ""]);
+        grid.merges.push([1, 1, 1, 2]);
+        let before = grid.source()?;
+        assert!(grid.move_column(1, -1).is_err());
+        assert_eq!(grid.source()?, before);
+        grid.merges.clear();
+        assert_eq!(grid.move_column(1, -1)?, 0);
+        assert_eq!(grid.rows[1], ["1", "2", ""]);
+        Ok(())
+    }
     #[test]
     fn pasted_tables_are_lossless() -> Result<()> {
         let s = figures::table("試料\t#evil()\n\"1\n2\"\t\"A\"\"B\"").unwrap();

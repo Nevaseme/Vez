@@ -42,20 +42,20 @@ fn read_report(path: PathBuf) -> Result<Value> {
         .context("Expected a report")?
         .remove("comparison");
     value.as_object_mut().unwrap().remove("diagnosticDiff");
+    value.as_object_mut().unwrap().remove("renderedPages");
     Ok(value)
 }
 
 fn check(
     root: &Path,
     main: &Path,
-    options: &Value,
+    mut options: Value,
     dirty: &BTreeMap<PathBuf, String>,
     exe: impl FnOnce() -> Result<PathBuf>,
     saved: Option<&Value>,
 ) -> Result<Value> {
     let source_only = saved.is_some_and(|v| v["coverage"]["compile"] == "not_run");
     let exe = (!source_only).then(exe).transpose()?;
-    let mut options = options.clone();
     // Preserve the request on a failed compile as well. No PDF worker runs
     // without a fresh PDF. Never inherit executables or external search paths.
     if saved.is_some_and(|v| v["conditions"]["layout"] == true) {
@@ -63,6 +63,10 @@ fn check(
             options = serde_json::json!({});
         }
         options["layout"] = Value::Bool(true);
+    }
+    if let Some(standard) = saved.and_then(|v| v["conditions"].get("pdfStandard")) {
+        // paper::check validates the same allowlist before creating a job.
+        options["pdfStandard"] = standard.clone();
     }
     if saved.is_some_and(|v| v["conditions"]["strict"] == true) {
         options["strict"] = Value::Bool(true);
@@ -90,6 +94,15 @@ pub fn inspect(
     saved: Option<PathBuf>,
 ) -> Result<Value> {
     let saved = saved.map(read_report).transpose()?;
+    let mut options = options.clone();
+    // Opening must reproduce a standalone CLI's revision. A comparison
+    // instead checks the current document with all available capabilities.
+    if saved
+        .as_ref()
+        .is_some_and(|v| v["conditions"]["pdfQuote"] == false)
+    {
+        options["pdfQuote"] = Value::Bool(false);
+    }
     let report = check(root, main, options, dirty, exe, saved.as_ref())?;
     if let Some(saved) = saved {
         paper::verify(&saved, &report)?;
@@ -106,7 +119,7 @@ pub fn compare(
     previous: PathBuf,
 ) -> Result<Value> {
     let previous = read_report(previous)?;
-    let mut current = check(root, main, options, dirty, exe, Some(&previous))?;
+    let mut current = check(root, main, options.clone(), dirty, exe, Some(&previous))?;
     current["comparison"] = paper::compare(&previous, &current)?;
     current["diagnosticDiff"] = paper::diagnostic_diff(&previous, &current)?;
     Ok(current)
@@ -150,11 +163,45 @@ pub struct Target {
 
 #[derive(Clone, Copy)]
 pub enum Anchor {
-    Text { line: usize, column: usize },
-    Pdf { page: Option<usize> },
+    Text {
+        line: usize,
+        column: usize,
+    },
+    Pdf {
+        page: Option<usize>,
+        bounds: Option<[f32; 4]>,
+    },
 }
 
 impl Target {
+    /// Layout warnings without an explicit source location can still lead to
+    /// a known heading or figure on that page of the freshly verified report.
+    pub fn on_page(report: &Value, issue: &Value) -> Option<Self> {
+        let page = issue["page"].as_u64()?;
+        if issue["origin"] != "vez-pdf" || report["coverage"]["layout"] != "checked" || page == 0 {
+            return None;
+        }
+        let figure = matches!(
+            issue["code"].as_str(),
+            Some("VEZ_IMAGE_EDGE" | "VEZ_TABLE_EDGE" | "VEZ_LOW_DPI_IMAGE")
+        );
+        let groups = if figure {
+            ["labels", "headings"]
+        } else {
+            ["headings", "labels"]
+        };
+        groups.into_iter().find_map(|group| {
+            let mut matches = report[group].as_array()?.iter().filter(|item| {
+                item["page"] == page && (group == "headings" || item["object"] == "figure")
+            });
+            let first = matches.next()?;
+            if group == "labels" && matches.next().is_some() {
+                return None;
+            }
+            Self::from_item(report, first)
+        })
+    }
+
     pub fn from_item(report: &Value, item: &Value) -> Option<Self> {
         let path = item["path"].as_str()?;
         if !Path::new(path)
@@ -188,9 +235,21 @@ impl Target {
                             .filter(|page| *page > 0)?,
                     )
                 };
+                let bounds = if page.is_some() && item["quoteStatus"] == "found" {
+                    let rect: [f32; 4] = serde_json::from_value(item["pdfBounds"].clone()).ok()?;
+                    if rect.iter().any(|n| !(0.0..=1_000_000.).contains(n))
+                        || rect[0] >= rect[2]
+                        || rect[1] >= rect[3]
+                    {
+                        return None;
+                    }
+                    Some(rect)
+                } else {
+                    None
+                };
                 return Some(Self {
                     path: path.to_owned(),
-                    anchor: Anchor::Pdf { page },
+                    anchor: Anchor::Pdf { page, bounds },
                 });
             }
             _ => return None,
@@ -274,6 +333,10 @@ mod tests {
         };
         std::fs::write(&saved, format!("\u{feff}{report}"))?;
         let verified = open()?;
+        report["renderedPages"] = json!([{"page": 1, "path": "../ignored.png"}]);
+        std::fs::write(&saved, report.to_string())?;
+        assert_eq!(verified, open()?);
+        report.as_object_mut().unwrap().remove("renderedPages");
         let item = &verified["citations"][0];
         let target = Target::from_item(&verified, item).unwrap();
         let offset = target.offset(root, &verified, text)?;
@@ -354,12 +417,48 @@ mod tests {
     }
 
     #[test]
+    fn layout_locations_require_a_verified_source_on_the_same_page() {
+        let report = json!({"coverage":{"layout":"checked"},"files":{"main.typ":{"kind":"source"}},
+            "headings":[{"path":"main.typ","line":2,"column":1,"page":1}],
+            "labels":[{"path":"main.typ","line":8,"column":4,"page":1,"object":"figure"}]});
+        let mut issue = json!({"origin":"vez-pdf","code":"VEZ_IMAGE_EDGE","page":1});
+        assert!(matches!(
+            Target::on_page(&report, &issue).unwrap().anchor,
+            Anchor::Text { line: 8, .. }
+        ));
+        issue["code"] = json!("VEZ_TEXT_CLIPPED");
+        assert!(matches!(
+            Target::on_page(&report, &issue).unwrap().anchor,
+            Anchor::Text { line: 2, .. }
+        ));
+        issue["page"] = json!(2);
+        assert!(Target::on_page(&report, &issue).is_none());
+    }
+
+    #[test]
     fn only_current_project_pdf_targets_get_a_page() {
         let mut report =
             json!({"files":{"proof.pdf":{"kind":"pdf","dirty":false,"validPdf":true}}});
         let item = json!({"path":"proof.pdf","page":3});
         let target = Target::from_item(&report, &item).unwrap();
-        assert!(matches!(target.anchor, Anchor::Pdf { page: Some(3) }));
+        assert!(matches!(
+            target.anchor,
+            Anchor::Pdf {
+                page: Some(3),
+                bounds: None
+            }
+        ));
+        let mut located =
+            json!({"path":"proof.pdf","page":3,"quoteStatus":"found","pdfBounds":[1,2,3,4]});
+        assert!(matches!(
+            Target::from_item(&report, &located).unwrap().anchor,
+            Anchor::Pdf {
+                bounds: Some(_),
+                ..
+            }
+        ));
+        located["pdfBounds"] = json!([1, 4, 2, 3]);
+        assert!(Target::from_item(&report, &located).is_none());
         assert!(Target::from_item(&report, &json!({"path":"proof.pdf","page":0})).is_none());
         assert!(Target::from_item(&report, &json!({"path":"other.pdf","page":3})).is_none());
         report["files"]["proof.pdf"]["validPdf"] = json!(false);

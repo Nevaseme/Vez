@@ -11,10 +11,7 @@ $compiler="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if($LASTEXITCODE){throw 'Setup button tests failed to build'}
 & "$test\SetupButtons.exe" $test
 if($LASTEXITCODE){throw 'Setup button tests failed'}
-& "$base\builder\Build-Tools.ps1" -Test
-Copy-Item -LiteralPath "$base/.build/runtime/pdfium.dll" -Destination "$base/.build/editor-test/pdfium.dll" -Force
-& "$base\.build\editor-test\TypstTools.exe" test $env:ZTM_TEST_ROOT
-if($LASTEXITCODE){throw 'Typst tool tests failed'}
+New-Item -ItemType Directory -Path "$base/.build/editor-test" -Force | Out-Null
 & "$base\builder\Build-Manager.ps1" -Test
 if($PackagedCli){
     Copy-Item -LiteralPath "$base/out/vez.exe","$base/out/core/app/vez-pdf.exe" -Destination "$base/.build/editor-test" -Force

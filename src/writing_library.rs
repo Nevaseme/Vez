@@ -36,6 +36,9 @@ pub fn parse(text: &str) -> Result<Vec<Entry>> {
     parse_file(Path::new("library.bib"), text, true)
 }
 fn parse_file(path: &Path, text: &str, import: bool) -> Result<Vec<Entry>> {
+    if text.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let entries = paper_bib::parse(path, text, import)?;
     ensure!(
         entries.len() <= 20_000,
@@ -52,6 +55,58 @@ fn parse_file(path: &Path, text: &str, import: bool) -> Result<Vec<Entry>> {
             raw: row.import,
         })
         .collect())
+}
+
+// Emit only the shared bibliography fields. JSON scalar/sequence quoting is
+// valid in YAML and keeps titles, author names and keys from becoming syntax.
+fn hayagriva(key: &str, bibtex: &str) -> Result<String> {
+    let records = paper_bib::parse(Path::new("import.bib"), bibtex, false)?;
+    let [entry] = records.as_slice() else {
+        anyhow::bail!("Expected one bibliography entry.");
+    };
+    let (kind, parent) = match entry.kind.as_str() {
+        "article" => ("Article", "Periodical"),
+        "inproceedings" | "conference" => ("Article", "Proceedings"),
+        "inbook" | "incollection" => ("Chapter", "Book"),
+        "book" | "booklet" | "manual" => ("Book", ""),
+        "phdthesis" | "mastersthesis" | "thesis" => ("Thesis", ""),
+        "techreport" | "report" => ("Report", ""),
+        "online" => ("Web", ""),
+        _ => ("Misc", ""),
+    };
+    let mut data = format!("{}:\n  type: {kind}", json!(key));
+    if !entry.authors.is_empty() {
+        data.push_str(&format!("\n  author: {}", json!(entry.authors)));
+    }
+    for (name, value) in [
+        ("title", &entry.title),
+        ("date", &entry.year),
+        ("page-range", &entry.pages),
+    ] {
+        if !value.is_empty() {
+            data.push_str(&format!("\n  {name}: {}", json!(value)));
+        }
+    }
+    if !entry.doi.is_empty() {
+        data.push_str(&format!(
+            "\n  serial-number:\n    doi: {}",
+            json!(entry.doi)
+        ));
+    }
+    if !parent.is_empty() && !entry.venue.is_empty() {
+        data.push_str(&format!(
+            "\n  parent:\n    type: {parent}\n    title: {}",
+            json!(entry.venue)
+        ));
+        for (name, value) in [("volume", &entry.volume), ("issue", &entry.issue)] {
+            if !value.is_empty() {
+                data.push_str(&format!("\n    {name}: {}", json!(value)));
+            }
+        }
+    } else if !entry.venue.is_empty() {
+        data.push_str(&format!("\n  publisher: {}", json!(entry.venue)));
+    }
+    Ok(data)
 }
 
 #[derive(Default)]
@@ -202,7 +257,7 @@ impl Library {
                     && lib.targets.len() == 1
                     && (lib.declared == 0 && lib.at_root
                         || lib.declared == 1
-                            && lib.targets[0].extension().is_some_and(|s| s == "bib")
+                            && paper_bib::supported(&lib.targets[0])
                             && literal_target),
                 "Choose a bibliography in Citations. The pasted DOI was kept."
             );
@@ -264,20 +319,13 @@ impl Library {
             .into()
     }
     fn pdf_path(&self, bib: &Path, key: &str) -> Result<PathBuf> {
-        ensure!(
-            !key.is_empty()
-                && key.len() <= 150
-                && key
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || "._-".contains(c)),
-            "Invalid PDF name"
-        );
+        let filename = preview_root::attachment_name(key).context("Invalid PDF name")?;
         let parent = bib.parent().context("Missing bibliography folder")?;
         ensure!(
             preview_root::plain(&self.root, parent) && parent.is_dir(),
             "Invalid bibliography folder"
         );
-        Ok(bib.with_file_name(format!("{key}.pdf")))
+        Ok(bib.with_file_name(filename))
     }
 
     pub fn attach(&self, bib: &Path, key: &str, source: &Path) -> Result<PathBuf> {
@@ -416,12 +464,7 @@ impl Library {
     }
     pub fn append(&self, bib: &Path, item: &Entry) -> Result<String> {
         self.validate(bib)?;
-        ensure!(
-            bib.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
-                && !item.raw.is_empty(),
-            "Select a .bib file to add references."
-        );
+        ensure!(!item.raw.is_empty(), "Missing reference data.");
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -429,21 +472,21 @@ impl Library {
             .write(true)
             .open(bib)?;
         file.try_lock().context("The bibliography is in use.")?;
-        let result = Self::append_locked(&file, item);
+        let result = Self::append_locked(&file, bib, item);
         // On Unix a concurrent fork can briefly hold a duplicate descriptor.
         // Release the lock even on early returns, before another append starts.
         file.unlock()?;
         result
     }
 
-    fn append_locked(mut file: &fs::File, item: &Entry) -> Result<String> {
+    fn append_locked(mut file: &fs::File, bib: &Path, item: &Entry) -> Result<String> {
         ensure!(
             file.metadata()?.len() <= 8 << 20,
             "The bibliography exceeds 8 MiB."
         );
         let mut contents = String::new();
         file.read_to_string(&mut contents)?;
-        let all = parse_file(Path::new("library.bib"), &contents, false)?;
+        let all = parse_file(bib, &contents, false)?;
         if let Some(e) = all.iter().find(|e| {
             !item.doi.is_empty() && e.doi == item.doi
                 || !item.title.is_empty()
@@ -472,12 +515,29 @@ impl Library {
         }
         let mut data = item.raw.clone();
         data.insert_str(data.find('{').context("No BibTeX record")? + 1, &key);
+        let yaml = !bib.extension().unwrap().eq_ignore_ascii_case("bib");
+        if yaml {
+            data = hayagriva(&key, &data)?;
+        }
         let last = contents.len() as u64;
-        let bytes = format!("{}{data}\n", if last > 0 { "\n\n" } else { "" });
+        let mut bytes = format!("{}{data}\n", if last > 0 { "\n\n" } else { "" });
+        if contents.contains("\r\n") {
+            bytes = bytes.replace('\n', "\r\n");
+        }
         ensure!(
             last + bytes.len() as u64 <= 8 << 20,
             "The bibliography exceeds 8 MiB."
         );
+        if yaml {
+            // Flow-style maps and explicit document terminators cannot be
+            // extended in place. Reject them without touching existing bytes.
+            contents.push_str(&bytes);
+            let updated = parse_file(bib, &contents, false)?;
+            ensure!(
+                updated.len() == all.len() + 1 && updated.last().is_some_and(|e| e.key == key),
+                "Cannot append safely to this YAML bibliography."
+            );
+        }
         if let Err(e) = file
             .write_all(bytes.as_bytes())
             .and_then(|_| file.sync_data())
@@ -531,7 +591,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn picker_uses_declared_hayagriva_and_never_appends_bibtex_to_it() -> Result<()> {
+    fn picker_appends_hayagriva_without_rewriting_existing_entries() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let file = root.join("main.typ");
@@ -541,14 +601,27 @@ mod tests {
         let lib = Library::inspect(input)?;
         assert_eq!(lib.targets, [bib.clone(), root.join("other.bib")]);
         assert_eq!(lib.entries(&bib)?[0].title, "Sample");
-        assert!(
-            lib.append(&bib, &parse("@book{a,title={Title}}")?[0])
-                .is_err()
-        );
-        assert_eq!(
-            fs::read_to_string(&bib)?,
-            "ref:\n  title: Sample\n  type: Book\n"
-        );
+        let item = parse("@article{ref,title={A: Test},author={Lee, A and Doe, B},year=2024,journal={Test},doi={10.1234/X},file={private.pdf}}")?.remove(0);
+        assert_eq!(lib.append(&bib, &item)?, "ref-2");
+        assert_eq!(lib.append(&bib, &item)?, "ref-2");
+        let text = fs::read_to_string(&bib)?;
+        assert!(text.starts_with("ref:\n  title: Sample\n  type: Book\n"));
+        assert!(!text.contains("@article") && !text.contains("private.pdf"));
+        let rows = lib.entries(&bib)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].title, "A: Test");
+        assert_eq!(rows[1].doi, "10.1234/x");
+        assert_eq!(rows[1].author, "Lee, A and Doe, B");
+        let closed = "a: {type: Book}\n...\n";
+        fs::write(&bib, closed)?;
+        assert!(lib.append(&bib, &item).is_err());
+        assert_eq!(fs::read_to_string(&bib)?, closed);
+        let yaml = root.join("test.yaml");
+        let auto = Library::inspect(
+            json!({"root":root, "file":file, "text":"#bibliography(\"test.yaml\")", "autoDoi":true, "start":0,"end":0}),
+        )?;
+        assert_eq!(auto.append(&yaml, &item)?, "ref");
+        assert_eq!(auto.entries(&yaml)?[0].year, "2024");
         Ok(())
     }
     #[test]

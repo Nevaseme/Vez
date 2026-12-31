@@ -30,7 +30,7 @@ fn evidence_hash<'a>(report: &'a Value, item: &Value) -> Option<&'a str> {
     let kind = item["kind"].as_str()?;
     if !matches!(
         (kind, file["kind"].as_str()?),
-        ("measurement", "csv") | ("citation", "pdf")
+        ("measurement" | "table", "csv") | ("citation" | "qualitative", "pdf")
     ) {
         return None;
     }
@@ -53,13 +53,20 @@ fn change(
     let Some(before) = before else { return "new" };
     // The same ID can be redirected to another CSV cell or PDF page in
     // unchanged evidence. Only manuscript offsets may move freely.
+    // The first differing cell moves as a whole table is corrected.
+    let same_target = if after["kind"] == "table" {
+        before["evidence"]["path"] == after["evidence"]["path"]
+            && before["headerRows"] == after["headerRows"]
+    } else {
+        before["evidence"] == after["evidence"] && before["expected"] == after["expected"]
+    };
     if !same_conditions
         || before["state"] == "unverifiable"
         || evidence_hash(previous, before) != proof
         || before["kind"] != after["kind"]
-        || before["evidence"] != after["evidence"]
+        || !same_target
         || before["anchor"] != after["anchor"]
-        || before["expected"] != after["expected"]
+        || before["claimIdentity"] != after["claimIdentity"]
     {
         return "recheck";
     }
@@ -87,13 +94,14 @@ pub fn compare(previous: &Value, current: &Value) -> Result<Value> {
             report["schema"] == 1
                 && (report["rules"] == super::paper::RULES
                     || report["rules"] == "manuscript/1"
-                    || report["rules"] == "manuscript/2"),
+                    || report["rules"] == "manuscript/2"
+                    || report["rules"] == "manuscript/3"),
             "Unsupported manuscript report format or rules"
         );
         let findings = report["findings"]
             .as_array()
             .context("Missing evidence findings")?;
-        ensure!(findings.len() <= 128, "Too many evidence findings");
+        ensure!(findings.len() <= 512, "Too many evidence findings");
         for item in findings {
             let id = item["id"]
                 .as_str()

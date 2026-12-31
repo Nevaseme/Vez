@@ -4,7 +4,7 @@
 
 Windows x64、PowerShell 7、Git、Python 3.11 以降、Rustup、Visual Studio の C++ ツールと Spectre 対策ライブラリ、Windows SDK、.NET Framework 4.8 を用意します。
 
-Windows 版の Setup、更新プログラム、一部の追加操作には .NET Framework が必要です。Live、通常の PDF 出力、原稿の統計、組版時間の測定、新規原稿、画像の貼り付けには Windows 用の `TypstTools.exe` は不要です。
+Windows 版の Setup と更新プログラムには .NET Framework が必要です。執筆・閲覧ツールはエディタと同梱の PDF ワーカーで動作します。
 
 ## ローカルでの確認
 
@@ -13,7 +13,6 @@ Windows 版の Setup、更新プログラム、一部の追加操作には .NET 
 ```powershell
 ./tests/Preview.ps1
 ./builder/Build-Manager.ps1 -Test
-./builder/Build-Tools.ps1
 ./tests/Tools.ps1
 python tests/test_core.py
 python tests/test_buttons.py
@@ -36,7 +35,7 @@ python builder/core.py check-package
 ```
 
 - `python tests/test_buttons.py` は、Vez が追加した GPUI のボタンとチェックボックスの定義、イベント処理、更新操作の呼び出し先、執筆ツールの画面一覧を照合します。ボタンを増やしたらこの一覧と操作試験を更新してください。
-- `./tests/Tools.ps1` は執筆・閲覧ツールと Setup のフォームを開き、ボタンを押して結果を検査します。ファイルの選択、クリップボード、インストール先の変更にはテスト用の処理を使います。
+- `./tests/Tools.ps1` はSetup のボタンと CLI を検査します。ファイルの選択、クリップボード、インストール先の変更にはテスト用の処理を使います。
 - `./tests/Install.ps1 -PreviewClicks` は配布版のプレビュー、PDF、設定、更新画面を操作します。更新プログラムは、渡された引数を記録するテスト用プログラムに置き換えます。更新や復元の確認画面で取り消した後に処理が始まると失敗します。
 
 特定の画面だけを再テストするには、別の PowerShell プロセスで `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <バージョンのフォルダー> -Only Reader` を実行します。`-Slot` には `app` と `runtime` を含むフォルダー、`-Only` には `Tools`、`Reader`、`Preview`、`Settings`、`Updates`、`Reports`、`Session` のいずれかを指定します。外部サイトを開くボタンなどはコードの検査のみです。
@@ -71,6 +70,6 @@ Tinymist のバージョンと各配布ファイルの SHA-256 は [tinymist.jso
 
 [Publish Windows release](../.github/workflows/publish.yml) は配布物を検証し、インストール、更新、復旧をテストしてから公開します。手動で `build_id` を指定すると、保存期限内の成功したビルドを再利用できます。
 
-エディタの変更、Setup、更新プログラム、TypstTools は [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Setup と更新プログラム](../manager)、[TypstTools](../tools)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。
+エディタの変更、Setup、更新プログラムは [GPL-3.0-or-later](../LICENSE) です。各リリースには `editor-sources.zip` と `dependency-sources.zip` が付属します。[Setup と更新プログラム](../manager)、[ビルドスクリプト](../builder) は対応するタグに、第三者のライセンスは配布パッケージの `licenses/` にあります。
 
 [独立 CLI と原稿検査](../core/README.md) のテストは、`VEZ_TEST_TINYMIST` に Tinymist の絶対パスを設定して `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` を実行します。エディタで未保存原稿の検査と章への移動を試す場合は、クリック試験を `-Only Manuscript` で実行します。CLI 報告を開いて引用と測定結果を修正し、再検査する試験は `-Only Evidence -Cli <独立版の vez.exe>` です。[試験結果と未確認項目](inspection-tests.ja.md) に確認範囲と所要時間を記録しています。

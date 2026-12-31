@@ -18,7 +18,6 @@ pub(super) fn message(id: Message) -> &'static str {
         Message::Saving => "保存中…",
         Message::CheckingSource => "原稿を確認中…",
         Message::PdfSavedOnly => "PDFからの修正には保存済みの原稿を使います。各章を保存してからPDFを更新してください。",
-        Message::WindowsPdf => "縮小表示としおりのウィンドウには Windows 版の補助ツールが必要です。",
     }
 }
 

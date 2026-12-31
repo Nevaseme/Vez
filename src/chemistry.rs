@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use typst_syntax::{LinkedNode, SyntaxKind, ast, parse};
 
 const PACKAGE: &str = "@preview/typed-smiles:0.14.0";
-const FUNCTIONS: &[&str] = &[
+pub(super) const FUNCTIONS: &[&str] = &[
     "smiles",
     "mol-weight",
     "mol-formula",

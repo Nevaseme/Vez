@@ -29,7 +29,7 @@ pub fn compiler_path() -> Result<PathBuf> {
     ))
 }
 
-pub use super::paper_pdf::report as pdf;
+pub use super::paper_pdf::{render, report as pdf};
 
 pub(crate) fn helper(name: &str) -> std::io::Result<PathBuf> {
     Ok(env::current_exe()?.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX)))
@@ -84,18 +84,7 @@ pub fn can_open() -> bool {
         .is_some_and(|exe| exe.parent().is_some_and(|app| desktop(app).is_ok()))
 }
 
-pub fn has_pdf() -> bool {
-    helper("vez-pdf").is_ok_and(|worker| {
-        worker.is_file()
-            && worker
-                .with_file_name(format!(
-                    "{}pdfium{}",
-                    env::consts::DLL_PREFIX,
-                    env::consts::DLL_SUFFIX
-                ))
-                .is_file()
-    })
-}
+pub use super::paper_pdf::available as has_pdf;
 
 fn request(app: &Path, path: &Path, preview: bool) -> Result<Command> {
     let (editor, client, profile) = desktop(app)?;

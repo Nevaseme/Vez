@@ -122,11 +122,11 @@ Set the default under **Ctrl+, → General → Vez → PDF reader**. The **File*
 
 Drag a PDF onto the window to open it. The reader remembers your position for the local file. If you replace it on disk, use **Reload**. A changed file can have different page positions and notes. Keep an annotated copy before replacing it.
 
-1. Choose **Pages → Go to page** or jump to a listed note. The Windows helper also provides **Thumbnails and bookmarks… (Windows)**. **Check layout** flags possible text overlap, text beyond page edges, images or table rules near an edge and headings left at the bottom. Check the page visually. These are estimates.
+1. Choose **Pages → Go to page** or jump to a listed note. Choose **Thumbnails and bookmarks…** to browse four pages at a time. Click a thumbnail, bookmark or highlight to jump to that page. The captions flag possible text overlap, text beyond page edges, images or table rules near an edge and headings left at the bottom. Check the page visually. These are estimates.
 2. Drag over text, then click **Highlight**. Leave the note empty for a highlight alone. To remove it, choose the matching **Remove highlight** entry in **Pages**. Scans without a text layer cannot be selected or searched as text.
 3. To give someone your notes, choose **Save annotated copy…** and enter a new filename. Local notes alone do not travel with the PDF. Saving directly to the original can be refused if the file changed, is read-only or is protected.
 
-The bundled PDF worker writes annotations. The thumbnail and bookmark window still requires the Windows helper. **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
+The bundled PDF worker writes annotations. **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
 
 **Ctrl+F** searches, **Ctrl+G** jumps to a page and **Ctrl+0** resets zoom. The arrows at the start of the toolbar retrace jumps. **‹** and **›** move one page. Use **Fit width**, **Fit page**, **Ctrl** with **+** or **−** to change magnification. Drag the scrollbar thumb for fine movement. Click the track for an immediate jump.
 
@@ -140,7 +140,9 @@ Press **Enter** after a `//` comment or a list item to continue it. Switch eithe
 
 Drag up to 32 files from the same project onto a writable Typst editor. PNG, JPEG, GIF, WebP and SVG insert image calls. A BibTeX file inserts `#bibliography`. CSV, JSON, YAML and TOML insert matching data calls. Unsupported or mixed drops go to the regular file opener.
 
-Choose **… → Insert table**. Click **Paste cells** to use a range copied from a spreadsheet or **CSV / TSV** to open a file. Select a cell, edit its contents and click **Apply table**. To change it later, place the cursor inside the table and choose **… → Edit table**. You can change the header, alignment, rules, fill, merged cells, caption and label. To use the previous grid view, choose **Windows table editor**. **… → Insert image** references an existing project file. If the Windows helper is installed, choose **Use an image in the project** or **Optimize a copy (Windows)**.
+Choose **… → Insert table**. Click **Paste cells** to use a range copied from a spreadsheet or **CSV / TSV** to open a file. Select a cell, edit its contents and click **Apply table**. To change it later, place the cursor inside the table and choose **… → Edit table**. You can change the header, alignment, rules, fill, merged cells, caption and label. Choose **Move column left** or **Move column right** to reorder the selected column. To merge a rectangle, select its top-left cell and enter the row and column counts, such as `2,3`. Leave the other cells empty.
+
+Choose **… → Insert image** to reference a project image or **Optimize a copy…** to compare the original on the left with the copy on the right. Adjust the width, format (PNG or JPEG) and JPEG quality (1–100). Compare byte counts before inserting the copy or saving it under a new name. The original stays unchanged.
 
 <a id="arrange"></a>
 ### Paste cells and arrange figures
@@ -265,7 +267,7 @@ time,signal
 <a id="citations"></a>
 ### Cite a source
 
-Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Search and cite entries in BibTeX or Hayagriva YAML. Select a BibTeX file to add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Choose **Open or attach a PDF** and select a reference. If it has no PDF, pick one to copy beside the bibliography. Existing files are preserved.
+Open **Citations and bibliography** and choose a bibliography if prompted. Search by title, author, year, key or DOI. Selecting an entry with the key `survey` inserts `@survey`. For a group, choose **Cite multiple references**, select the entries, then choose **Insert selected references**. Search, cite and add entries in BibTeX or Hayagriva YAML. Add a new source with **Import from a .bib file**, **DOI / arXiv** or **Zotero**. If the main Typst document has no bibliography, choose **Insert bibliography** once. Place the cursor on `@survey` and choose **Open cited PDF** to open `survey.pdf` next to the bibliography. Choose **Open or attach a PDF** and select a reference. If it has no PDF, pick one to copy beside the bibliography. Existing files are preserved.
 
 <a id="doi"></a>
 #### Paste a DOI
@@ -278,7 +280,7 @@ Open **Ctrl+, → General → Vez → Paste a DOI**. In a local Typst file, past
 
 **New bibliography style** offers IEEE, APA, Chicago (author-date), and MLA. To change an existing bibliography, edit its style in the source, for example `#bibliography("refs.bib", style: "apa")`.
 
-Conversion sends new DOIs to doi.org and asks you to confirm the entry and destination before saving metadata in the document’s `.bib` file (initially `refs.bib`). Canceling the prompt or a failed lookup leaves the pasted text intact. If there are multiple bibliographies, use **Citations** to select one. Undoing a source edit leaves the entry in the library.
+Conversion sends new DOIs to doi.org and asks you to confirm the entry and destination before saving metadata in the document’s bibliography (`.bib`, `.yaml` or `.yml`) (initially `refs.bib`). Canceling the prompt or a failed lookup leaves the pasted text intact. If there are multiple bibliographies, use **Citations** to select one. Undoing a source edit leaves the entry in the library.
 
 <a id="review"></a>
 ### Review a change or recover a draft

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import fnmatch
 import os
+import shlex
 from pathlib import Path
 import re
 import sys
@@ -25,11 +27,15 @@ class Suites(unittest.TestCase):
             self.assertIn("desktop", ci.suites([path]), path)
         for path in core.RESEARCH_FILES:
             self.assertIn("research", ci.suites([path]), path)
+        workflow = (ROOT / ".github/workflows/portable.yml").read_text(encoding="utf-8")
+        archive = next(line for line in workflow.splitlines() if "git archive " in line and "vez-cli-source.zip" in line)
+        paths = shlex.split(archive.split(" HEAD ", 1)[1])
         for file in (ROOT / "core").glob("**/*.rs"):
             if "target" in file.parts:
                 continue
             for name in re.findall(r'\.\./\.\./(src/[^"]+)', file.read_text(encoding="utf-8")):
                 self.assertIn("standalone", ci.suites([name]), name)
+                self.assertTrue(any(fnmatch.fnmatchcase(name, pattern) for pattern in paths), name)
         for path in ("src/paper.rs", "src/compiler.rs", "builder/tinymist.json", "tests/portable/tinymist.py"):
             self.assertEqual(ci.suites([path]), {"desktop", "test", "standalone"})
         self.assertEqual(ci.suites(["patches/workspace.patch", "core/Cargo.toml"]),

@@ -302,10 +302,7 @@ Invoke-Client after-exit 0 $list.Id 'restart'
 if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -Raw) -notmatch ' --vez-restore-session\s*$'){throw 'Update did not request session restoration'}
 if((Get-Content "$env:ZTM_TEST_ROOT\launch.txt" -First 1) -ne "$env:ZTM_TEST_ROOT\versions\$($before.current.directory)\app\Zed.exe"){throw 'Restart selected the wrong executable'}
 $first=$before.current.directory
-$tool="$env:ZTM_TEST_ROOT\versions\$first\app\TypstTools.exe"
-if((Get-FileHash -LiteralPath $tool).Hash -ne (Get-FileHash -LiteralPath "$base\out\TypstTools.exe").Hash){
-    throw 'Installed Typst tools differ from packaged executable'
-}
+if(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\app\TypstTools.exe"){throw "Unexpected legacy writing helper"}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\versions\$first\runtime\tinymist.exe")){throw 'Missing bundled compiler'}
 if(!(Test-Path -LiteralPath "$env:ZTM_TEST_ROOT\bin\vez.exe")){throw 'Missing CLI'}
 $installedCli="$env:ZTM_TEST_ROOT\versions\$first\app\vez.exe"

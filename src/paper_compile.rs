@@ -88,6 +88,37 @@ fn location(line: &str) -> Option<(String, u32, u32)> {
     Some((name.replace(std::path::MAIN_SEPARATOR, "/"), row, column))
 }
 
+// Keep the same allowlist for CLI flags, profiles and saved report replay.
+// Tinymist validates compatibility between individual standards.
+pub fn pdf_standard(value: &str) -> Result<&str> {
+    let mut seen = std::collections::BTreeSet::new();
+    ensure!(
+        value.len() <= 64
+            && value.split(',').all(|name| matches!(
+                name,
+                "1.4"
+                    | "1.5"
+                    | "1.6"
+                    | "1.7"
+                    | "2.0"
+                    | "a-1b"
+                    | "a-1a"
+                    | "a-2b"
+                    | "a-2u"
+                    | "a-2a"
+                    | "a-3b"
+                    | "a-3u"
+                    | "a-3a"
+                    | "a-4"
+                    | "a-4f"
+                    | "a-4e"
+                    | "ua-1"
+            ) && seen.insert(name)),
+        "Unsupported or repeated PDF standard"
+    );
+    Ok(value)
+}
+
 fn diagnostics(log: &str, root: &Path) -> Result<Vec<Value>> {
     let mut log = log.replace("\r\n", "\n");
     // Keep the excerpt, inclusion trace and any help or hints together.
@@ -122,7 +153,7 @@ fn diagnostics(log: &str, root: &Path) -> Result<Vec<Value>> {
                 .lines()
                 .take_while(|line| !line.starts_with("help: ") && !line.starts_with("hint: "))
                 .find_map(location);
-            json!({
+            let mut item = json!({
                 "origin": "tinymist",
                 "severity": severity,
                 "message": message,
@@ -130,7 +161,14 @@ fn diagnostics(log: &str, root: &Path) -> Result<Vec<Value>> {
                 "line": pos.as_ref().map(|p| p.1),
                 "column": pos.as_ref().map(|p| p.2),
                 "raw": raw,
-            })
+            });
+            if severity == "warning"
+                && let Some(font) = message.strip_prefix("unknown font family: ")
+            {
+                item["code"] = json!("VEZ_FONT_FALLBACK");
+                item["font"] = json!(font);
+            }
+            item
         })
         .collect())
 }
@@ -211,6 +249,9 @@ pub fn compile(
     }
     cmd.env_remove("NO_PROXY").env_remove("no_proxy");
     compiler::options(&mut cmd, &root, options)?;
+    if let Some(standard) = options["pdfStandard"].as_str() {
+        cmd.arg("--pdf-standard").arg(pdf_standard(standard)?);
+    }
     cmd.arg("--root").arg(&root).arg(&main).arg(&*pdf);
     // The version probe and the actual compile are independent child processes.
     // Poll both on this worker without another runtime or two sequential waits.
@@ -317,6 +358,7 @@ mod tests {
         let result = compile(&exe, root, &main, &options, None, None)?;
         assert!(result.pdf.is_some());
         assert_eq!(result.diagnostics[0]["severity"], "warning");
+        assert_eq!(result.diagnostics[0]["code"], "VEZ_FONT_FALLBACK");
         assert_eq!(fs::read(&published)?, b"preserve this PDF");
         let result = compile(&exe, root, &main, &options, Some(&published), None)?;
         assert!(result.pdf.is_some());

@@ -73,6 +73,16 @@ mod paper_citations;
 mod paper_lint;
 #[path = "paper_profile.rs"]
 mod paper_profile;
+#[path = "paper_quotes.rs"]
+mod paper_quotes;
+#[path = "paper_number.rs"]
+mod paper_number;
+#[path = "paper_claims.rs"]
+mod paper_claims;
+#[path = "molecule_source.rs"]
+mod molecule_source;
+#[path = "paper_mapping.rs"]
+mod paper_mapping;
 #[path = "paper_project.rs"]
 mod paper_project;
 #[path = "preview_root.rs"]
@@ -97,17 +107,8 @@ mod saved_preview;
 mod document_files;
 #[path = "writing_assets.rs"]
 mod writing_assets;
-#[cfg(windows)]
-#[path = "windows_tools.rs"]
-mod windows_tools;
-
-#[cfg(windows)]
-use windows_tools::available as has_windows_tools;
-#[cfg(not(windows))]
-fn has_windows_tools() -> bool {
-    false
-}
-
+#[path = "writing_image.rs"]
+mod writing_image;
 #[path = "writing_native.rs"]
 mod writing_native;
 #[path = "writing_files.rs"]
@@ -118,10 +119,11 @@ mod research_inputs;
 mod tool_catalog;
 #[path = "research_selection.rs"]
 mod research_selection;
-#[cfg(unix)]
+#[cfg(windows)]
+#[path = "research_windows.rs"]
+mod research_windows;
 #[path = "research.rs"]
 mod research;
-#[cfg(unix)]
 #[path = "research_ui.rs"]
 mod research_ui;
 #[path = "tinymist_data.rs"]
@@ -1196,7 +1198,7 @@ impl Preview {
                                 }
                                 // Activation can change while doStartPreview is pending.
                                 if this.idle_task.is_some() && this.floating.is_none() {
-                                    view.hide();
+                                    view.hide(cx);
                                 }
                                 view
                             });
@@ -1315,7 +1317,7 @@ impl Item for Preview {
         }
         log::debug!("Typst preview deactivated");
         if let Some(view) = &self.live {
-            view.update(cx, |v, _| v.hide());
+            view.update(cx, |v, cx| v.hide(cx));
         }
         self.sync_task = None;
         // A hidden manual view can rest too. Record its place before

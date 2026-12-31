@@ -140,8 +140,9 @@ impl Registry {
         output: Option<&Path>,
         scan: bool,
     ) -> Result<(String, BTreeMap<String, String>)> {
+        let initial_bytes = self.bytes;
         let mut pending = vec![(base.to_owned(), 0)];
-        let mut files = BTreeMap::new();
+        let mut inputs = Vec::new();
         let mut sources = BTreeMap::new();
         while let Some((dir, depth)) = pending.pop() {
             ensure!(depth <= 32, "Package nesting exceeds 32");
@@ -160,9 +161,34 @@ impl Registry {
                 }
                 ensure!(meta.is_file(), "Not a regular package file");
                 let name = paper_project::name(base, &path)?;
+                // Reserve the exact byte count before distributing any work.
+                let size = usize::try_from(meta.len())?;
+                let source = scan && (name == "typst.toml" || name.ends_with(".typ"));
+                self.bytes = self
+                    .bytes
+                    .checked_sub(size)
+                    .context("Package assets exceed 512 MiB")?;
+                if source {
+                    self.source_bytes = self
+                        .source_bytes
+                        .checked_sub(size)
+                        .context("Package sources exceed 32 MiB")?;
+                }
+                inputs.push((name, path, size, source));
+            }
+        }
+        let results = paper_project::batch(
+            &inputs,
+            if output.is_some() {
+                initial_bytes - self.bytes
+            } else {
+                0
+            },
+            |(name, path, size, source)| {
+                ensure!(preview_root::plain(base, path), "Linked package file");
                 let mut out = output
                     .map(|target| {
-                        let dest = target.join(&name);
+                        let dest = target.join(name);
                         fs::create_dir_all(dest.parent().unwrap())?;
                         File::create_new(dest)
                     })
@@ -172,19 +198,29 @@ impl Registry {
                     Some(f) => f,
                     None => &mut sink,
                 };
-                let digest = if scan && (name == "typst.toml" || name.ends_with(".typ")) {
-                    let bytes = paper_project::read_file(&path, self.source_bytes.min(self.bytes))?;
-                    self.source_bytes -= bytes.len();
-                    self.bytes -= bytes.len();
+                if *source {
+                    let bytes = paper_project::read_file(path, *size)?;
+                    ensure!(bytes.len() == *size, "Package file changed while staging");
                     writer.write_all(&bytes)?;
-                    let hash = paper_project::digest(&bytes);
-                    sources.insert(name.clone(), String::from_utf8(bytes)?);
-                    hash
+                    Ok((
+                        paper_project::digest(&bytes),
+                        Some(String::from_utf8(bytes)?),
+                    ))
                 } else {
-                    paper_project::transfer(File::open(&path)?, writer, &mut self.bytes)?
-                };
-                files.insert(name, digest);
+                    let mut remaining = *size;
+                    let digest =
+                        paper_project::transfer(File::open(path)?, writer, &mut remaining)?;
+                    ensure!(remaining == 0, "Package file changed while staging");
+                    Ok((digest, None))
+                }
+            },
+        )?;
+        let mut files = BTreeMap::new();
+        for ((name, ..), (digest, text)) in inputs.into_iter().zip(results) {
+            if let Some(text) = text {
+                sources.insert(name.clone(), text);
             }
+            files.insert(name, digest);
         }
         let mut hash = Sha256::new();
         for (name, digest) in files {
@@ -335,4 +371,33 @@ pub fn revalidate(root: &Path, options: &Value, report: &Value) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_staging_preserves_order_and_isolates_all_bytes() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let base = project.path();
+        fs::create_dir(base.join("lib"))?;
+        for n in (0..8).rev() {
+            fs::write(base.join(format!("lib/{n}.typ")), format!("= Topic {n}"))?;
+        }
+        let data = vec![7; 133_337];
+        fs::write(base.join("image.bin"), &data)?;
+        let mut registry = Registry::new(base, &json!({}))?;
+        let plain = registry.tree(base, None, true)?;
+        let staged = registry.tree(base, Some(output.path()), true)?;
+        assert_eq!(plain, staged);
+        assert_eq!(staged.0, registry.tree(base, None, false)?.0);
+        fs::write(base.join("image.bin"), "modified")?;
+        assert_eq!(fs::read(output.path().join("image.bin"))?, data);
+        assert_eq!(registry.tree(output.path(), None, true)?, staged);
+        registry.bytes = 1;
+        assert!(registry.tree(base, None, false).is_err());
+        Ok(())
+    }
 }

@@ -518,6 +518,9 @@ pub(super) struct Reading {
     pub(super) dragged: bool,
     pub(super) link_press: bool,
     pub(super) selection: Option<(usize, usize, usize)>,
+    // A transient evidence focus. It is never serialized with the user's notes.
+    pub(super) excerpt: Option<(usize, [f32; 4])>,
+    pub(super) reveal_excerpt: bool,
     marks: Vec<(usize, usize, usize, String)>,
     pub(super) target: Option<(usize, f32, f32, f32, f32, bool, bool)>,
     loading: Option<Task<()>>,
@@ -545,6 +548,8 @@ impl Reading {
             dragged: false,
             link_press: false,
             selection: None,
+            excerpt: None,
+            reveal_excerpt: false,
             marks: Vec::new(),
             target: None,
             loading: None,
@@ -568,6 +573,8 @@ impl Reading {
             self.message = None;
         }
         self.anchor = None;
+        self.excerpt = None;
+        self.reveal_excerpt = false;
         self.selection = None;
         self.loading = None;
         self.target = None;
@@ -608,6 +615,31 @@ impl Live {
         self.reading.message = Some(text.into());
         cx.notify();
     }
+    pub(in super::super) fn show_excerpt(
+        &mut self,
+        page: usize,
+        bounds: Option<[f32; 4]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reading.excerpt = bounds.map(|rect| (page - 1, rect));
+        self.reading.reveal_excerpt = bounds.is_some();
+        self.reveal_excerpt_if_ready(page - 1);
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    pub(super) fn reveal_excerpt_if_ready(&mut self, page: usize) {
+        if self.reading.reveal_excerpt
+            && let Some((target, [l, t, r, b])) = self.reading.excerpt
+            && page == target
+            && target < self.layout.total
+            && self.pages.contains_key(&page)
+        {
+            self.reading.reveal_excerpt = false;
+            self.layout.jump(target, (l + r) * 0.5, (t + b) * 0.5);
+        }
+    }
+
     pub(super) fn highlight(
         &self,
         win: &mut Window,
@@ -616,10 +648,38 @@ impl Live {
         width: f32,
         page: &Page,
     ) {
-        if self.reading.marks.is_empty() && self.reading.selection.is_none() {
+        if self.reading.marks.is_empty()
+            && self.reading.selection.is_none()
+            && self.reading.excerpt.is_none()
+        {
             return;
         }
         let scale = width / self.layout.size(i).w;
+        if let Some((p, [l, t, r, b])) = self.reading.excerpt
+            && p == i
+            && page.paper.is_some()
+            && r <= self.layout.size(i).w + 1.
+            && b <= self.layout.size(i).h + 1.
+        {
+            let frame = Bounds::new(
+                origin + point(px(l * scale - 3.), px(t * scale - 3.)),
+                size(px((r - l) * scale + 6.), px((b - t) * scale + 6.)),
+            );
+            win.paint_quad(gpui::quad(
+                frame,
+                px(3.),
+                gpui::rgba(0xffb00026),
+                px(2.),
+                gpui::rgba(0xe48800ff),
+                gpui::BorderStyle::Solid,
+            ));
+            if !page.painted.get() {
+                log::trace!(
+                    "PDF excerpt frame page {} at {l:.2},{t:.2},{r:.2},{b:.2}",
+                    i + 1
+                );
+            }
+        }
         let paint = |win: &mut Window, a: usize, b: usize, color: u32| {
             let Some(map) = &page.paper else { return };
             for g in map.text.get(a..b).unwrap_or_default() {
@@ -922,16 +982,18 @@ impl Live {
             replacement: value,
         };
         if !request.within_budget() || edit.try_send(request).is_err() {
-            self.reading.message = Some(
-                ui::vez_i18n::Message::ShorterRange.text()
-                .into(),
-            );
+            self.reading.message = Some(ui::vez_i18n::Message::ShorterRange.text().into());
             self.reading.pending = None;
             self.reading.field = None;
         } else {
             self.reading.saving = applying;
             self.reading.message = Some(
-                if applying { ui::vez_i18n::Message::Saving } else { ui::vez_i18n::Message::CheckingSource }.text()
+                if applying {
+                    ui::vez_i18n::Message::Saving
+                } else {
+                    ui::vez_i18n::Message::CheckingSource
+                }
+                .text()
                 .into(),
             );
         }
@@ -957,10 +1019,7 @@ impl Live {
             log::debug!("Preview correction saved");
             self.reading.dismiss();
             self.reading.edit = None;
-            self.reading.message = Some(
-                ui::vez_i18n::Message::PdfUpdating.text()
-                .into(),
-            );
+            self.reading.message = Some(ui::vez_i18n::Message::PdfUpdating.text().into());
             cx.notify();
             return;
         }

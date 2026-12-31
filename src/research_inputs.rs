@@ -2,13 +2,22 @@
 //! Optional, editable Typst line comments. Reading a block never executes a worker.
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 const HEADER: &str = "// vez-research-v1 ";
 const ROW: &str = "//|";
 const RESULT: &str = "// vez-result";
 const END: &str = "// vez-end";
 const FIELDS: &[&str] = &[
-    "mode", "x", "y", "sigma", "xlabel", "ylabel", "sheet", "option",
+    "mode",
+    "x",
+    "y",
+    "sigma",
+    "xlabel",
+    "ylabel",
+    "sheet",
+    "option",
+    "dataSha256",
 ];
 const INVALID: &str =
     "Select one complete research block. / 研究ツールのブロック全体を1つ選択してください。";
@@ -31,6 +40,12 @@ fn settings(input: &Value) -> Result<Value> {
         }
     }
     ensure!(opts["mode"].is_string(), "{INVALID}");
+    ensure!(
+        opts["dataSha256"]
+            .as_str()
+            .is_none_or(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+        "{INVALID}"
+    );
     Ok(opts)
 }
 
@@ -57,9 +72,56 @@ pub fn validate(inputs: &Value) -> Result<&str> {
     Ok(data)
 }
 
+fn data_hash<'a>(rows: impl Iterator<Item = &'a str>) -> String {
+    let mut hash = Sha256::new();
+    for (i, row) in rows.enumerate() {
+        if i > 0 {
+            hash.update(b"\n");
+        }
+        hash.update(row.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// Only inspect the inline rows. No worker, stored path or generated code
+/// participates. Legacy blocks without a recorded hash remain editable.
+pub fn stale(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix(HEADER) else {
+        return false;
+    };
+    let mut lines = rest.lines();
+    let Some(header) = lines.next().filter(|s| s.len() <= 32 * 1024) else {
+        return false;
+    };
+    let Ok(raw) = serde_json::from_str::<Value>(header) else {
+        return false;
+    };
+    let Some(expected) = raw["dataSha256"].as_str() else {
+        return false;
+    };
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for line in lines.take(4097) {
+        if line == RESULT {
+            return !data_hash(rows.into_iter()).eq_ignore_ascii_case(expected);
+        }
+        let Some(row) = line.strip_prefix(ROW) else {
+            return true;
+        };
+        bytes += row.len();
+        if bytes > MAX_DATA {
+            return true;
+        }
+        rows.push(row);
+    }
+    true
+}
+
 pub fn wrap(inputs: &Value, output: &str, newline: bool) -> Result<String> {
     let data = validate(inputs)?;
-    let mut block = format!("{HEADER}{}\n", settings(inputs)?);
+    let mut config = settings(inputs)?;
+    config["dataSha256"] = json!(data_hash(data.lines()));
+    let mut block = format!("{HEADER}{config}\n");
     for line in data.lines() {
         block.push_str(ROW);
         block.push_str(line);
@@ -93,6 +155,7 @@ pub fn read(selected: &str) -> Result<Option<Value>> {
     let mut inputs = settings(&raw)?;
     // Only plain string controls. Never accept a path, code, binary or install instruction.
     ensure!(inputs == raw, "{INVALID}");
+    inputs.as_object_mut().unwrap().remove("dataSha256");
     let (rows, output) = rest.split_once("\n// vez-result\n").context(INVALID)?;
     let mut data = String::new();
     for (i, row) in rows.lines().enumerate() {
@@ -132,7 +195,11 @@ mod tests {
         let saved = wrap(&inputs, "#table()", true)?;
         assert!(!saved.contains("secret"));
         let edited = saved.replace("2,5,2", "2,6,2");
+        assert!(!stale(&saved));
+        assert!(!stale(&saved.replace('\n', "\r\n")));
+        assert!(stale(&edited));
         let restored = read(&edited)?.unwrap();
+        assert!(!stale(&wrap(&restored, "#table()", false)?));
         assert_eq!(restored["data"], "t,値,σ\n1,3,1\n2,6,2");
         assert_eq!(restored["sigma"], "σ");
         assert!(read("x^2")?.is_none());

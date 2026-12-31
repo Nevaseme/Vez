@@ -53,32 +53,26 @@ pub(super) async fn image(
     ws: &WeakEntity<Workspace>,
     cx: &mut Cx,
 ) -> Result<String> {
-    // The side-by-side optimizer is an optional Windows action. A reference
-    // to an existing asset never needs an image decode or helper.
-    #[cfg(windows)]
-    if has_windows_tools() {
-        match pick(
-            t("Insert image", "画像を挿入"),
-            vec![
-                t("Use an image in the project", "プロジェクト内の画像を使う").into(),
-                t("Optimize a copy (Windows)", "複製を最適化する（Windows）").into(),
-            ],
-            ws,
-            cx,
-        )
-        .await?
-        {
-            None => return Ok(String::new()),
-            Some(1) => return windows_tools::insert_dialog("image", file, root).await,
-            _ => {}
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = ws;
+    let Some(choice) = pick(
+        t("Insert image", "画像を挿入"),
+        vec![
+            t("Use an image in the project", "プロジェクト内の画像を使う").into(),
+            t("Optimize a copy…", "複製を最適化…").into(),
+        ],
+        ws,
+        cx,
+    )
+    .await?
+    else {
+        return Ok(String::new());
+    };
     let Some(image) = choose_file(cx).await? else {
         return Ok(String::new());
     };
     let (root, file) = (root.to_owned(), file.to_owned());
+    if choice == 1 {
+        return optimize_image(image, file, root, ws, cx).await;
+    }
     let name = cx
         .background_spawn(async move { writing_assets::image_path(&root, &file, &image) })
         .await?;
@@ -92,6 +86,124 @@ pub(super) async fn image(
         return Ok(String::new());
     };
     writing_assets::figure(&name, &caption, "", 80)
+}
+
+async fn optimize_image(
+    path: PathBuf,
+    file: PathBuf,
+    root: PathBuf,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut Cx,
+) -> Result<String> {
+    use writing_picker::{Picture, preview};
+    let photo = cx
+        .background_spawn(async move { writing_image::Photo::open(&path) })
+        .await?;
+    let mut width = photo.width().min(1600);
+    let mut jpeg = photo.jpeg;
+    let mut quality = 85u8;
+    let photo = Arc::new(photo);
+    loop {
+        let source = photo.clone();
+        let copy = cx
+            .background_spawn(async move { source.convert(width, jpeg.then_some(quality)) })
+            .await?;
+        let ext = if jpeg { "jpg" } else { "png" };
+        let mut actions = vec![
+            format!(
+                "{}   {} B → {} B",
+                t("Insert copy", "複製を挿入"),
+                photo.size,
+                copy.bytes.len()
+            ),
+            t("Save a copy as…", "複製を別名で保存…").into(),
+            format!("{}   {} × {} px", t("Width", "幅"), width, copy.height),
+            if jpeg {
+                t("JPEG → PNG", "JPEG → PNG")
+            } else {
+                t("PNG → JPEG (white background)", "PNG → JPEG（白背景）")
+            }
+            .into(),
+        ];
+        if jpeg {
+            actions.push(format!("{}   {}", t("JPEG quality", "JPEG 品質"), quality));
+        }
+        let action = preview(
+            t(
+                "Original (left) and copy (right)",
+                "元画像（左）と複製（右）",
+            ),
+            actions,
+            Some(Picture::new(copy.preview)),
+            ws,
+            cx,
+        )
+        .await?;
+        match action {
+            Some(0) => {
+                let folder = ui::vez_i18n::image_folder();
+                let top = ui::vez_i18n::option("paste-project");
+                return cx
+                    .background_spawn(async move {
+                        let base = if top {
+                            root.as_path()
+                        } else {
+                            file.parent().context("Missing image folder")?
+                        };
+                        ensure!(preview_root::plain(&root, base), "Invalid project folder.");
+                        writing_assets::store_image(base, &folder, top, copy.bytes, ext, None)
+                    })
+                    .await;
+            }
+            Some(1) => {
+                let Some(dest) = path_prompt(
+                    file.parent().context("Missing folder")?,
+                    &format!("image.{ext}"),
+                    cx,
+                )
+                .await?
+                else {
+                    continue;
+                };
+                cx.background_spawn(async move {
+                    writing_files::create(
+                        &dest,
+                        if jpeg { &["jpg", "jpeg"] } else { &["png"] },
+                        &copy.bytes,
+                    )
+                })
+                .await?;
+                return Ok(String::new());
+            }
+            Some(2) => {
+                if let Some(value) = ask(
+                    t(
+                        "Width in pixels (up to original width)",
+                        "幅をピクセルで指定（元画像の幅まで）",
+                    ),
+                    &width.to_string(),
+                    cx,
+                )
+                .await?
+                {
+                    width = value.trim().parse()?;
+                }
+            }
+            Some(3) => jpeg = !jpeg,
+            Some(4) => {
+                if let Some(value) = ask(
+                    t("JPEG quality (1–100)", "JPEG 品質（1～100）"),
+                    &quality.to_string(),
+                    cx,
+                )
+                .await?
+                {
+                    quality = value.trim().parse()?;
+                }
+            }
+            _ => return Ok(String::new()),
+        }
+    }
 }
 
 pub(super) fn paste(

@@ -4,7 +4,7 @@
 
 Use Windows x64, PowerShell 7, Git, Python 3.11+, Rustup, Visual Studio C++ tools with Spectre-mitigated libraries, the Windows SDK and .NET Framework 4.8.
 
-The Windows setup, updater and optional tools require .NET Framework. Live preview, standard PDF export, document summary, profiling, new documents and image paste work without the Windows-only `TypstTools.exe`.
+Windows Setup and the updater require .NET Framework. Writing and reading tools run in the editor and its bundled PDF worker.
 
 ## Local checks
 
@@ -13,7 +13,6 @@ From the repository root, run the checks for the part you changed.
 ```powershell
 ./tests/Preview.ps1
 ./builder/Build-Manager.ps1 -Test
-./builder/Build-Tools.ps1
 ./tests/Tools.ps1
 python tests/test_core.py
 python tests/test_buttons.py
@@ -36,7 +35,7 @@ python builder/core.py check-package
 ```
 
 - `python tests/test_buttons.py` checks Vez's GPUI buttons and checkboxes, event handlers, update operations and tool forms. Update the inventory and interaction tests when adding a control.
-- `./tests/Tools.ps1` opens the writing, reading and Setup forms and checks the results of button clicks. File pickers, the clipboard and installation changes use test doubles.
+- `./tests/Tools.ps1` checks the Setup controls, CLI and PDF worker in a disposable installation.
 - `./tests/Install.ps1 -PreviewClicks` exercises preview, PDF, settings and update controls in the packaged editor. A test helper records update requests. The test fails if cancelling a confirmation starts an installation change.
 
 To repeat one group, run `pwsh -NoProfile -File ./tests/PreviewClicks.ps1 -Slot <version-directory> -Only Reader` in a separate process. Point `-Slot` at the directory containing `app` and `runtime`. Choose `Tools`, `Reader`, `Preview`, `Settings`, `Updates`, `Reports` or `Session` for `-Only`. Some controls, including external links, are checked only in source.
@@ -69,6 +68,6 @@ To test the writing tools on macOS or Linux:
 
 [Publish Windows release](../.github/workflows/publish.yml) verifies the package, tests installation, updates and recovery, then publishes an immutable release. Use `build_id` to package an existing successful build while its artifacts are available.
 
-The editor changes, Setup, update helper and TypstTools use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Setup and the update helper](../manager), [TypstTools](../tools) and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.
+The editor changes, Setup and the update helper use [GPL-3.0-or-later](../LICENSE). Each release includes `editor-sources.zip` and `dependency-sources.zip`. The corresponding tag contains [Setup and the update helper](../manager), and the [build scripts](../builder). Third-party notices are in the Windows package under `licenses/`.
 
 Run `cargo test --locked --manifest-path core/Cargo.toml -- --include-ignored` with `VEZ_TEST_TINYMIST` pointing to the compiler to verify the standalone CLI and editor report reader. Use `-Only Manuscript` in PreviewClicks.ps1 to check unsaved edits and chapter navigation. Run it with `-Only Evidence -Cli <standalone vez.exe>` to open a real CLI report, review the linked PDF and CSV, edit both claims and compare the results.

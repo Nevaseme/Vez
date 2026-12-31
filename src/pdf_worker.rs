@@ -3,6 +3,7 @@
 //! never a document, bitmap or open file. The parent closes stdin on idle.
 mod pdf_engine;
 mod pdf_inspect;
+mod pdf_render;
 
 use anyhow::{Context, Result, ensure};
 use pdf_engine::{Document, Engine, Page};
@@ -339,9 +340,61 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
     Ok(())
 }
 
+// One short-lived request for the visible group only. Keep raw BGRA out
+// of JSON and avoid opening or rendering the rest of a long document.
+fn thumbnails(engine: &Engine, source: &Path, start: usize, mut out: impl Write) -> Result<()> {
+    let mut data = Vec::new();
+    let header = pdf_engine::report::with_file(engine, source, |doc| {
+        ensure!((1..=doc.count).contains(&start), "Invalid thumbnail page");
+        let mut items = Vec::new();
+        for i in (start - 1..doc.count).take(4) {
+            let page = doc.page(i)?;
+            let scale = (192.0 / page.width).min(248.0 / page.height);
+            let w = ((page.width * scale).round() as usize).clamp(1, 192);
+            let h = ((page.height * scale).round() as usize).clamp(1, 248);
+            data.extend(page.render(w, h, 0, h, true)?);
+            items.push((w, h, pdf_inspect::summary(&page)?));
+        }
+        Ok(serde_json::json!({"pages":doc.count, "items":items}))
+    })?;
+    out.write_all(&(header.len() as u32).to_le_bytes())?;
+    out.write_all(&header)?;
+    out.write_all(&data)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("pdf-thumbnails")) {
+        let source = PathBuf::from(args.next().context("Missing PDF source")?);
+        let start = args
+            .next()
+            .and_then(|n| n.to_str()?.parse().ok())
+            .context("Missing first page")?;
+        ensure!(args.next().is_none(), "Unexpected argument");
+        return thumbnails(&Engine::load()?, &source, start, io::stdout().lock());
+    }
+    let render = mode.as_deref() == Some(std::ffi::OsStr::new("pdf-render"));
+    if render || mode.as_deref() == Some(std::ffi::OsStr::new("pdf-quotes")) {
+        let source = PathBuf::from(args.next().context("Missing PDF source")?);
+        ensure!(args.next().is_none(), "Unexpected argument");
+        let mut data = Vec::new();
+        io::stdin()
+            .lock()
+            .take((1 << 20) + 1)
+            .read_to_end(&mut data)?;
+        ensure!(data.len() <= 1 << 20, "PDF request exceeds 1 MiB.");
+        let request = serde_json::from_slice(&data)?;
+        let report = pdf_engine::report::with_file(&Engine::load()?, &source, |doc| {
+            if render {
+                pdf_render::write(doc, &request)
+            } else {
+                pdf_engine::quotes::inspect(doc, &request)
+            }
+        })?;
+        return Ok(io::stdout().lock().write_all(&report)?);
+    }
     if mode.as_deref() == Some(std::ffi::OsStr::new("pdf-report")) {
         let source = PathBuf::from(args.next().context("Missing PDF source")?);
         let kind = args.next().context("Missing report type")?;

@@ -10,8 +10,7 @@ struct TableEditor {
     col: usize,
     field: Entity<Editor>,
     error: Option<String>,
-    result: smol::channel::Sender<Option<String>>,
-    changed: bool,
+    result: smol::channel::Sender<String>,
 }
 impl EventEmitter<gpui::DismissEvent> for TableEditor {}
 impl workspace::ModalView for TableEditor {}
@@ -22,11 +21,7 @@ impl Focusable for TableEditor {
 }
 impl TableEditor {
     fn commit(&mut self, cx: &App) {
-        let s = self.field.read(cx).text(cx);
-        if self.table.rows[self.row][self.col] != s {
-            self.table.rows[self.row][self.col] = s;
-            self.changed = true;
-        }
+        self.table.rows[self.row][self.col] = self.field.read(cx).text(cx);
     }
     fn show(&mut self, r: usize, c: usize, win: &mut Window, cx: &mut Context<Self>) {
         self.row = r.min(self.table.rows.len() - 1);
@@ -45,7 +40,6 @@ impl TableEditor {
         self.commit(cx);
         let (mut r, mut c) = (self.row, self.col);
         let (n, m) = (self.table.rows.len(), self.table.rows[0].len());
-        let mut edited = true;
         match action {
             "save" => {
                 let code = self.table.source()?;
@@ -115,7 +109,6 @@ impl TableEditor {
                         match read.and_then(|data| {
                             if let Some(rows) = data {
                                 v.table.paste(r, c, rows)?;
-                                v.changed = true;
                             }
                             Ok(())
                         }) {
@@ -150,6 +143,11 @@ impl TableEditor {
                 for row in &mut self.table.rows {
                     row.remove(c);
                 }
+            }
+            "move-left" | "move-right" => {
+                c = self
+                    .table
+                    .move_column(c, if action == "move-left" { -1 } else { 1 })?;
             }
             "transpose" => {
                 self.table.transpose()?;
@@ -192,7 +190,19 @@ impl TableEditor {
                             match input {
                                 Input::Caption => v.table.caption = value,
                                 Input::Color => {
-                                    v.table.fill = value.trim_start_matches('#').to_string()
+                                    let hex =
+                                        value.trim().strip_prefix('#').unwrap_or(value.trim());
+                                    ensure!(
+                                        hex.is_empty()
+                                            || hex.len() == 6
+                                                && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+                                        "{}",
+                                        writing_label(
+                                            "Use six hex digits or clear the field.",
+                                            "16進数6桁を入力するか、空欄にしてください。"
+                                        )
+                                    );
+                                    v.table.fill = hex.to_string();
                                 }
                                 Input::Merge => {
                                     let (h, w) =
@@ -200,7 +210,9 @@ impl TableEditor {
                                     let (h, w) =
                                         (h.trim().parse::<usize>()?, w.trim().parse::<usize>()?);
                                     ensure!(
-                                        (1..=n - r).contains(&h) && (1..=m - c).contains(&w),
+                                        (h > 1 || w > 1)
+                                            && (1..=n - r).contains(&h)
+                                            && (1..=m - c).contains(&w),
                                         "Outside the table"
                                     );
                                     v.table.merges.push([r, c, r + h - 1, c + w - 1]);
@@ -211,7 +223,6 @@ impl TableEditor {
                                 }
                                 _ => v.table.label = value,
                             }
-                            v.changed = true;
                             Ok(())
                         })()
                         .err()
@@ -224,19 +235,15 @@ impl TableEditor {
                 return Ok(());
             }
             "up" => {
-                edited = false;
                 r = r.saturating_sub(6);
             }
             "down" => {
-                edited = false;
                 r += 6;
             }
             "left" => {
-                edited = false;
                 c = c.saturating_sub(4);
             }
             "right" => {
-                edited = false;
                 c += 4;
             }
             "apply" | "copy" => {
@@ -244,14 +251,9 @@ impl TableEditor {
                 if action == "copy" {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(source));
                 } else {
-                    let _ = self.result.try_send(Some(source));
+                    let _ = self.result.try_send(source);
                     cx.emit(gpui::DismissEvent);
                 }
-                return Ok(());
-            }
-            "more" if !self.changed => {
-                let _ = self.result.try_send(None);
-                cx.emit(gpui::DismissEvent);
                 return Ok(());
             }
             _ => anyhow::bail!(
@@ -262,7 +264,6 @@ impl TableEditor {
                 )
             ),
         }
-        self.changed |= edited;
         self.show(r, c, win, cx);
         Ok(())
     }
@@ -285,6 +286,7 @@ impl Render for TableEditor {
         let t = writing_label;
         let (n, m) = (self.table.rows.len(), self.table.rows[0].len());
         let bar = h_flex()
+            .flex_wrap()
             .gap_1()
             .child(self.button("paste", t("Paste cells", "セルを貼り付け"), cx))
             .child(self.button("csv", "CSV / TSV", cx))
@@ -294,6 +296,7 @@ impl Render for TableEditor {
             .child(self.button("delete-column", t("Delete column", "列を削除"), cx))
             .child(self.button("transpose", t("Transpose", "行列を入れ替え"), cx));
         let style = h_flex()
+            .flex_wrap()
             .gap_1()
             .child(self.button(
                 "header",
@@ -316,7 +319,7 @@ impl Render for TableEditor {
             ))
             .child(self.button("merge", t("Merge", "結合"), cx))
             .child(self.button("unmerge", t("Unmerge all", "結合を解除"), cx))
-            .child(self.button("fill", t("Color", "背景色"), cx))
+            .child(self.button("fill", t("Header fill", "見出し色"), cx))
             .child(self.button("caption", t("Caption", "表題"), cx))
             .child(self.button("label", t("Label", "ラベル"), cx));
         let mut grid = v_flex().w_full();
@@ -366,23 +369,21 @@ impl Render for TableEditor {
             .child(self.button("up", "↑", cx))
             .child(self.button("down", "↓", cx))
             .child(self.button("left", "←", cx))
-            .child(self.button("right", "→", cx));
-        let mut footer = h_flex()
+            .child(self.button("right", "→", cx))
+            .child(
+                self.button("move-left", t("Move column left", "列を左へ"), cx)
+                    .disabled(self.col == 0),
+            )
+            .child(
+                self.button("move-right", t("Move column right", "列を右へ"), cx)
+                    .disabled(self.col + 1 == m),
+            );
+        let footer = h_flex()
             .gap_2()
             .child(self.button("cancel", t("Cancel", "キャンセル"), cx))
             .child(self.button("apply", t("Apply table", "表を反映"), cx))
             .child(self.button("save", t("Save .typ", ".typに保存"), cx))
             .child(self.button("copy", t("Copy Typst", "Typstをコピー"), cx));
-        if has_windows_tools()
-            && !self.changed
-            && self.field.read(cx).text(cx) == self.table.rows[self.row][self.col]
-        {
-            footer = footer.child(self.button(
-                "more",
-                t("Windows table editor", "Windows版の表エディタ"),
-                cx,
-            ));
-        }
         v_flex()
             .w(px(720.))
             .p_3()
@@ -473,32 +474,12 @@ pub(super) async fn edit_table(
                 col: 0,
                 error: None,
                 result: send,
-                changed: false,
             }
         });
     })?;
     match receive.recv().await {
         Err(_) => Ok(Value::Null),
-        #[cfg(not(windows))]
-        Ok(None) => Ok(Value::Null),
-        #[cfg(windows)]
-        Ok(None) => {
-            if insert {
-                let file = PathBuf::from(input["file"].as_str().context("Missing file")?);
-                let root = PathBuf::from(input["root"].as_str().context("Missing root")?);
-                let code = windows_tools::insert_dialog("table", &file, &root).await?;
-                if code.is_empty() {
-                    return Ok(Value::Null);
-                }
-                Ok(json!({"start":a,"end":b,"text":code}))
-            } else {
-                input["start"] = json!(text[..a].encode_utf16().count());
-                input["end"] = json!(text[..b].encode_utf16().count());
-                input["text"] = Value::String(text);
-                windows_tools::request("grid", input).await
-            }
-        }
-        Ok(Some(mut code)) => {
+        Ok(mut code) => {
             if range.start > 0 && !text[..range.start].ends_with('\n') {
                 code.insert(0, '\n')
             }
@@ -817,11 +798,8 @@ pub(super) async fn citation_tool(
     let t = writing_label;
     let auto = mode.starts_with("doi-");
     data["autoDoi"] = json!(auto);
-    let raw = data["text"].take();
-    let mut request = data.clone();
-    request["text"] = raw;
     let lib = Arc::new(
-        cx.background_spawn(async move { Library::inspect(request) })
+        cx.background_spawn(async move { Library::inspect(data) })
             .await?,
     );
     let index = if lib.targets.len() > 1 {
@@ -850,9 +828,6 @@ pub(super) async fn citation_tool(
         0
     };
     let bib = &lib.targets[index];
-    let writable = bib
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
     let owner = lib.clone();
     let items = cx
         .background_spawn(async move { owner.entries(&owner.targets[index]) })
@@ -882,26 +857,18 @@ pub(super) async fn citation_tool(
         if !items.is_empty() {
             actions.push(("pdf", t("Open or attach a PDF", "文献PDFを開く・添付する")));
         }
-        if writable {
-            actions.extend([
-                ("lookup", "DOI / arXiv"),
-                ("zotero", "Zotero"),
-                (
-                    "import",
-                    t("Import from a .bib file", "別の .bib から取り込む"),
-                ),
-            ]);
-        }
+        actions.extend([
+            ("lookup", "DOI / arXiv"),
+            ("zotero", "Zotero"),
+            (
+                "import",
+                t("Import from a .bib file", "別の .bib から取り込む"),
+            ),
+        ]);
         if !items.is_empty() {
             actions.push((
                 "multiple",
                 t("Cite multiple references", "複数の文献を引用"),
-            ));
-        }
-        if writable && has_windows_tools() {
-            actions.push((
-                "advanced",
-                t("Windows citation manager", "Windows版の文献管理"),
             ));
         }
         let refs: Vec<_> = items
@@ -978,18 +945,6 @@ pub(super) async fn citation_tool(
                 }
             }
         }
-    }
-    #[cfg(windows)]
-    if choice == "advanced" {
-        data["start"] = json!(lib.text[..lib.start].encode_utf16().count());
-        data["end"] = json!(lib.text[..lib.end].encode_utf16().count());
-        data["text"] = Value::String(
-            Arc::try_unwrap(lib)
-                .ok()
-                .context("Reference list still in use")?
-                .text,
-        );
-        return windows_tools::request(mode, data).await;
     }
     if choice == "list" {
         return Ok(json!({"start":lib.start,"end":lib.end,"text":lib.bibliography(bib,false)?}));

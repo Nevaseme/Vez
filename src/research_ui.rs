@@ -44,12 +44,64 @@ async fn execute(
     .await
 }
 
+#[cfg(windows)]
+async fn interpreter(ws: &WeakEntity<Workspace>, cx: &mut Cx) -> Result<bool> {
+    use super::research_windows as runtime;
+    use http_client::{HttpRequestExt, RedirectPolicy};
+    if cx
+        .background_spawn(async { runtime::installed() })
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    if pick(
+        t("Python for research tools", "研究ツール用の Python"),
+        vec![
+            t("Cancel", "キャンセル").into(),
+            t(
+                "Install private CPython 3.14.11 from python.org · 12.1 MiB",
+                "python.org から専用の CPython 3.14.11 を追加 · 12.1 MiB",
+            )
+            .into(),
+        ],
+        ws,
+        cx,
+    )
+    .await?
+        != Some(1)
+    {
+        return Ok(false);
+    }
+    let client = cx.update(|_, cx| cx.http_client())?;
+    cx.background_spawn(async move {
+        let req = http_client::Request::get(runtime::URL)
+            .follow_redirects(RedirectPolicy::NoFollow)
+            .timeout(Duration::from_secs(90))
+            .body(http_client::AsyncBody::empty())?;
+        let response = client.send(req).await?;
+        ensure!(
+            response.status().is_success(),
+            "Python download failed ({})",
+            response.status()
+        );
+        let bytes = compiler::read_limited(response.into_body(), runtime::SIZE).await?;
+        runtime::install(&bytes)
+    })
+    .await?;
+    Ok(true)
+}
+
 async fn prepare(
     feature: &'static str,
     enabled: bool,
     ws: &WeakEntity<Workspace>,
     cx: &mut Cx,
 ) -> Result<bool> {
+    #[cfg(windows)]
+    if !interpreter(ws, cx).await? {
+        return Ok(false);
+    }
     let state = execute(feature, "status", Value::Null, cx).await?;
     let ready = state["ready"] == true;
     let mut choices = vec![if ready {
@@ -114,127 +166,29 @@ async fn prepare(
     Ok(i == 0)
 }
 
-async fn chemical(
-    selected: &str,
-    ws: &WeakEntity<Workspace>,
+#[path = "research_chemistry.rs"]
+mod chemistry_ui;
+
+fn locations(request: &Value) -> Result<(PathBuf, PathBuf, Vec<PathBuf>)> {
+    Ok((
+        PathBuf::from(request["root"].as_str().context("Missing project")?),
+        PathBuf::from(request["file"].as_str().context("Missing source")?),
+        serde_json::from_value(request["dirtyFiles"].clone())?,
+    ))
+}
+async fn save_figure(
+    request: &Value,
+    svg: String,
+    kind: &'static str,
     cx: &mut Cx,
-) -> Result<Option<String>> {
-    let mut choices = vec![
-        t("Enter a name or SMILES", "名前・SMILESを入力"),
-        t("Look up a name on PubChem", "PubChemで物質名を検索"),
-        t("Paste from clipboard", "クリップボードから貼り付け"),
-    ];
-    if !selected.is_empty() {
-        choices.insert(0, t("Use selection", "選択範囲を使う"));
-    }
-    let Some(i) = pick(
-        t("Molecule or reaction", "分子または反応式"),
-        choices.into_iter().map(String::from).collect(),
-        ws,
-        cx,
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-    let raw = match i.checked_sub(usize::from(!selected.is_empty())) {
-        None => selected.to_string(),
-        Some(0) => {
-            let Some(s) = writing_picker::Input::Prompt(t(
-                "Name, SMILES or reaction (CCO>>CC=O)",
-                "名前、SMILES、反応式（CCO>>CC=O）",
-            ))
-            .ask(String::new(), cx)
-            .await?
-            else {
-                return Ok(None);
-            };
-            s
-        }
-        Some(1) => {
-            let Some(name) = writing_picker::Input::Prompt(t("Name to look up", "検索する物質名"))
-                .ask(String::new(), cx)
-                .await?
-            else {
-                return Ok(None);
-            };
-            let name = research::query(&name)?;
-            if pick(
-                t(
-                    "Send this name to PubChem?",
-                    "この名前をPubChemに送信しますか？",
-                ),
-                vec![name.clone()],
-                ws,
-                cx,
-            )
-            .await?
-            .is_none()
-            {
-                return Ok(None);
-            }
-            let url = format!(
-                "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{}/property/Title,MolecularFormula,SMILES,IUPACName/JSON?name_type=complete",
-                urlencoding::encode(&name)
-            );
-            let data: Value =
-                serde_json::from_str(&writing_ui::citation_response(url, false, cx).await?)?;
-            let hits = data["PropertyTable"]["Properties"]
-                .as_array()
-                .context("No match")?
-                .iter()
-                .filter_map(|item| {
-                    let s = research::smiles(item["SMILES"].as_str()?).ok()?;
-                    Some((
-                        format!(
-                            "{}   {}   CID {}   {}",
-                            item["Title"]
-                                .as_str()
-                                .or_else(|| item["IUPACName"].as_str())?,
-                            item["MolecularFormula"].as_str()?,
-                            item["CID"].as_u64()?,
-                            s
-                        ),
-                        s,
-                    ))
-                })
-                .take(50)
-                .collect::<Vec<_>>();
-            ensure!(
-                !hits.is_empty(),
-                "{}",
-                t(
-                    "No match. Try an English name.",
-                    "英語名でもお試しください。"
-                )
-            );
-            return Ok(pick(
-                t("Confirm compound", "物質を確認"),
-                hits.iter().map(|v| v.0.clone()).collect(),
-                ws,
-                cx,
-            )
-            .await?
-            .map(|i| hits[i].1.to_owned()));
-        }
-        _ => cx
-            .update(|_, cx| cx.read_from_clipboard().and_then(|it| it.text()))?
-            .context("Copy text first.")?,
-    };
-    ensure!(raw.len() <= 4096, "Input too long");
-    let isomers: &[&str] = match raw.trim().to_ascii_lowercase().as_str() {
-        "キシレン" | "xylene" => &["o-xylene", "m-xylene", "p-xylene"],
-        "プロパノール" | "propanol" => &["1-propanol", "2-propanol"],
-        _ => return Ok(Some(raw.trim().to_owned())),
-    };
-    Ok(pick(
-        t("Choose an isomer", "異性体を選択"),
-        isomers.iter().map(|s| s.to_string()).collect(),
-        ws,
-        cx,
-    )
-    .await?
-    .map(|i| isomers[i].to_string()))
+) -> Result<String> {
+    let (root, file, dirty) = locations(request)?;
+    let folder = request["chemistryFolder"].as_str().unwrap_or("").to_owned();
+    let top = request["chemistryAtRoot"] == true;
+    cx.background_spawn(async move {
+        research::save_figure(&root, &file, &folder, top, &svg, kind, &dirty)
+    })
+    .await
 }
 
 async fn options(
@@ -370,7 +324,19 @@ async fn result(
                 .map(|s| s.chars().take(220).collect()),
         )
         .collect();
-    let Some(i) = pick(t("Results", "計算結果"), labels, ws, cx).await? else {
+    let picture = if let Value::String(encoded) = output["png"].take() {
+        Some(
+            cx.background_spawn(async move {
+                research::thumbnail(&encoded).map(writing_picker::Picture::new)
+            })
+            .await?,
+        )
+    } else {
+        None
+    };
+    let Some(i) =
+        writing_picker::preview(t("Results", "計算結果"), labels, picture, ws, cx).await?
+    else {
         return Ok(Value::Null);
     };
     let action = actions.get(i).map(|a| a.0);
@@ -403,20 +369,10 @@ async fn result(
     }
     let code = match action {
         Some("svg") => {
-            let root = PathBuf::from(request["root"].as_str().context("Missing project")?);
-            let file = PathBuf::from(request["file"].as_str().context("Missing source")?);
-            let folder = request["chemistryFolder"].as_str().unwrap_or("").to_owned();
-            let top = request["chemistryAtRoot"] == true;
-            cx.background_spawn(async move {
-                research::save_svg(
-                    &root,
-                    &file,
-                    &folder,
-                    top,
-                    output["svg"].as_str().context("Missing SVG")?,
-                )
-            })
-            .await?
+            let Value::String(svg) = output["svg"].take() else {
+                anyhow::bail!("Missing SVG")
+            };
+            save_figure(request, svg, "figure", cx).await?
         }
         Some("math") => output["math"]
             .as_str()
@@ -461,100 +417,10 @@ pub(super) async fn show(
         .and_then(|s| s.get(a..b))
         .context("Invalid selection")?;
     request["restoring"] = json!(request["inputs"].is_object());
-    let (feature, data) = if kind == "chemistry" && request["inputs"]["mode"] == "rdkit" {
-        if !prepare("rdkit", request["rdkit"] == true, ws, cx).await? {
-            return Ok(Value::Null);
-        }
-        let initial = request["inputs"]["data"]
-            .as_str()
-            .context("Missing SMILES")?;
-        let Some(input) = writing_picker::Input::Prompt(t(
-            "Review SMILES before calculating",
-            "計算する SMILES を確認",
-        ))
-        .ask(initial.to_owned(), cx)
-        .await?
-        else {
-            return Ok(Value::Null);
-        };
-        (
-            "rdkit",
-            json!({"smiles":research::smiles(&input)?, "colors":request["inputs"]["option"]=="color"}),
-        )
-    } else if kind == "chemistry" {
-        let choices = [
-            ("smiles", t("Structure", "構造式")),
-            ("mol-formula", t("Molecular formula", "分子式")),
-            ("mol-weight", t("Molecular weight", "分子量")),
-            ("reaction", t("Reaction", "反応式")),
-            ("molecule-grid", t("Molecule grid", "分子の一覧")),
-            ("rdkit", t("Analyze with RDKit", "RDKitで解析")),
-        ];
-        let func = if request["feature"] == "rdkit" {
-            "rdkit"
-        } else {
-            let Some(i) = pick(
-                t("Chemistry", "化学"),
-                choices.iter().map(|c| c.1.to_string()).collect(),
-                ws,
-                cx,
-            )
-            .await?
-            else {
-                return Ok(Value::Null);
-            };
-            choices[i].0
-        };
-        if func == "rdkit" && !prepare("rdkit", request["rdkit"] == true, ws, cx).await? {
-            return Ok(Value::Null);
-        }
-        let Some(input) = chemical(selected, ws, cx).await? else {
-            return Ok(Value::Null);
-        };
-        let mut style = "";
-        let mut color = false;
-        if matches!(func, "smiles" | "rdkit") {
-            let mut labels = vec![
-                t("Monochrome", "単色").to_owned(),
-                t("Color", "カラー").to_owned(),
-            ];
-            if func == "smiles" {
-                for name in ["ACS", "Nature", "RSC", "Wiley"] {
-                    labels.extend([
-                        name.to_owned(),
-                        format!("{name} · {}", t("Color", "カラー")),
-                    ]);
-                }
-            }
-            let Some(s) = pick(t("Style", "スタイル"), labels, ws, cx).await? else {
-                return Ok(Value::Null);
-            };
-            color = s % 2 == 1;
-            style = ["", "acs", "nature", "rsc", "wiley"][s / 2];
-        } else if func == "reaction" {
-            let Some(i) = pick(
-                t("Reaction arrow", "反応矢印"),
-                vec!["→".into(), "⇌".into()],
-                ws,
-                cx,
-            )
-            .await?
-            else {
-                return Ok(Value::Null);
-            };
-            if i == 1 {
-                style = "equilibrium";
-            }
-        }
-        if func != "rdkit" {
-            let code = research::molecule(func, &input, style, color)?;
-            return Ok(json!({"start":a,"end":b,"text":code,"chemistry":func}));
-        }
-        (
-            "rdkit",
-            json!({"smiles":research::smiles(&input)?,"colors":color}),
-        )
-    } else if request["inputs"].is_object() {
+    if kind == "chemistry" {
+        return chemistry_ui::show(request, text, a..b, ws, cx).await;
+    }
+    let (feature, data) = if request["inputs"].is_object() {
         let inputs = request["inputs"].take();
         let mode = inputs["mode"]
             .as_str()
@@ -628,13 +494,18 @@ pub(super) async fn show(
                 json!({"data":cx.update(|_,cx|cx.read_from_clipboard().and_then(|v|v.text()))?.context("Copy data first.")?})
             }
             2 => {
-                let Some(expr) = writing_picker::Input::Prompt(enter)
-                    .ask(String::new(), cx)
-                    .await?
+                let Some(values) = writing_form::prompt(
+                    enter,
+                    t("Continue", "次へ"),
+                    vec![writing_form::Field::paragraph(t("Data", "データ"), "")],
+                    ws,
+                    cx,
+                )
+                .await?
                 else {
                     return Ok(Value::Null);
                 };
-                json!({"data":expr})
+                json!({"data":values[0]})
             }
             _ => json!({"data":selected}),
         };
@@ -649,9 +520,6 @@ pub(super) async fn show(
     };
     let inputs = if request["keepInputs"] != true {
         None
-    } else if feature == "rdkit" {
-        Some(json!({"data":data["smiles"], "mode":"rdkit",
-            "option":if data["colors"] == true { "color" } else { "mono" }}))
     } else {
         (data["file"].as_str() == Some("")
             && data["data"].as_str().is_some_and(|s| s.len() <= 65536))

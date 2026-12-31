@@ -10,8 +10,8 @@ use std::sync::{Mutex, OnceLock, Weak, atomic::AtomicUsize};
 
 #[path = "native_pdf.rs"]
 mod native_pdf;
-use native_pdf::{Paper, PdfWorker, Reading, saved_page};
 pub(super) use native_pdf::live_pdf;
+use native_pdf::{Paper, PdfWorker, Reading, saved_page};
 #[path = "arrange.rs"]
 mod arrange;
 use arrange::Arrangement;
@@ -126,6 +126,7 @@ pub(super) struct Live {
     rendering: Option<Task<()>>,
     batch: Option<(pages::PageBatch, Task<()>)>,
     prefetch: Option<Task<()>>,
+    trim_hidden: Option<Task<()>>,
     _socket: Option<Task<()>>,
     idle_page: Arc<Mutex<Option<RenderJob>>>,
     clicked: Option<Instant>,
@@ -204,12 +205,7 @@ impl Live {
                 .ok();
             })
         });
-        cx.on_release(|v, cx| {
-            for (_, p) in std::mem::take(&mut v.pages) {
-                p.release(None, cx);
-            }
-        })
-        .detach();
+        cx.on_release(|v, cx| v.release_pages(cx)).detach();
         cx.observe_global::<Features>(|view, cx| {
             if !cx.global::<Features>().cursor_ring {
                 view.clear_marker(cx);
@@ -245,6 +241,7 @@ impl Live {
             rendering: None,
             batch: None,
             prefetch: None,
+            trim_hidden: None,
             _socket: task,
             idle_page,
             clicked: None,
@@ -281,7 +278,21 @@ impl Live {
     pub(super) fn visible(&self) -> bool {
         self.visible
     }
-    pub(super) fn hide(&mut self) {
+    fn release_pages(&mut self, cx: &mut App) {
+        for (_, page) in std::mem::take(&mut self.pages) {
+            page.release(None, cx);
+        }
+    }
+    fn trace_cache(&self, event: &str) {
+        // Count retained pixel buffers, not process memory or atlas allocation.
+        log::trace!(
+            "Live cache event={event} total={} pages={} bytes={}",
+            self.layout.total,
+            self.pages.len(),
+            self.pages.values().map(Page::bytes).sum::<usize>()
+        );
+    }
+    pub(super) fn hide(&mut self, cx: &mut Context<Self>) {
         self.arrangement = None;
         self.pdf.invalidate();
         self.batch = None;
@@ -291,6 +302,24 @@ impl Live {
         self.click_context = None;
         self.clicked = None;
         self.visible = false;
+        self.rendering = None;
+        // Avoid churn when focus passes briefly through a tab. Keep the
+        // viewport and connection for fast resume, but not the old images.
+        // A blocked compile has no replacement for the last good frame.
+        if !self.pages.is_empty() {
+            self.trim_hidden = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                this.update(cx, |v, cx| {
+                    if !v.visible && !v.paused() {
+                        v.release_pages(cx);
+                        v.trace_cache("hidden");
+                    }
+                })
+                .ok();
+            }));
+        }
         self.anchor = None;
         self.hint = None;
         self.sheet = None;
@@ -925,7 +954,7 @@ impl Live {
                 None
             }
             Update::Changed(pending, preferred, single, sheet) => {
-                self.sheet = sheet;
+                self.sheet = if self.visible { sheet } else { None };
                 self.anchor = None;
                 self.batch_neighbors(preferred.filter(|_| single), cx);
                 self.preferred = preferred;
@@ -1166,6 +1195,7 @@ impl Live {
                         if let Some(pos) = v.restore_position.take() {
                             v.layout.restore(pos);
                         }
+                        v.reveal_excerpt_if_ready(index);
                         v.layout.clamp();
                         v.evict(cx);
                         v.apply_jump(cx);
@@ -1247,6 +1277,7 @@ impl Live {
                 }
             });
         }
+        self.trace_cache("viewport");
     }
 
     pub(super) fn single_page(&self) -> u32 {
@@ -1418,6 +1449,7 @@ impl Live {
                 if let Some(old) = v.pages.insert(index, page) {
                     old.release(None, cx);
                 }
+                v.trace_cache("prefetch");
                 log::trace!("Live prefetched page={} rev={revision}", index + 1);
             })
             .ok();
@@ -1433,6 +1465,7 @@ impl Live {
     // Called only for user navigation, never for zoom, reflow or a
     // source-to-preview jump. Stop accepting late replies immediately.
     fn navigated(&mut self, cx: &mut Context<Self>) {
+        self.reading.reveal_excerpt = false;
         // A pending keystroke can still be waiting for its debounce timer.
         // Even with continuous following, a later manual scroll wins.
         self.navigation_id = self.navigation_id.wrapping_add(1);
@@ -1481,6 +1514,8 @@ impl Live {
         self.reading.anchor = None;
         self.reading.target = None;
         self.reading.dragged = false;
+        self.reading.excerpt = None;
+        self.reading.reveal_excerpt = false;
         self.reading.link_press = e.modifiers.control;
         self.click_context = None;
         self.clicked = None;

@@ -25,6 +25,9 @@ pub fn capabilities() -> Value {
     data["coordinates"] = json!({"source":"one-based Unicode scalar lines and columns",
          "pdf":"one-based page, [left, top, right, bottom] in points from top left"});
     data["layoutAvailable"] = json!(pdf);
+    data["evidence"] = json!({"manifestSchemas":[1,2],"pdfQuoteAvailable":pdf,
+        "quoteMatching":"page text layer","claimMatching":"unique static passage with one selected quantity or a qualitative PDF quote",
+        "validation":"author review required"});
     data["networkByDefault"] = json!(false);
     data
 }
