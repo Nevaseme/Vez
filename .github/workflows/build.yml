@@ -78,6 +78,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Restore parser Git objects
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        if: inputs.force != true
+        continue-on-error: true
+        with:
+          key: parser-git-v1-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            ~/.cargo/git/db/tree-sitter-cpp-*
+            ~/.cargo/git/db/tree-sitter-typescript-*
       - name: Set up Rust compiler cache
         id: cache
         if: inputs.force != true

@@ -13,8 +13,10 @@ def manifest(folder):
 def check(zed):
     tests = manifest(Path(__file__).parent)["dependencies"]
     markdown = manifest(zed / "crates/markdown")["dependencies"]
+    cli = manifest(zed / "crates/cli")["dependencies"]
     editor = manifest(zed / "crates/zed")["target"]["cfg(any(windows, unix))"]["dependencies"]
     for deps, keys in (
+        (cli, ("unicode-general-category", "libloading")),
         (editor, ("resvg", "typst-syntax")),
         (markdown, ("ratex-render", "ratex-layout", "ratex-parser", "ratex-types")),
     ):

@@ -36,6 +36,8 @@ mod document_report;
 mod tool_layout;
 #[path = "../../src/pdf_export.rs"]
 mod pdf_export;
+#[path = "../../src/pdf_save.rs"]
+mod pdf_save;
 #[path = "../../src/pdf_source.rs"]
 mod pdf_source;
 #[path = "../../src/figures.rs"]

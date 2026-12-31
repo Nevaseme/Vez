@@ -341,8 +341,33 @@ fn serve(engine: &Engine, path: PathBuf, mut input: impl Read, mut out: impl Wri
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("pdf-report")) {
+        let source = PathBuf::from(args.next().context("Missing PDF source")?);
+        let kind = args.next().context("Missing report type")?;
+        ensure!(args.next().is_none(), "Unexpected argument");
+        let report = pdf_engine::report::read(
+            &Engine::load()?,
+            &source,
+            kind.to_str().context("Invalid report type")?,
+        )?;
+        let mut out = io::stdout().lock();
+        out.write_all(&report)?;
+        return Ok(out.write_all(b"\n")?);
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("pdf-annotate")) {
+        let source = PathBuf::from(args.next().context("Missing PDF source")?);
+        let output = PathBuf::from(args.next().context("Missing staging path")?);
+        ensure!(args.next().is_none(), "Unexpected argument");
+        return pdf_engine::annotations::write(
+            &Engine::load()?,
+            &source,
+            &output,
+            io::stdin().lock(),
+        );
+    }
     ensure!(
-        args.next().as_deref() == Some(std::ffi::OsStr::new("pdf-worker")),
+        mode.as_deref() == Some(std::ffi::OsStr::new("pdf-worker")),
         "Open a PDF in Vez"
     );
     let path = args.next().context("Missing PDF path")?;

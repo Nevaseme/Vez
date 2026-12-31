@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+#[path = "pdf_save.rs"]
+mod pdf_save;
 pub(super) struct PdfFile {
     absolute: PathBuf,
     project_path: project::ProjectPath,
@@ -380,23 +382,11 @@ impl PdfSurface {
         )
     }
     fn stamp(path: &std::path::Path) -> Option<(u64, u128)> {
-        let m = path.metadata().ok()?;
-        Some((
-            m.len(),
-            m.modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_nanos(),
-        ))
+        pdf_save::stamp(path)
     }
     fn state_for(path: &std::path::Path, stamp: Option<(u64, u128)>) -> Option<PathBuf> {
         let (len, time) = stamp?;
         Some(Self::state(path)?.with_extension(format!("{len}-{time}.json")))
-    }
-    fn file_stamp(stamp: Option<(u64, u128)>) -> Option<String> {
-        let (len, ns) = stamp?;
-        Some(format!("{len}-{}", ns / 100 + 116444736000000000u128))
     }
     fn load(
         path: &std::path::Path,
@@ -561,6 +551,103 @@ impl PdfSurface {
             .into_any_element()
     }
 
+    fn save_annotations(&mut self, direct: bool, win: &mut Window, cx: &mut Context<Self>) {
+        use ui::vez_i18n::text as tr;
+        if self.busy {
+            return;
+        }
+        let marks = self.view.read(cx).notes().to_vec();
+        if marks.is_empty() && self.embedded_pages.is_empty() {
+            self.view.update(cx, |v, cx| {
+                v.message(ui::vez_i18n::label("Add a highlight first").into(), cx)
+            });
+            return;
+        }
+        let source = self.path.clone();
+        let confirm = direct.then(|| {
+            let note = format!("{}\n{}", tr(
+                "Anyone receiving the PDF will see your notes. The original will be kept beside it as a .bak file.",
+                "共有相手にも注釈が見えます。元の PDF は同じフォルダーに .bak として残します。"
+            ),source.display());
+            win.prompt(gpui::PromptLevel::Warning,
+                tr("Embed annotations in this PDF?", "この PDF に注釈を埋め込みますか？"),
+                Some(&note), &[tr("Save", "保存"),tr("Cancel","キャンセル")],cx)
+        });
+        let (expected, owner, previous) = (
+            self.stamp,
+            self.owner_id.clone(),
+            self.embedded_pages.clone(),
+        );
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result: Result<Option<pdf_save::Receipt>> = async {
+                let copy = if let Some(answer) = confirm {
+                    if answer.await.ok() != Some(0) {
+                        return Ok(None);
+                    }
+                    None
+                } else {
+                    let parent = source.parent().context("Missing PDF directory")?;
+                    let mut name = source.file_stem().unwrap_or_default().to_os_string();
+                    name.push("-annotated.pdf");
+                    let Some(dest) = cx
+                        .update(|cx| cx.prompt_for_new_path(parent, name.to_str()))
+                        .await??
+                    else {
+                        return Ok(None);
+                    };
+                    Some(dest)
+                };
+                let stamp = expected.context("Reload the PDF before saving.")?;
+                let worker = preview_platform::helper("vez-pdf")?;
+                ensure!(this.upgrade().is_some(), "PDF reader closed");
+                cx.background_spawn(async move {
+                    let payload = json!({"owner":owner,"previous":previous,"marks":marks});
+                    pdf_save::save(&worker, &source, copy.as_deref(), stamp, payload)
+                        .await
+                        .map(Some)
+                })
+                .await
+            }
+            .await;
+            this.update(cx, |s, cx| {
+                s.busy = false;
+                cx.notify();
+                let message = match result {
+                    Ok(None) => return,
+                    Err(error) => error.to_string(),
+                    Ok(Some(receipt)) => {
+                        if let Some(path) = receipt.backup {
+                            if Self::stamp(&s.path) != Some(receipt.stamp) {
+                                tr(
+                                    "PDF changed. Reload the file.",
+                                    "PDF が変わりました。再読み込みしてください。",
+                                )
+                                .to_owned()
+                            } else {
+                                s.stamp = Some(receipt.stamp);
+                                s.embedded_pages =
+                                    s.view.read(cx).notes().iter().map(|m| m.0).collect();
+                                s.save(cx);
+                                format!(
+                                    "{}  {}",
+                                    tr("Original PDF backup", "元の PDF のバックアップ"),
+                                    path.display()
+                                )
+                            }
+                        } else {
+                            ui::vez_i18n::label("Annotations saved").to_owned()
+                        }
+                    }
+                };
+                s.view.update(cx, |v, cx| v.message(message, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn dialog(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -582,25 +669,7 @@ impl PdfSurface {
                 .iter()
                 .map(|n| format!("{}  ·  {}", n.0 + 1, n.3))
                 .collect();
-            let mut payload = json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()});
-            if matches!(mode, "pdf-copy" | "pdf-embed") {
-                if v.notes().is_empty() && self.embedded_pages.is_empty() {
-                    self.view.update(cx, |v, cx| {
-                        v.message(ui::vez_i18n::label("Add a highlight first").into(), cx)
-                    });
-                    return;
-                }
-                payload["marks"] = Value::Array(
-                    v.notes()
-                        .iter()
-                        .map(|(p, a, b, text)| json!({"page":p,"from":a,"to":b,"note":text}))
-                        .collect(),
-                );
-                payload["fileStamp"] = json!(Self::file_stamp(self.stamp));
-                payload["owner"] = json!(self.owner_id);
-                payload["previous"] = json!(self.embedded_pages);
-            }
-            payload
+            json!({"file":self.path,"page":v.bar().0,"notes":notes,"pages":pages,"japanese":ui::vez_i18n::enabled()})
         };
         self.busy = true;
         cx.spawn(async move |this, cx| {
@@ -625,26 +694,9 @@ impl PdfSurface {
             };
             this.update(cx, |s, cx| {
                 s.busy = false;
-                if let Ok(r) = &reply
-                    && r["direct"] == true
-                {
-                    let stamp = Self::stamp(&s.path);
-                    if r["stamp"].as_str() != Self::file_stamp(stamp).as_deref() || stamp.is_none()
-                    {
-                        s.view.update(cx, |v, cx| {
-                            v.message("PDF changed. Reload the file.".into(), cx)
-                        });
-                        return;
-                    }
-                    s.stamp = stamp;
-                    s.embedded_pages = s.view.read(cx).notes().iter().map(|m| m.0).collect();
-                }
                 s.view.update(cx, |v, cx| match reply {
                     Err(e) => v.message(e.to_string(), cx),
                     Ok(r) => {
-                        if r["saved"].is_string() {
-                            v.message(ui::vez_i18n::label("Annotations saved").into(), cx);
-                        }
                         if let Some(n) = r["page"].as_u64() {
                             v.go_to_page(n as usize, cx);
                         }
@@ -691,8 +743,6 @@ impl PdfSurface {
             "reload" => {}
             "browse" => self.dialog("pdf-navigate", cx),
             "note" => self.dialog("pdf-note", cx),
-            "copy-notes" => self.dialog("pdf-copy", cx),
-            "embed-notes" => self.dialog("pdf-embed", cx),
             _ => self.view.update(cx, |v, cx| match key {
                 "find" => v.find(cx),
                 "goto" => v.enter_page(cx),
@@ -746,20 +796,12 @@ impl Render for PdfSurface {
             };
             bar = bar.child(
                 Button::new(key, label)
-                    .disabled(
-                        disabled
-                            || (matches!(key, "copy-notes" | "embed-notes")
-                                && !has_windows_tools()),
-                    )
-                    .when(
-                        matches!(key, "copy-notes" | "embed-notes") && !has_windows_tools(),
-                        |button| {
-                            button.tooltip(ui::Tooltip::text(
-                                ui::vez_i18n::Message::WindowsPdf.text(),
-                            ))
-                        },
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| s.command(key, cx))),
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |s, _, win, cx| match key {
+                        "copy-notes" => s.save_annotations(false, win, cx),
+                        "embed-notes" => s.save_annotations(true, win, cx),
+                        _ => s.command(key, cx),
+                    })),
             );
         }
         v_flex()

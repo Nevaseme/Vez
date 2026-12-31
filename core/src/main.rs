@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Saved projects only. Neither the editor nor its installation state is needed.
+//! Only open and preview start the editor.
+mod extended;
+mod source_commands;
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{env, path::PathBuf, process::ExitCode};
+use vez_core::companion;
 
 const USAGE: &str = "\
 vez check MAIN.typ [--source-only] [OPTIONS]
 vez compile MAIN.typ -o OUTPUT.pdf [OPTIONS]
+vez outline MAIN.typ [--root DIR] [--json]
+vez refs MAIN.typ [--root DIR] [--bib FILE] [--unused] [--json]
+
+Desktop package:
+vez inspect OUTPUT.pdf [--layout] [--json]
+vez check MAIN.typ --layout [OPTIONS]
+vez stats MAIN.typ [OPTIONS]
+vez open PATH [--json]
+vez preview MAIN.typ [--json]
 
   --root DIR              project root (default: main file's directory)
   --tinymist FILE         compiler (default: next to this executable)
@@ -105,9 +117,10 @@ fn run(req: Request) -> Result<(Value, bool)> {
     let exe = if req.source_only {
         None
     } else {
-        let file = req.exe.unwrap_or(
-            env::current_exe()?.with_file_name(format!("tinymist{}", env::consts::EXE_SUFFIX)),
-        );
+        let file = match req.exe {
+            Some(path) => path,
+            None => companion::compiler_path()?,
+        };
         Some(
             file.canonicalize()
                 .context("Install Tinymist beside vez or specify --tinymist FILE")?,
@@ -191,14 +204,16 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if args == ["--version"] {
+    if args == ["--version"] || args == ["-V"] {
         println!("vez-core {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    match parse(&args).and_then(run) {
+    match extended::dispatch(&args) {
         Ok((report, json)) => {
             if json {
                 println!("{report}")
+            } else if report["command"].is_string() {
+                extended::display(&report)
             } else {
                 display(&report)
             }
@@ -206,7 +221,10 @@ fn main() -> ExitCode {
         }
         Err(err) => {
             if args.iter().any(|s| s == "--json") {
-                println!("{}", json!({"schema":1,"error":format!("{err:#}")}));
+                println!(
+                    "{}",
+                    json!({"schema":1,"error":format!("{err:#}"),"ok":false,"command":args.first(),"result":null,"diagnostics":[{"severity":"error","message":format!("{err:#}")}]})
+                );
             } else {
                 eprintln!("{err:#}");
             }

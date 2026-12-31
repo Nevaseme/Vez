@@ -1,0 +1,26 @@
+name: Cache Rust dependencies for tests or the standalone CLI
+description: Keep the compiler, runner and locked dependency set separate. Always rebuild Vez.
+inputs:
+  project:
+    description: Rust project path
+    required: true
+  profile:
+    description: Cargo build directory within target
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: compiler
+      shell: bash
+      run: echo "version=$(rustc -V | cut -d' ' -f2,3 | tr -cd '[:alnum:].-')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      continue-on-error: true
+      with:
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.compiler.outputs.version }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.project), format('{0}/Cargo.toml', inputs.project)) }}
+        path: |
+          ${{ inputs.project }}/target/${{ inputs.profile }}/build
+          ${{ inputs.project }}/target/${{ inputs.profile }}/deps
+          ${{ inputs.project }}/target/${{ inputs.profile }}/.fingerprint
+          !${{ inputs.project }}/target/${{ inputs.profile }}/.fingerprint/vez-*
+          !${{ inputs.project }}/target/${{ inputs.profile }}/deps/*vez*
+          !${{ inputs.project }}/target/${{ inputs.profile }}/deps/contract-*

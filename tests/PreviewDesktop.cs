@@ -74,6 +74,21 @@ public sealed class PreviewDesktop : IDisposable {
         } finally {CloseHandle(info.thread);if(process==IntPtr.Zero)CloseHandle(info.process);}
     }
     public bool WaitForExit(uint timeoutMs){return WaitForSingleObject(process,timeoutMs)==0;}
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
+    public void WaitForCommand(){
+        if(!WaitForExit(70000))throw new TimeoutException("CLI request timed out");
+        if(!GetExitCodeProcess(process,out uint code))throw new Win32Exception();
+        if(code!=0)throw new Exception("CLI exit "+code);
+    }
+    // A CLI launch creates a separate editor process on this private desktop.
+    public IntPtr LaunchedWindow(string title){
+        window=IntPtr.Zero;
+        EnumDesktopWindows(desktop,(h,a)=>{
+            if(IsWindowVisible(h)&&Title(h).Contains(title))window=h;
+            return window==IntPtr.Zero;
+        },IntPtr.Zero);
+        return window;
+    }
     public void CheckAlive(string step){
         if(WaitForSingleObject(process,0)!=258)throw new Exception("Vez exited during "+step+" (PID "+pid+").");
     }

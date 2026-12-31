@@ -1,17 +1,18 @@
 diff --git a/crates/cli/Cargo.toml b/crates/cli/Cargo.toml
-index 082c628e3462fe4a71d945cf59d41be8a439dc79..d52a59ed7e5fe818bc7ed47f20f7cf8016d2fe8d 100644
+index 082c628e3462fe4a71d945cf59d41be8a439dc79..881abe04bb30bd7874d6e013c0f8a086d46008ec 100644
 --- a/crates/cli/Cargo.toml
 +++ b/crates/cli/Cargo.toml
-@@ -45,6 +45,8 @@ cli = [
+@@ -45,6 +45,9 @@ cli = [
  ]
  
  [dependencies]
 +serde_json.workspace = true
 +libloading = "0.8"
++unicode-general-category = "=1.1.0"
  anyhow.workspace = true
  askpass = { workspace = true, optional = true }
  clap = { workspace = true, optional = true }
-@@ -82,3 +84,7 @@ windows = { workspace = true, optional = true }
+@@ -82,3 +85,7 @@ windows = { workspace = true, optional = true }
  
  [target.'cfg(target_os = "windows")'.build-dependencies]
  windows_resources = { workspace = true, optional = true }
@@ -20,7 +21,7 @@ index 082c628e3462fe4a71d945cf59d41be8a439dc79..d52a59ed7e5fe818bc7ed47f20f7cf80
 +name = "vez-pdf"
 +path = "src/pdf_worker.rs"
 diff --git a/crates/cli/src/main.rs b/crates/cli/src/main.rs
-index 1601e4258be8ebb709f650b713bfe74637a7d892..9cf607e63ff4db0b20e87da8d29a50076f5fc4ee 100644
+index 1601e4258be8ebb709f650b713bfe74637a7d892..22132730fe66410d29de7387fc7b6f87baefb7e6 100644
 --- a/crates/cli/src/main.rs
 +++ b/crates/cli/src/main.rs
 @@ -109,6 +109,8 @@ struct Args {
@@ -32,24 +33,23 @@ index 1601e4258be8ebb709f650b713bfe74637a7d892..9cf607e63ff4db0b20e87da8d29a5007
      /// Run zed in dev-server mode
      #[arg(long)]
      dev_server_token: Option<String>,
-@@ -579,8 +581,15 @@ fn run() -> Result<()> {
-         #[cfg(target_os = "windows")]
-         {
-             // On Windows, by default, a child process inherits a copy of the environment block of the parent process.
--            // So we don't need to pass env vars explicitly.
--            None
-+            if args.vez_preview {
-+                Some(
-+                    [("VEZ_OPEN_PREVIEW".to_owned(), "1".to_owned())]
-+                        .into_iter()
-+                        .collect(),
-+                )
-+            } else {
-+                None
-+            }
+@@ -591,6 +593,16 @@ fn run() -> Result<()> {
          }
+     };
  
-         #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")))]
++    let env = if args.vez_preview {
++        Some(
++            [("VEZ_OPEN_PREVIEW".to_owned(), "1".to_owned())]
++                .into_iter()
++                .collect(),
++        )
++    } else {
++        env
++    };
++
+     let exit_status = Arc::new(Mutex::new(None));
+     let mut paths = vec![];
+     let mut urls = vec![];
 diff --git a/crates/dap/src/client.rs b/crates/dap/src/client.rs
 index c8e88968c6063679178523a4dc11ca673ea9d746..eb6f9041b45a2f7b90df81fec3df884b3cf9255f 100644
 --- a/crates/dap/src/client.rs
@@ -95,32 +95,30 @@ index ba87694597d8afbeb482f20884b53166a4faf57e..1f8a9407530a5305968e4f8ac8d26ef4
 +regex = { workspace = true, features = ["unicode"] }
 +typst-syntax = "=0.15.1"
 diff --git a/crates/zed/src/zed/open_listener.rs b/crates/zed/src/zed/open_listener.rs
-index 5bd23af02d86af3ed1fb1d20eb3074383117b6a5..de7e47e84706e833e333813e24e0333bf199d9e3 100644
+index 5bd23af02d86af3ed1fb1d20eb3074383117b6a5..7481c54e4cacc95422a54e5036d0dda3da3e972c 100644
 --- a/crates/zed/src/zed/open_listener.rs
 +++ b/crates/zed/src/zed/open_listener.rs
-@@ -987,6 +987,17 @@ async fn open_local_workspace(
+@@ -987,6 +987,16 @@ async fn open_local_workspace(
      cx: &mut AsyncApp,
  ) -> bool {
      let user_provided_paths = !workspace_paths.is_empty();
 +    let mut open_options = open_options;
-+    let preview = cfg!(windows)
-+        && open_options.env.as_ref().is_some_and(|env| {
-+            env.len() == 1
-+                && env
-+                    .get("VEZ_OPEN_PREVIEW")
-+                    .is_some_and(|value| value == "1")
-+        });
++    let preview = open_options.env.as_ref().is_some_and(|env| {
++        env.len() == 1
++            && env
++                .get("VEZ_OPEN_PREVIEW")
++                .is_some_and(|value| value == "1")
++    });
 +    if preview {
 +        open_options.env = None;
 +    }
  
      // When only diff paths are provided (no regular paths), add the CLI's
      // working directory so the workspace opens with the right context.
-@@ -1043,6 +1054,35 @@ async fn open_local_workspace(
+@@ -1043,6 +1053,34 @@ async fn open_local_workspace(
  
      let mut errored = false;
      let mut item_release_futures = Vec::new();
-+    #[cfg(target_os = "windows")]
 +    if preview {
 +        // Use the exact item returned by this open, even if focus changes.
 +        let accepted = workspace

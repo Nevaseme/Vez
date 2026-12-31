@@ -230,7 +230,13 @@ impl Project {
                     }
                     if matches!(item.kind, "include" | "import") {
                         self.source(input, &dep, depth + 1)?;
-                    } else if !self.files.contains_key(&rel) {
+                    } else if let Some(previous) = self.files.get_mut(&rel) {
+                        // A bibliography can also be read as data. Keep its
+                        // specific role without copying or charging it twice.
+                        if item.kind == "bibliography" && previous["kind"] == "asset" {
+                            previous["kind"] = json!("bibliography");
+                        }
+                    } else {
                         let output = input.create(&rel)?;
                         let mut remaining = ASSETS - self.assets;
                         let mut sink = std::io::sink();
@@ -311,4 +317,44 @@ pub fn revalidate(root: &Path, report: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_a_bibliography_as_data_keeps_one_snapshot_and_its_role() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let main = root.join("main.typ");
+        let bib = root.join("refs.bib");
+        fs::write(&bib, "on disk")?;
+        fs::write(root.join("chapter.typ"), "#bibliography(\"refs.bib\")")?;
+        for (text, dirty) in [
+            ("#read(\"refs.bib\")\n#include \"chapter.typ\"", true),
+            ("#include \"chapter.typ\"\n#read(\"refs.bib\")", false),
+        ] {
+            fs::write(&main, text)?;
+            let mut buffers = Buffers::new();
+            if dirty {
+                buffers.insert(bib.clone(), "edited".into());
+            }
+            let output = tempfile::tempdir()?;
+            let snapshot = Project::read(root, &main, &buffers, Some(output.path()))?;
+            let expected = if dirty { "edited" } else { "on disk" };
+            assert_eq!(
+                snapshot.files["refs.bib"],
+                json!({
+                    "kind": "bibliography", "dirty": dirty, "sha256": digest(expected.as_bytes())
+                })
+            );
+            assert_eq!(snapshot.assets, expected.len());
+            assert_eq!(
+                fs::read_to_string(output.path().join("refs.bib"))?,
+                expected
+            );
+        }
+        Ok(())
+    }
 }

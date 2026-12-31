@@ -124,7 +124,7 @@ Drag a PDF onto the window to open it. The reader remembers your position for th
 2. Drag over text, then click **Highlight**. Leave the note empty for a highlight alone. To remove it, choose the matching **Remove highlight** entry in **Pages**. Scans without a text layer cannot be selected or searched as text.
 3. To give someone your notes, choose **Save annotated copy…** and enter a new filename. Local notes alone do not travel with the PDF. Saving directly to the original can be refused if the file changed, is read-only or is protected.
 
-Writing annotations into PDFs is available on Windows. **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
+The bundled PDF worker writes annotations. The thumbnail and bookmark window still requires the Windows helper. **Save notes to PDF…** asks for confirmation and backs up the original. Use a copy for generated PDFs. Signed or protected PDFs cannot be annotated on disk.
 
 **Ctrl+F** searches, **Ctrl+G** jumps to a page and **Ctrl+0** resets zoom. The arrows at the start of the toolbar retrace jumps. **‹** and **›** move one page. Use **Fit width**, **Fit page**, **Ctrl** with **+** or **−** to change magnification. Drag the scrollbar thumb for fine movement. Click the track for an immediate jump.
 

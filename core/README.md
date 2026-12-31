@@ -6,9 +6,20 @@
 
 [Portable Rust tests](https://github.com/Nevaseme/Vez/actions/workflows/portable.yml) の `vez-cli-OS-CPU` には、検証に成功した環境のバイナリ、対応ソースと測定結果が入ります。エディタの正式な配布状況とは別に確認してください。
 
-1. OS と CPU に合う `vez-cli-0.1.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
+1. OS と CPU に合う `vez-cli-0.2.0-…` の ZIP または tar.gz を、新しいフォルダーへ展開します。中の `vez` と `tinymist` は一緒に置きます。管理プログラムの起動や PATH の変更は不要です。
 2. 展開先で `./vez --version` を試します。原稿フォルダーで `/path/to/vez check main.typ --root . --json` のように実行します。PowerShell では `& '…\vez.exe' check main.typ --root . --json` を使えます。
 3. 削除するときは展開したフォルダーを削除します。原稿や出力先の PDF は別のフォルダーに保存しておいてください。
+
+## コマンドと必要なファイル
+
+| コマンド | 動作 | 必要な環境 |
+| --- | --- | --- |
+| `outline`、`refs` | 見出しと BibTeX の使用状況。動的な引用などで判断できないキーは `used: null` として `--unused` から除外 | 独立 CLI |
+| `check`、`compile` | 原稿の検査、PDF 作成 | 独立 CLI と Tinymist。`check --source-only` は組版不要 |
+| `inspect`、`stats`、`check --layout` | PDF のしおり、ページ数、文字数・語数、レイアウト候補を取得 | 試験用デスクトップ版の PDF ワーカーと PDFium。`stats` と `check` は Tinymist も使用 |
+| `open`、`preview` | 指定したパスを開く、または指定した Typst 原稿をプレビューする | 試験用デスクトップ版のエディタと専用プロファイル |
+
+`check --json` は Zed で開くための報告です。`--layout` を付けると CLI 用のページ情報と診断が加わり、Zed の比較用には使えません。`stats` と `check --layout` は一時領域だけで組版します。独立版には PDF ワーカーとエディタは入っていません。既存の Windows インストーラーの `bin/vez.exe` は引き続き従来版です。
 
 ## ビルドと実行
 

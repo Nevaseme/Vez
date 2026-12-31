@@ -4,6 +4,15 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "LICENSE"
+      - ".github/actions/cargo-cache/**"
+      - "builder/portable_ci.py"
+      - "tests/test_portable_ci.py"
+      - "builder/desktop_trial.py"
+      - "manager/typst-index.inc"
+      - "manager/example.typ"
+      - "docs/desktop-trial.ja.md"
+      - "tests/test_desktop_trial.py"
       - "core/**"
       - "builder/cli_notices.py"
       - "builder/package_cli.py"
@@ -23,20 +32,56 @@ on:
       - "tests/portable_research.py"
       - ".github/workflows/portable.yml"
   workflow_dispatch:
+    inputs:
+      cold:
+        description: Run every suite without restoring or saving build caches
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.scope.outputs.test }}
+      standalone: ${{ steps.scope.outputs.standalone }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+      research: ${{ steps.scope.outputs.research }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: python3 -B tests/test_portable_ci.py
+      - run: python3 -B tests/test_desktop_trial.py
+      - id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 -B builder/portable_ci.py
   test:
+    needs: select
+    if: needs.select.outputs.test == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    concurrency:
+      group: portable-test-${{ matrix.os }}-${{ github.ref }}-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.cold != true
+        with:
+          project: tests/portable
+          profile: debug
       - if: runner.os != 'Windows'
         run: |
           python3 tests/portable/tinymist.py
@@ -52,16 +97,26 @@ jobs:
           cargo test --locked --manifest-path tests/portable/Cargo.toml -- --include-ignored
   standalone:
     name: Standalone CLI (${{ matrix.os }})
+    needs: select
+    if: needs.select.outputs.standalone == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    concurrency:
+      group: portable-standalone-${{ matrix.os }}-${{ github.ref }}-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.cold != true
+        with:
+          project: core
+          profile: release
       - if: runner.os != 'Windows'
         run: python3 tests/portable/tinymist.py
       - if: runner.os == 'Windows'
@@ -95,15 +150,21 @@ jobs:
         with:
           name: vez-cli-${{ runner.os }}-${{ runner.arch }}
           path: out/cli/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
   research:
+    needs: select
+    if: needs.select.outputs.research == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    concurrency:
+      group: portable-research-${{ matrix.os }}-${{ github.ref }}-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -116,6 +177,8 @@ jobs:
           exit 1
   desktop:
     name: Desktop editor (${{ matrix.os }})
+    needs: select
+    if: needs.select.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -123,8 +186,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     concurrency:
-      group: desktop-${{ matrix.os }}-${{ github.ref }}
-      cancel-in-progress: true
+      group: portable-desktop-${{ matrix.os }}-${{ github.ref }}-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -163,9 +226,36 @@ jobs:
             libasound2-dev libfontconfig-dev libgit2-dev libglib2.0-dev libssl-dev \
             libva-dev libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
             libzstd-dev libsqlite3-dev libstdc++-14-dev clang lld cmake gettext-base elfutils
+      - name: Restore parser Git objects
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        if: inputs.cold != true
+        continue-on-error: true
+        with:
+          key: parser-git-v1-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            ~/.cargo/git/db/tree-sitter-cpp-*
+            ~/.cargo/git/db/tree-sitter-typescript-*
+      - name: Restore local compiler results
+        if: inputs.cold != true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: compiler-cache
+        continue-on-error: true
+        with:
+          path: .build/sccache
+          key: desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.build/zed/rust-toolchain.toml', '.build/zed/Cargo.lock') }}
+      - name: Set up local sccache
+        if: inputs.cold != true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        id: setup
+        continue-on-error: true
+        with:
+          version: v0.23.0
       - name: Compile and link Vez and the PDF worker
+        id: compile
         working-directory: .build/zed
         env:
+          CACHE_SETUP: ${{ steps.setup.outcome }}
+          CACHE_HIT: ${{ steps.compiler-cache.outputs.cache-hit }}
           CARGO_INCREMENTAL: "0"
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
           CARGO_NET_RETRY: "5"
@@ -180,7 +270,26 @@ jobs:
             export RUSTFLAGS="--cfg tokio_unstable -C symbol-mangling-version=v0 -C link-arg=-fuse-ld=lld"
           fi
           rustup toolchain install "$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-          cargo build --release -j 3 -p zed --bin zed -p cli --bin cli --bin vez-pdf
+          # On a hit, give misses room so early builds cannot evict later hits.
+          export SCCACHE_DIR="$GITHUB_WORKSPACE/.build/sccache"
+          export SCCACHE_CACHE_SIZE=896M
+          if [ "$CACHE_HIT" = true ]; then export SCCACHE_CACHE_SIZE=5G; fi
+          if [ "$CACHE_SETUP" = success ] && sccache --start-server; then
+            export RUSTC_WRAPPER=sccache
+          fi
+          start=$SECONDS
+          build=(cargo build --release --timings -j 3 -p zed --bin zed -p cli --bin cli --bin vez-pdf)
+          if ! "${build[@]}"; then
+            if [ "${RUSTC_WRAPPER:-}" != sccache ]; then exit 1; fi
+            echo "::warning::Retrying Cargo without the compiler cache"
+            unset RUSTC_WRAPPER
+            "${build[@]}"
+          fi
+          echo "Zed $ZED_COMMIT_SHA · Cargo $((SECONDS-start)) s · restored snapshot: ${CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
+            sccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY" || true
+            echo "cached=true" >> "$GITHUB_OUTPUT"
+          fi
           test -x target/release/vez-pdf
           test -x target/release/cli
           file target/release/{zed,cli,vez-pdf}
@@ -188,3 +297,30 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             otool -L target/release/{zed,cli,vez-pdf}
           fi
+      - name: Save compiler results once per OS and dependency set
+        if: steps.compile.outputs.cached == 'true' && steps.compiler-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: .build/sccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+      - name: Reuse Rust dependencies for the bundled CLI
+        if: inputs.cold != true
+        uses: ./.github/actions/cargo-cache
+        with:
+          project: core
+          profile: release
+      - name: Exercise the desktop package in an isolated profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          for py in python3.14 python3.13 python3.12 python3; do
+            if command -v "$py" >/dev/null && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then break; fi
+          done
+          "$py" -c 'import sys; assert sys.version_info >= (3, 12)'
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/home/builder --remap-path-prefix=$GITHUB_WORKSPACE=/vez"
+          cargo build --locked --release --manifest-path core/Cargo.toml
+          "$py" tests/portable/tinymist.py
+          curl -fLsS --retry 3 --max-time 120 https://api.zed.dev/extensions/typst/0.2.2/download -o "$RUNNER_TEMP/typst.tar.gz"
+          "$py" builder/desktop_trial.py --zed .build/zed --cli core/target/release/vez \
+            --tinymist "$RUNNER_TEMP/tinymist" --typst "$RUNNER_TEMP/typst.tar.gz" --out "$RUNNER_TEMP/trial"

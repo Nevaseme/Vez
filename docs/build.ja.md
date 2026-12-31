@@ -51,7 +51,11 @@ Vez のバージョンは `Manager.AppVersion` で指定します。更新プロ
 
 [Build editor](../.github/workflows/build.yml) はプッシュ時、定期実行時、手動実行時に Zed の安定版を確認します。[変更されたファイル](../builder/core.py)に応じて、本体のビルド、再パッケージ、公開のスキップを選びます。手動実行で `force` を指定するとコンパイラのキャッシュを使いません。
 
-[移植性の検証](../.github/workflows/portable.yml)では Windows、Linux、macOS で共通処理をテストします。Linux と macOS では Zed 本体、CLI、PDF 描画プロセスもビルドします。ここではインストーラーの作成と画面操作の検証は行いません。
+[移植性の検証](../.github/workflows/portable.yml)では Windows、Linux、macOS で共通処理をテストします。Linux と macOS では Zed 本体、CLI、PDF 描画プロセスもビルドします。展開した[試験用パッケージ](desktop-trial.ja.md)で起動情報、アクション一覧、CLI の6コマンド、PDF 描画を確認します。画面操作や一般公開は含みません。
+
+変更したファイルと試験の対応は [portable_ci.py](../builder/portable_ci.py) で管理します。手動実行は全試験が対象です。`cold` を選ぶとキャッシュを読み書きしません。通常は Windows 本体の sccache に加え、3 OS で構文解析用 Git オブジェクト、共通テストと独立 CLI の依存ライブラリを再利用します。macOS・Linux 本体は OS、CPU、Rust と上流の Cargo.lock ごとに初回のローカル sccache を各 896 MiB まで保存します。再利用時はローカルの余裕を 5 GiB に広げ、同じキーには再保存しません。
+
+効果の確認には同じ版を `cold` と通常設定で実行し、同じ上流コミットであることを確認してください。ジョブ全体の時間と概要欄の Cargo 所要時間・ヒット数を比較します。キャッシュの保存と復元も時間に含め、ジョブの省略は別に集計します。
 
 ビルドは [Git パッチ](../patches) を新しい Zed のチェックアウトに適用します。通常の適用に失敗すると、元のファイルと上流の変更を使って 3 方向マージを試みます。競合が残ればビルドを中止します。パッチが適用できても、上流の型や API に変更があれば Rust 側の修正が必要です。
 

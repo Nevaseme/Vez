@@ -91,10 +91,62 @@ async function checkPdf(previousPdf) {
     fs.writeFileSync(saved, pdf);
     const second = frame(saved,1,256);
     assert.match(second.text,/Alpha/);
+    const report = (file, kind) => {
+        const output = run(["pdf-report", file, kind], Buffer.alloc(0)).toString("utf8");
+        assert.equal(output.split("\n").length, 2);
+        return JSON.parse(output);
+    };
+    const rendered = first.text + "\n" + second.text;
+    assert.deepEqual(report(saved,"stats"), {
+        pages: 2, characters: Array.from(rendered.replace(/\s/g,"")).length,
+        words: rendered.match(/[\p{L}\p{Nd}]+/gu).length,
+    });
+    assert.deepEqual(report(saved,"inspect"),{pages:2,bookmarks:[]});
+    assert.throws(()=>report("relative.pdf","inspect"));
+    assert.throws(()=>report(saved,"invalid"));
+    const outline = path.join(root,"outline.typ");
+    const oversized = path.join(root,"oversized.typ");
+    const reportPath = path.join(root,"report.pdf");
+    try {
+        fs.writeFileSync(outline, "= 開始\n== Section A\n#pagebreak()\n= Results\n");
+        const result = await command("tinymist.exportPdf",outline,{}, {write:false});
+        fs.writeFileSync(reportPath,Buffer.from(result.data,"base64"));
+        const expected = {pages:2,bookmarks:[
+            {title:"開始",page:1},{title:"Section A",page:1},{title:"Results",page:2}
+        ]};
+        assert.deepEqual(report(reportPath,"inspect"),expected);
+        const {issues,...layout} = report(reportPath,"layout");
+        assert.deepEqual(layout,expected);
+        assert.ok(Array.isArray(issues));
+        fs.writeFileSync(oversized, "= " + "A".repeat(1200));
+        const large = await command("tinymist.exportPdf",oversized,{}, {write:false});
+        fs.writeFileSync(reportPath,Buffer.from(large.data,"base64"));
+        assert.throws(()=>report(reportPath,"inspect"),
+            err => err.status !== 0 && err.stdout.length === 0 && /oversized bookmark/.test(err.stderr));
+        console.log("PASS PDF reports, Unicode bookmarks and rendered statistics");
+    } finally {
+        for (const file of [outline,oversized,reportPath]) if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
     const hits = JSON.parse(frames(saved,[packet(true,0,0,null,"alpha")])[0]);
     assert.equal(hits.length,1);
     assert.equal(hits[0][0],1);
     assert.equal(second.text.slice(hits[0][1],hits[0][2]), "Alpha");
+    // The reader's filtered glyph indices must survive a real PDFium
+    // save/reopen cycle. Remove just this owner's marks on the second pass.
+    const marked = path.join(root, "注釈.pdf");
+    const clean = path.join(root, "再保存.pdf");
+    const annotate = (input, output, marks) => run(["pdf-annotate", input, output],
+        Buffer.from(JSON.stringify({owner:"a".repeat(32),previous:[1],marks})));
+    const mark = [[1,hits[0][1],hits[0][2],"日本語の注釈 🧪"]];
+    annotate(saved, marked, mark);
+    assert.deepEqual(fs.readFileSync(saved),pdf);
+    assert.equal(frame(marked,1,0).text,second.text);
+    assert.throws(() => annotate(marked,saved,mark));
+    assert.deepEqual(fs.readFileSync(saved),pdf);
+    annotate(marked,clean,[]);
+    assert.equal(frame(clean,1,0).text,second.text);
+    assert.throws(() => annotate(saved,path.join(root,"out-of-range.pdf"),[[1,90000,91000,"bad"]]));
+    console.log("PASS PDF highlight save, verification, removal and source protection");
     const lookup = query => JSON.parse(frames("-",[packet(true,0,0,pdf,query)])[0]);
     const live = lookup("alpha");
     assert.equal(live.length,1);
@@ -197,6 +249,8 @@ See @chart
         const blank = frames("-",[packet(2,0,0,bytes),packet(true,0,0,bytes,"UnsavedBeta")]);
         assert.equal(JSON.parse(blank[1]).length,1);
         assert.deepEqual(JSON.parse(blank[0]),[[2,"possibly blank"]]);
+        fs.writeFileSync(reportPath,bytes);
+        assert.deepEqual(report(reportPath,"layout").issues,JSON.parse(blank[0]));
         const [preview] = frames("-", [packet(3,2,256,bytes)]);
         const boxes = JSON.parse(preview.subarray(4,4+preview.readUInt32LE(0)))[5];
         assert.equal(boxes.length,1);
@@ -206,6 +260,7 @@ See @chart
     } finally {
         fs.unlinkSync(query);
         fs.unlinkSync(photo);
+        if (fs.existsSync(reportPath)) fs.unlinkSync(reportPath);
     }
     const edited = previousPdf;
     const selected = frames("-",[packet(true,0,0,pdf,"alpha"),packet(false,1,0,edited),
@@ -487,6 +542,7 @@ run().catch(e => {console.error(e); process.exitCode=1;}).finally(async () => {
     socket?.close();
     if (server.exitCode === null) server.kill();
     await closed;
-    for (const file of [main,chapter,saved]) if (fs.existsSync(file)) fs.unlinkSync(file);
+    const notes = ["注釈.pdf","再保存.pdf","out-of-range.pdf"].map(name => path.join(root,name));
+    for (const file of [main,chapter,saved,...notes]) if (fs.existsSync(file)) fs.unlinkSync(file);
     fs.rmdirSync(root);
 });

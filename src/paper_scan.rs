@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Static facts from one Typst buffer. No file access or expression evaluation.
 //! The caller resolves references against labels and bibliography keys across files.
-use typst_syntax::{LinkedNode, SyntaxKind as K, ast};
+use typst_syntax::{LinkedNode, SyntaxKind as K, ast, ast::AstNode as _};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -59,15 +59,28 @@ fn label(call: ast::FuncCall<'_>) -> Option<String> {
 /// the operation name. Unknown functions are not assumed to access the project.
 pub fn scan(text: &str) -> Vec<Item> {
     let tree = typst_syntax::parse(text);
-    let mut stack = vec![LinkedNode::new(&tree)];
+    let mut stack = vec![(LinkedNode::new(&tree), true)];
     let mut items = Vec::new();
-    while let Some(node) = stack.pop() {
+    while let Some((node, visible)) = stack.pop() {
         let kind = node.kind();
         if kind == K::Raw || kind.is_trivia() {
             continue;
         }
         if !node.get().children().as_slice().is_empty() {
-            stack.extend(node.children().rev());
+            // Retain file dependencies even in dead branches: the PDF writer
+            // must protect all declared inputs. Never evaluate user expressions.
+            let dead = node.cast::<ast::Conditional>().and_then(|branch| {
+                match inner(branch.condition()) {
+                    ast::Expr::Bool(v) if v.get() => branch.else_body(),
+                    ast::Expr::Bool(_) => Some(branch.if_body()),
+                    _ => None,
+                }
+            });
+            stack.extend(node.children().rev().map(|child| {
+                let active = visible
+                    && !dead.is_some_and(|expr| std::ptr::eq(expr.to_untyped(), child.get()));
+                (child, active)
+            }));
         }
         let markup = node.parent().is_some_and(|p| p.kind() == K::Markup);
         let mut start = node.offset();
@@ -87,20 +100,20 @@ pub fn scan(text: &str) -> Vec<Item> {
             });
         };
         match kind {
-            K::Heading => {
+            K::Heading if visible => {
                 if let Some(heading) = node.cast::<ast::Heading>() {
                     let title = text[start..end].trim_start_matches('=').trim();
                     add("heading", title.into(), heading.depth().get());
                 }
             }
-            K::RefMarker => {
+            K::RefMarker if visible => {
                 // Typst tokenizes the domain in an unescaped email as a reference.
                 let prev = text[..start].chars().next_back();
                 if !prev.is_some_and(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c)) {
                     add("ref", text[start + 1..end].into(), 0);
                 }
             }
-            K::Label if markup => {
+            K::Label if visible && markup => {
                 if let Some(id) = node.cast::<ast::Label>() {
                     add("label", id.get().into(), 0);
                 }
@@ -132,7 +145,7 @@ pub fn scan(text: &str) -> Vec<Item> {
                     _ => add("unresolved", name.into(), 0),
                 };
                 match name {
-                    "cite" => emit(
+                    "cite" if visible => emit(
                         "cite",
                         match args.next().flatten() {
                             Some(ast::Expr::Label(id)) => Some(id.get().into()),
@@ -140,7 +153,7 @@ pub fn scan(text: &str) -> Vec<Item> {
                             _ => None,
                         },
                     ),
-                    "label" if markup => emit("label", label(call)),
+                    "label" if visible && markup => emit("label", label(call)),
                     "bibliography" => {
                         let mut args = args.peekable();
                         if args.peek().is_none() {
@@ -236,6 +249,26 @@ mod tests {
                 ("unresolved", "cite"),
                 ("label", "a/b"),
                 ("ref", "real"),
+            ],
+        );
+    }
+
+    #[test]
+    fn literal_conditionals_keep_dependencies_but_hide_unreachable_markup() {
+        check(
+            r#"#if false [
+= Hidden <hidden>
+#cite(label("unused" + "/extra")) @hidden
+#include "protected.typ"
+] else [@kept]
+#if (true) [@shown] else [#cite(key)]
+#if flag [#cite(key)] else [@possible]"#,
+            &[
+                ("include", "protected.typ"),
+                ("ref", "kept"),
+                ("ref", "shown"),
+                ("unresolved", "cite"),
+                ("ref", "possible"),
             ],
         );
     }

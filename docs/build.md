@@ -51,7 +51,9 @@ The package is in `out/release`. To build Setup and the update helper, run `./bu
 
 [Build editor](../.github/workflows/build.yml) checks the stable Zed release on push, on a schedule and on manual runs. [Build inputs](../builder/core.py) determine whether to rebuild the editor, reuse it for packaging or skip publication. A manual run with `force` bypasses the compiler cache.
 
-[Portability checks](../.github/workflows/portable.yml) run shared tests on Windows, Linux and macOS. Linux and macOS runners also compile the editor, CLI and PDF worker. Those builds skip packaging and GUI tests.
+[Portability checks](../.github/workflows/portable.yml) run shared tests on Windows, Linux and macOS. Linux and macOS runners also compile the editor, CLI and PDF worker. They unpack a test package, check startup metadata and action names, run the six headless CLI commands and render a PDF. This does not cover manual GUI tests or publication.
+
+[Suite selection](../builder/portable_ci.py) uses the complete push range when available. Dispatch manually to run all suites and select `cold` to bypass cache restore and save. Parser Git objects and Cargo dependencies are reused across runs on each OS. The desktop jobs on macOS and Linux save one local sccache snapshot per architecture, OS, Rust toolchain and dependency lock, capped at 896 MiB each. On a hit the local limit is 5 GiB and the snapshot is left unchanged. Compare the same Zed and Vez revisions, including cache transfer time as well as Cargo time and hits in the job summary.
 
 The build applies [Git patches](../patches) to a fresh Zed checkout. If a patch no longer matches, Git tries a three-way merge with the original files. Conflicts stop the build. A clean merge can still require changes to match upstream Rust APIs.
 

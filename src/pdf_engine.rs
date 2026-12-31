@@ -2,6 +2,11 @@
 //! Narrow bindings to the PDFium public C headers shipped with the reader.
 //! The worker is single threaded. A document borrows its backing store for
 //! one request. No PDFium object or untrusted file handle enters the editor.
+#[path = "pdf_annotations.rs"]
+pub(crate) mod annotations;
+#[path = "pdf_report.rs"]
+pub(crate) mod report;
+
 use anyhow::{Result, ensure};
 use libloading::Library;
 use std::{
@@ -109,6 +114,11 @@ api! {
     FPDFAction_GetType(Ptr)->c_ulong;
     FPDFAction_GetURIPath(Ptr,Ptr,*mut u8,c_ulong)->c_ulong;
     FPDFDest_GetDestPageIndex(Ptr,Ptr)->i32;
+    FPDFBookmark_GetFirstChild(Ptr,Ptr)->Ptr;
+    FPDFBookmark_GetNextSibling(Ptr,Ptr)->Ptr;
+    FPDFBookmark_GetTitle(Ptr,*mut u16,c_ulong)->c_ulong;
+    FPDFBookmark_GetDest(Ptr,Ptr)->Ptr;
+    FPDFBookmark_GetAction(Ptr)->Ptr;
 }
 
 impl Drop for Engine {

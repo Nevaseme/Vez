@@ -100,6 +100,16 @@ def verify(archive, work, build):
     with pdf.open("rb") as output:
         if output.read(5) != b"%PDF-" or revisions[0] != revisions[1]:
             raise ValueError("Archived CLI failed to compile the checked manuscript")
+    # The two source commands must run using only the CLI, with no PATH and
+    # no extra helper. Use a slash in the cite key and a non-ASCII chapter.
+    main.write_text('= Intro\n#include "章.typ"\n#bibliography("refs.bib")', encoding="utf-8")
+    (work / "章.typ").write_text('== Results\n#cite(label("a/b"))', encoding="utf-8")
+    (work / "refs.bib").write_text('@book{a/b,title={Study}}\n@book{other,title={Other}}', encoding="utf-8")
+    outline = json.loads(run(extracted / VEZ, work, "outline", main.name, "--json"))
+    refs = json.loads(run(extracted / VEZ, work, "refs", main.name, "--unused", "--json"))
+    if ([row["title"] for row in outline["result"]["headings"]] != ["Intro", "Results"]
+            or [row["key"] for row in refs["result"]["entries"]] != ["other"]):
+        raise ValueError("Archived CLI failed to resolve the included chapter or citations")
 
 
 def main():

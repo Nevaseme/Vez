@@ -88,7 +88,7 @@ impl Message {
                     "Edit PDF uses the saved manuscript. Save all chapters and refresh the PDF first."
                 }
                 Self::WindowsPdf => {
-                    "Writing annotations to a PDF requires the Windows version. Highlights are still saved locally."
+                    "The thumbnail and bookmark window requires the Windows helper."
                 }
             },
         }
