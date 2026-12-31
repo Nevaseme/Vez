@@ -25,7 +25,7 @@ python tests/test_manual.py
 
 Add new command and setting rows in both languages. Run `python tests/manual.py --write` to refresh CLI arguments and options, palette names, keys, types, defaults and choices. The last columns describe when and how to use each item.
 
-Run `cargo test --locked --workspace --manifest-path adapters/Cargo.toml` to test the writing library, PDF protocol and worker independently of Zed. The [host integration guide (Japanese)](../adapters/README.md) covers document revisions, edit ranges and PDFium placement.
+Run `cargo test --locked --workspace --all-features --manifest-path adapters/Cargo.toml` to test the writing library, PDF protocol and worker independently of Zed. The [host integration guide (Japanese)](../adapters/README.md) covers document revisions, edit ranges and PDFium placement.
 
 ## Build a release
 

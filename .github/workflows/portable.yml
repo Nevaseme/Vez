@@ -105,7 +105,7 @@ jobs:
           $env:VEZ_TEST_TINYMIST = Join-Path $env:RUNNER_TEMP 'tinymist.exe'
           cargo test --locked --manifest-path tests/portable/Cargo.toml -- --include-ignored
       - name: Test writing and PDF without the editor
-        run: cargo test --workspace --locked --manifest-path adapters/Cargo.toml --target-dir tests/portable/target
+        run: cargo test --workspace --all-features --locked --manifest-path adapters/Cargo.toml --target-dir tests/portable/target
   standalone:
     name: Standalone CLI (${{ matrix.os }})
     needs: select

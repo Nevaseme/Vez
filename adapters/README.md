@@ -3,7 +3,7 @@
 このディレクトリはエディタ本体や GPUI を含みません。Vez に組み込む処理と同じ [Rust ソース](../src) を直接コンパイルします。リポジトリ全体を同じコミットで取得して、ルートから実行してください。
 
 ```sh
-cargo test --locked --workspace --manifest-path adapters/Cargo.toml
+cargo test --locked --workspace --all-features --manifest-path adapters/Cargo.toml
 cargo build --locked --release --manifest-path adapters/Cargo.toml -p vez-pdf
 ```
 
@@ -20,6 +20,23 @@ cargo build --locked --release --manifest-path adapters/Cargo.toml -p vez-pdf
 3. 表を編集して `Table::source` の検証を通し、`TableEdit::replacement` で置換範囲と文字列を受け取ります。文書 ID、版、書き込み可否を再確認し、変更がなければ一回の操作で置き換えます。[実行例](writing/tests/edit.rs) は絵文字を含む選択範囲と既存表の再編集を検査します。
 
 表計算ソフトから貼り付ける場合はホストが出所を判定します。空行を `table::blank_markup` で確認し、`table::from_sheet` が変換できなければ通常の貼り付けに戻します。画像は読み取りを許可したデータを `Photo::from_bytes` に渡し、変換結果は元の画像と別に保存します。
+
+## 書誌・校正・レビュー
+
+`vez-writing` の `project` 機能を有効にすると [Manuscript](writing/project.rs) を利用できます。表・数式・画像のみを使う場合は既定の構成で十分です。
+
+```toml
+[dependencies]
+vez-writing = { path = "../Vez/adapters/writing", features = ["project"] }
+```
+
+ホストで選択したプロジェクトの絶対パス、編集中のファイル、必要に応じて主原稿、未保存の本文、選択範囲を `Manuscript::new` に渡します。本文と選択範囲は同じ版から取得してください。
+
+- `corrections()` はカーソル周辺の行に対する置換候補を返します。参照ラベルの補完が必要な場合だけローカルの章をたどります。
+- `references(&dirty)` には未保存ファイルの絶対パス一覧を渡します。`targets()` で候補を表示し、`entries()` で検査済みの書誌を読み込みます。`citation()` は選択したキーから引用の置換候補を作ります。
+- `reviews()` で取得した版とコメントの番号を `suggestion()` に渡します。レビューの更新や引用位置のずれを検出すると、変更を拒否します。
+
+これらの操作は原稿や書誌を直接書き換えません。ホストが版と範囲を再確認し、ユーザーの選択した候補だけを適用します。[実行例と拒否条件](writing/tests/project.rs) も参照してください。
 
 ## PDF
 

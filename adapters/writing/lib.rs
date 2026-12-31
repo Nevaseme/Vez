@@ -13,3 +13,6 @@ pub mod image;
 mod paper_table;
 #[path = "../../src/writing_table.rs"]
 pub mod table;
+
+#[cfg(feature = "project")]
+pub mod project;

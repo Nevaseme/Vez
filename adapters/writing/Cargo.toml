@@ -8,7 +8,15 @@ publish.workspace = true
 [lib]
 path = "lib.rs"
 
+[features]
+project = ["dep:biblatex", "dep:chrono", "dep:regex", "dep:tempfile", "dep:yaml-rust2"]
+
 [dependencies]
+biblatex = { version = "=0.12.0", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+regex = { version = "1", optional = true }
+tempfile = { version = "3.20", optional = true }
+yaml-rust2 = { version = "=0.8.1", default-features = false, optional = true }
 anyhow.workspace = true
 base64 = "0.22"
 image = { workspace = true, features = ["bmp", "jpeg", "tiff", "webp"] }

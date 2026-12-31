@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 import re
 import sys
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +42,17 @@ class Suites(unittest.TestCase):
             self.assertEqual(ci.suites([path]), {"desktop", "test", "standalone"})
         self.assertEqual(ci.suites(["patches/workspace.patch", "core/Cargo.toml"]),
                          {"desktop", "test", "standalone"})
+
+    def test_adapter_suite_builds_without_the_editor(self):
+        with (ROOT / "adapters/Cargo.lock").open("rb") as lock:
+            packages = {pkg["name"] for pkg in tomllib.load(lock)["package"]}
+        self.assertTrue({"vez-writing", "vez-pdf"} <= packages)
+        self.assertFalse(packages & {"gpui", "gpui_platform", "editor", "zed"})
+        workflow = (ROOT / ".github/workflows/portable.yml").read_text(encoding="utf-8")
+        self.assertIn('"adapters/**"', workflow)
+        command = next(line for line in workflow.splitlines()
+                       if "cargo test" in line and "adapters/Cargo.toml" in line)
+        self.assertTrue({"--locked", "--workspace", "--all-features"} <= set(shlex.split(command)))
 
     def test_fallback_and_renames(self):
         for paths in ([], ["unknown"], [".github/workflows/portable.yml"], ["builder/portable_ci.py"]):

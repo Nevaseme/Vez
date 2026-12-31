@@ -25,7 +25,7 @@ python tests/test_manual.py
 
 コマンドや設定を追加したら、日英両方の表に行を追加します。`python tests/manual.py --write` でCLI の引数・オプション、パレット名、キー割り当て、型、初期値、選択肢を更新できます。使い方や条件は最後の列に記入します。
 
-Zed をビルドせずに表、数式、画像、PDF 通信とワーカーを確認するには、`cargo test --locked --workspace --manifest-path adapters/Cargo.toml` を実行します。[エディタからの利用方法](../adapters/README.md) に、編集範囲の扱いと PDFium の配置をまとめています。
+Zed をビルドせずに表、数式、画像、PDF 通信とワーカーを確認するには、`cargo test --locked --workspace --all-features --manifest-path adapters/Cargo.toml` を実行します。[エディタからの利用方法](../adapters/README.md) に、編集範囲の扱いと PDFium の配置をまとめています。
 
 ## 配布版のビルド
 
